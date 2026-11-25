@@ -7,10 +7,9 @@ import { PageHeader, toastErr, toastOk } from "../../components/ui";
 import { del, get, post, type Profile, put } from "../../lib/api";
 import { JOB_LABEL } from "../../lib/profile";
 import type { Setup, Vendor, Warehouse } from "../../lib/types";
+import { formatAccount, LOCKED_INVENTORY_NOTE, useAccountAssignments } from "./accountAssignments";
 import { CompaniesPanel, TestCompanyNotice } from "./Companies";
-
-type Account = { id: number; code: string; name: string; type: string; isHeader: boolean; isActive: boolean; parentId: number | null; balanceCents: number };
-type Rule = { id: number; role: string; label: string; locked: boolean; account: Account; changes: { at: string; actor: string }[] };
+import { TransactionMap } from "./TransactionMap";
 
 export function Settings() {
   return (
@@ -21,6 +20,7 @@ export function Settings() {
           <Tabs.Tab value="team">Team</Tabs.Tab>
           <Tabs.Tab value="places">Warehouses & vendors</Tabs.Tab>
           <Tabs.Tab value="accounts">Accounts</Tabs.Tab>
+          <Tabs.Tab value="txmap">Transaction map</Tabs.Tab>
           <Tabs.Tab value="company">Company</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="team">
@@ -31,6 +31,9 @@ export function Settings() {
         </Tabs.Panel>
         <Tabs.Panel value="accounts">
           <Accounts />
+        </Tabs.Panel>
+        <Tabs.Panel value="txmap">
+          <TransactionMap />
         </Tabs.Panel>
         <Tabs.Panel value="company">
           <Company />
@@ -136,22 +139,11 @@ function Places() {
 }
 
 function Accounts() {
-  const queryClient = useQueryClient();
-  const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => get<Account[]>("/accounts") });
-  const rules = useQuery({ queryKey: ["posting-rules"], queryFn: () => get<Rule[]>("/posting-rules") });
+  const { accounts, rules, usable, repoint, saving } = useAccountAssignments();
   const [form, setForm] = useState({ code: "", name: "", type: "ASSET" });
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const errors = useBlurErrors();
-  const repoint = async (role: string, accountId: string | null) => {
-    try {
-      await put(`/posting-rules/${role}`, { accountId: Number(accountId) });
-      toastOk("Saved — new entries use it; past entries keep their account");
-      queryClient.invalidateQueries();
-    } catch (error) {
-      toastErr(error);
-    }
-  };
   const add = async () => {
     if (busy || !errors.submit(Boolean(form.code && form.name))) return;
     setBusy(true);
@@ -169,13 +161,12 @@ function Accounts() {
       setBusy(false);
     }
   };
-  const usable = (accounts.data ?? []).filter((a) => !a.isHeader && a.isActive).map((a) => ({ value: String(a.id), label: `${a.code} ${a.name}` }));
   return (
     <Stack>
       <Card withBorder className="section">
         <Text fw={600}>Account assignment</Text>
         <Text size="sm" c="dimmed" mb="sm">
-          Which account each kind of posting lands in. Inventory always posts to 1200 Inventory Asset (locked): the books check compares it to the stock records.
+          Which account each kind of posting lands in. {LOCKED_INVENTORY_NOTE}
         </Text>
         <Stack gap="xs">
           {(rules.data ?? []).map((r) => (
@@ -183,10 +174,10 @@ function Accounts() {
               <Text>{r.label}</Text>
               {r.locked ? (
                 <Badge color="gray">
-                  {r.account.code} {r.account.name} · locked
+                  {formatAccount(r.account)} · locked
                 </Badge>
               ) : (
-                <Select aria-label={r.label} placeholder={accounts.isLoading ? "Loading…" : undefined} disabled={accounts.isLoading} data={usable} value={String(r.account.id)} onChange={(v) => repoint(r.role, v)} w={260} />
+                <Select aria-label={r.label} placeholder={accounts.isLoading ? "Loading…" : formatAccount(r.account)} disabled={accounts.isLoading || saving} data={usable} value={String(r.account.id)} onChange={(v) => repoint(r.role, v)} allowDeselect={false} w={260} />
               )}
             </Group>
           ))}
