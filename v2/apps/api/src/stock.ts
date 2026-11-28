@@ -15,8 +15,8 @@ import type { Tx } from "./db";
 export type StockCtx = { tx: Tx; actor: string };
 
 type Register = "WH_IN" | "WH_OUT" | "ADJ";
-type Bucket = "ON_HAND" | "HELD";
-export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER"; id: number };
+type Bucket = "ON_HAND" | "HELD" | "CUSTODIAL";
+export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER" | "CUSTOMER_INVOICE"; id: number };
 
 async function ensureRows(tx: Tx, itemId: number, warehouseId: number) {
   await tx.$executeRaw`INSERT INTO "StockBalance" ("itemId", "warehouseId") VALUES (${itemId}, ${warehouseId}) ON CONFLICT DO NOTHING`;
@@ -125,23 +125,21 @@ async function lockPool(tx: Tx, itemId: number) {
   return pool!;
 }
 
-/**
- * Units leave owned stock at the item's average cost (WH-OUT). Lots are drawn
- * oldest-first — from `preferPoLineId`'s lots first when the units going out
- * are known to be that line's. Bill-line and lot filters are strict: a vendor
- * return cannot consume another bill's units. Returns the average pool cost.
- */
-export async function issueUnits(
-  ctx: StockCtx,
-  input: { itemId: number; warehouseId: number; qty: number; docNumber: string; counter: Counter; preferPoLineId?: number; billLineId?: number; lotIds?: number[]; register?: Register },
-): Promise<number> {
+type PhysicalIssue = {
+  itemId: number;
+  warehouseId: number;
+  qty: number;
+  docNumber: string;
+  counter: Counter;
+  preferPoLineId?: number;
+  billLineId?: number;
+  lotIds?: number[];
+  register?: Register;
+};
+
+async function takePhysicalUnits(ctx: StockCtx, input: PhysicalIssue, valueCents: number) {
   const { tx } = ctx;
-  const pool = await lockPool(tx, input.itemId);
-  const costCents = issueCost(pool, input.qty);
   await bump(tx, input.itemId, input.warehouseId, -input.qty, 0);
-  await tx.$executeRaw`
-    UPDATE "CostPool" SET "qty" = "qty" - ${input.qty}, "valueCents" = "valueCents" - ${costCents}, "version" = "version" + 1
-     WHERE "itemId" = ${input.itemId}`;
   const lots = await tx.$queryRaw<{ id: number; qtyRemaining: number }[]>`
     SELECT "id", "qtyRemaining" FROM "InventoryLot"
      WHERE "itemId" = ${input.itemId} AND "warehouseId" = ${input.warehouseId} AND "qtyRemaining" > 0
@@ -149,16 +147,95 @@ export async function issueUnits(
        AND (${input.lotIds === undefined} OR "id" = ANY(${input.lotIds ?? []}::int[]))
      ORDER BY ("poLineId" IS NOT DISTINCT FROM ${input.preferPoLineId ?? null}::int) DESC, "id"
      FOR UPDATE`;
+  const withdrawn: { lotId: number; qtyRemaining: number }[] = [];
   let left = input.qty;
   for (const lot of lots) {
     if (left === 0) break;
     const take = Math.min(left, lot.qtyRemaining);
     await tx.inventoryLot.update({ where: { id: lot.id }, data: { qtyRemaining: { decrement: take } } });
+    withdrawn.push({ lotId: lot.id, qtyRemaining: take });
     left -= take;
   }
   if (left > 0) throw new DomainError(`The lot trail for item ${input.itemId} is short by ${left}; run the books check`, 409);
-  await record(ctx, { bucket: "ON_HAND", qtyDelta: -input.qty, valueCents: costCents, ...input, register: input.register ?? "WH_OUT" });
+  await record(ctx, { bucket: "ON_HAND", qtyDelta: -input.qty, valueCents, ...input, register: input.register ?? "WH_OUT" });
+  return withdrawn;
+}
+
+async function changePool(tx: Tx, itemId: number, qty: number, valueCents: number) {
+  await tx.$executeRaw`
+    UPDATE "CostPool" SET "qty" = "qty" + ${qty}, "valueCents" = "valueCents" + ${valueCents}, "version" = "version" + 1
+     WHERE "itemId" = ${itemId}`;
+}
+
+/** Units leave owned stock at AVCO. Physical lots are drawn oldest first. */
+export async function issueUnits(ctx: StockCtx, input: PhysicalIssue): Promise<number> {
+  const pool = await lockPool(ctx.tx, input.itemId);
+  const costCents = issueCost(pool, input.qty);
+  await takePhysicalUnits(ctx, input, costCents);
+  await changePool(ctx.tx, input.itemId, -input.qty, -costCents);
   return costCents;
+}
+
+/** Changes a virtual location without making those units available to physical stock operations. */
+export async function changeSystemStock(tx: Tx, input: {
+  itemId: number; warehouseId: number; kind: "CUSTODIAL" | "VENDOR_HELD"; qty: number; uncostedQty?: number;
+}) {
+  const { itemId, warehouseId, kind, qty, uncostedQty = 0 } = input;
+  if (qty === 0 && uncostedQty === 0) return;
+  await tx.$executeRaw`
+    INSERT INTO "SystemStockBalance" ("itemId", "warehouseId", "kind")
+    VALUES (${itemId}, ${warehouseId}, ${kind}) ON CONFLICT DO NOTHING`;
+  const changed = await tx.$executeRaw`
+    UPDATE "SystemStockBalance"
+       SET "qty" = "qty" + ${qty}, "uncostedQty" = "uncostedQty" + ${uncostedQty}, "version" = "version" + 1
+     WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId} AND "kind" = ${kind}
+       AND "uncostedQty" + ${uncostedQty} BETWEEN 0 AND "qty" + ${qty}`;
+  if (!changed) throw new DomainError("The system location has insufficient stock. Run the books check.", 409);
+}
+
+type CustodyMovement = Pick<PhysicalIssue, "itemId" | "warehouseId" | "docNumber" | "counter">;
+
+async function changeCustody(ctx: StockCtx, input: CustodyMovement, qty: number, uncostedQty = 0) {
+  await changeSystemStock(ctx.tx, { ...input, kind: "CUSTODIAL", qty, uncostedQty });
+  if (qty) await record(ctx, { ...input, register: qty < 0 ? "WH_OUT" : "WH_IN", bucket: "CUSTODIAL", qtyDelta: qty, valueCents: 0 });
+}
+
+/** Shipment before invoice takes units off the shelf while keeping their cost in owned inventory. */
+export async function stageUninvoicedShipment(ctx: StockCtx, input: CustodyMovement, qty: number) {
+  await lockPool(ctx.tx, input.itemId);
+  await takePhysicalUnits(ctx, { ...input, qty }, 0);
+  await changeCustody(ctx, input, qty, qty);
+}
+
+/** Invoice at today's AVCO, moving the units still on the shelf into customer custody. */
+export async function invoiceOwnedUnits(ctx: StockCtx, input: CustodyMovement, qty: number, alreadyShipped: number) {
+  const pool = await lockPool(ctx.tx, input.itemId);
+  const costCents = issueCost(pool, qty);
+  const onShelf = qty - alreadyShipped;
+  const lots = onShelf > 0 ? await takePhysicalUnits(ctx, { ...input, qty: onShelf }, Math.round(costCents * onShelf / qty)) : [];
+  await changePool(ctx.tx, input.itemId, -qty, -costCents);
+  await changeCustody(ctx, input, onShelf - alreadyShipped, -alreadyShipped);
+  return { costCents, lots };
+}
+
+/** Warehouse issue physically releases units that already belong to the customer. */
+export async function releaseCustodialShipment(ctx: StockCtx, input: CustodyMovement, qty: number) {
+  await changeCustody(ctx, input, -qty);
+}
+
+export async function undoOwnedInvoice(ctx: StockCtx, input: CustodyMovement, qty: number, costCents: number, lots: { lotId: number; qtyRemaining: number }[]) {
+  const { tx } = ctx;
+  await lockPool(tx, input.itemId);
+  const onShelf = lots.reduce((total, lot) => total + lot.qtyRemaining, 0);
+  const alreadyShipped = qty - onShelf;
+  if (onShelf) {
+    await bump(tx, input.itemId, input.warehouseId, onShelf, 0);
+    for (const lot of lots) await tx.inventoryLot.update({ where: { id: lot.lotId }, data: { qtyRemaining: { increment: lot.qtyRemaining } } });
+    await record(ctx, { ...input, register: "WH_IN", bucket: "ON_HAND", qtyDelta: onShelf, valueCents: Math.round(costCents * onShelf / qty) });
+  }
+  await changePool(tx, input.itemId, qty, costCents);
+  await changeCustody(ctx, input, alreadyShipped - onShelf, alreadyShipped);
+  return alreadyShipped;
 }
 
 /**

@@ -8,20 +8,13 @@ import { inTx, type Db, type Tx } from "../db";
 import { actorOf, idParam, notFound, parse } from "../http";
 import { postEntry, reverseEntry } from "../ledger";
 import { nextNumber } from "../numbering";
-import { issueUnits } from "../stock";
+import { invoiceOwnedUnits, issueUnits, releaseCustodialShipment, stageUninvoicedShipment, undoOwnedInvoice } from "../stock";
 import { transition } from "../transition";
 
 /**
- * Sales orders mirror purchase orders: the order itself posts nothing.
- * Ship takes units out at average cost (Dr inventory shipped, not yet invoiced /
- * Cr inventory on hand). Invoice recognises the sale (Dr AR for the total;
- * Cr sales revenue, shipping revenue and sales tax payable) and moves the cost
- * of the shipped units it covers to COGS. A later shipment posts cost for
- * already-invoiced units in a separate entry on each invoice. A customer
- * payment clears the receivable (Dr Cash / Cr AR). Voiding an invoice reverses
- * its postings and puts their cost back in in-transit-out.
+ * New sales recognize revenue and cost at invoicing. A warehouse issue is
+ * physical only. Orders already using the previous flow finish on that basis.
  */
-
 const lineBody = z.object({
   itemId: z.number().int().positive(),
   qtyOrdered: z.number().int().positive(),
@@ -89,6 +82,13 @@ const dueDateFor = (invoiceDate: Date, termsDays: number) => new Date(invoiceDat
 async function lockOrder(tx: Tx, id: number) {
   const rows = await tx.$queryRaw<{ id: number }[]>`SELECT "id" FROM "SalesOrder" WHERE "id" = ${id} FOR UPDATE`;
   if (rows.length === 0) throw notFound("Sales order");
+}
+
+async function billAndHoldFor(tx: Tx, order: { id: number; billAndHold: boolean | null; lines: OrderLine[] }) {
+  if (order.billAndHold !== null) return order.billAndHold;
+  const billAndHold = order.lines.every((line) => line.qtyShipped === 0 && line.qtyInvoiced === 0);
+  await tx.salesOrder.update({ where: { id: order.id }, data: { billAndHold } });
+  return billAndHold;
 }
 
 async function refreshSalesOrder(tx: Tx, id: number) {
@@ -308,7 +308,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
     });
   });
 
-  /** Ship remaining units, or the quantities named. Stock leaves at average cost. */
+  /** Ship remaining units, or the quantities named. Customer-owned units leave custody. */
   app.post("/api/sales-orders/:id/ship", async (request) => {
     const { id } = parse(idParam, request.params);
     const body = parse(
@@ -325,7 +325,8 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be shipped only once per shipment", 400);
       const items = await tx.item.findMany({ where: { id: { in: so.lines.map((l) => l.itemId) } } });
       const warehouse = await tx.warehouse.findUnique({ where: { id: so.warehouseId } });
-      const plan: { line: (typeof so.lines)[number]; qty: number; name: string }[] = [];
+      const billAndHold = await billAndHoldFor(tx, so);
+      const plan: { line: (typeof so.lines)[number]; qty: number; fromShelf: number }[] = [];
       for (const ask of wanted) {
         const line = so.lines.find((l) => l.id === ask.lineId);
         if (!line) throw new DomainError("That line is not on this sales order", 400);
@@ -334,13 +335,44 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         const item = items.find((i) => i.id === line.itemId);
         if (!item) throw new DomainError(`Item ${line.itemId} was not found`, 400);
         if (item.trackingMode === "SERIAL") throw new DomainError(`${item.name} is serial-tracked; serial items can't be shipped on a sales order yet`, 400);
+        const custodial = billAndHold ? line.qtyInvoiced - (line.qtyShipped - line.preInvoiceShippedQty) : 0;
+        const fromShelf = Math.max(0, ask.qty - custodial);
         const balance = await tx.stockBalance.findUnique({ where: { itemId_warehouseId: { itemId: line.itemId, warehouseId: so.warehouseId } } });
         const have = balance ? balance.onHand - balance.reserved : 0;
-        if (have < ask.qty) throw new DomainError(`Not enough ${item.name} (${item.sku}): shipping needs ${ask.qty}, ${have} available at ${warehouse?.code ?? "that warehouse"}`, 400);
-        plan.push({ line, qty: ask.qty, name: item.name });
+        if (have < fromShelf) throw new DomainError(`Not enough ${item.name} (${item.sku}): shipping needs ${fromShelf}, ${have} available at ${warehouse?.code ?? "that warehouse"}`, 400);
+        plan.push({ line, qty: ask.qty, fromShelf });
       }
       const docNumber = await nextNumber(tx, "WH_OUT");
       const counter = { type: "SALES_ORDER" as const, id: so.id };
+      if (billAndHold) {
+        for (const step of plan) {
+          const movement = { itemId: step.line.itemId, warehouseId: so.warehouseId, docNumber, counter };
+          if (step.fromShelf) await stageUninvoicedShipment({ tx, actor }, movement, step.fromShelf);
+          const fromCustody = step.qty - step.fromShelf;
+          if (fromCustody) {
+            let remaining = fromCustody;
+            const lots = await tx.customerInvoiceStock.findMany({
+              where: { qtyRemaining: { gt: 0 }, invoiceLine: { salesOrderLineId: step.line.id, invoice: { status: State.customerInvoice.POSTED } } },
+              orderBy: { id: "asc" },
+            });
+            for (const lot of lots) {
+              const qty = Math.min(remaining, lot.qtyRemaining);
+              await tx.customerInvoiceStock.update({ where: { id: lot.id }, data: { qtyRemaining: { decrement: qty } } });
+              remaining -= qty;
+              if (remaining === 0) break;
+            }
+            if (remaining > 0) throw new DomainError("The invoice has fewer custodial units than expected. Run the books check.", 409);
+            await releaseCustodialShipment({ tx, actor }, movement, fromCustody);
+          }
+          await tx.salesOrderLine.update({
+            where: { id: step.line.id },
+            data: { qtyShipped: { increment: step.qty }, preInvoiceShippedQty: { increment: step.fromShelf } },
+          });
+        }
+        await audit(tx, actor, "so.shipped", "SalesOrder", so.id, { docNumber, valueCents: 0 });
+        const order = await refreshSalesOrder(tx, id);
+        return { docNumber, valueCents: 0, lines: plan.map(({ line, qty }) => ({ itemId: line.itemId, qty, valueCents: 0 })), order };
+      }
       const issued: { lineId: number; itemId: number; qty: number; valueCents: number }[] = [];
       const costByInvoice = new Map<number, { number: string; lines: AmountLine[] }>();
       for (const step of plan) {
@@ -440,14 +472,14 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       const wanted = body.lines ?? open.map((l) => ({ lineId: l.id, qty: l.qtyOrdered - l.qtyInvoiced }));
       if (wanted.length === 0) throw new DomainError(`${so.number} is already invoiced`, 409);
       if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be invoiced only once per invoice", 400);
+      const billAndHold = await billAndHoldFor(tx, so);
       const priced = wanted.map((ask) => {
         const line = so.lines.find((l) => l.id === ask.lineId);
         if (!line) throw new DomainError("That line is not on this sales order", 400);
         const left = line.qtyOrdered - line.qtyInvoiced;
         if (ask.qty > left) throw new DomainError(`Only ${left} left to invoice on that line`, 409);
-        // A void can leave shipped units uncosted while an older invoice is still open.
-        const qtyToCost = Math.max(0, Math.min(ask.qty, line.qtyShipped - line.qtyCosted));
-        const cogsCents = costOfShippedUnits(line, qtyToCost);
+        const qtyToCost = billAndHold ? ask.qty : Math.max(0, Math.min(ask.qty, line.qtyShipped - line.qtyCosted));
+        const cogsCents = billAndHold ? 0 : costOfShippedUnits(line, qtyToCost);
         return { line, qty: ask.qty, amountCents: ask.qty * line.unitPriceCents, qtyToCost, cogsCents };
       });
       const subtotalCents = priced.reduce((s, l) => s + l.amountCents, 0);
@@ -485,7 +517,27 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
             })),
           },
         },
+        include: { lines: true },
       });
+      if (billAndHold) {
+        for (const line of priced) {
+          const alreadyShipped = Math.min(line.qty, line.line.preInvoiceShippedQty);
+          const { costCents, lots } = await invoiceOwnedUnits({ tx, actor }, {
+            itemId: line.line.itemId, warehouseId: so.warehouseId, docNumber: number,
+            counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
+          }, line.qty, alreadyShipped);
+          line.cogsCents = costCents;
+          const invoiceLine = invoice.lines.find((row) => row.salesOrderLineId === line.line.id)!;
+          await tx.customerInvoiceLine.update({
+            where: { id: invoiceLine.id },
+            data: { cogsCents: costCents, custodialStock: { create: lots } },
+          });
+          await tx.salesOrderLine.update({
+            where: { id: line.line.id },
+            data: { preInvoiceShippedQty: { decrement: alreadyShipped } },
+          });
+        }
+      }
       await transition({
         machine: "customerInvoice",
         to: State.customerInvoice.POSTED,
@@ -510,7 +562,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
           { role: "salesTaxPayable" as const, amountCents: totals.taxCents },
           ...priced.flatMap((l) => [
             { role: "cogs" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
-            { role: "inventoryOutbound" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
+            { role: billAndHold ? "inventoryOnHand" as const : "inventoryOutbound" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
           ]),
         ],
       });
@@ -558,7 +610,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       const [locked] = await tx.$queryRaw<{ salesOrderId: number | null }[]>`SELECT "salesOrderId" FROM "CustomerInvoice" WHERE "id" = ${id} FOR UPDATE`;
       if (!locked) throw notFound("Invoice");
       if (locked.salesOrderId) await lockOrder(tx, locked.salesOrderId);
-      const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+      const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: { where: { qtyRemaining: { gt: 0 } } } } } } });
       if (invoice.paidCents > 0) throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
       await transition({
         machine: "customerInvoice",
@@ -580,10 +632,27 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         orderBy: { id: "asc" },
       });
       for (const costEntry of costEntries) await reverseEntry(tx, costEntry.id, actor);
-      const so = invoice.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: invoice.salesOrderId }, select: { id: true, number: true } }) : null;
+      const so = invoice.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: invoice.salesOrderId }, select: { id: true, number: true, warehouseId: true, billAndHold: true } }) : null;
       const restored: { itemId: number; soLineId: number; amountCents: number }[] = [];
       for (const line of invoice.lines) {
         if (!line.salesOrderLineId) continue;
+        if (so?.billAndHold && line.itemId) {
+          const alreadyShipped = await undoOwnedInvoice({ tx, actor }, {
+            itemId: line.itemId, warehouseId: so.warehouseId, docNumber: invoice.number,
+            counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
+          }, line.qty, line.cogsCents, line.custodialStock);
+          await tx.customerInvoiceStock.updateMany({ where: { invoiceLineId: line.id }, data: { qtyRemaining: 0 } });
+          await tx.salesOrderLine.update({
+            where: { id: line.salesOrderLineId },
+            data: {
+              qtyInvoiced: { decrement: line.qty },
+              qtyCosted: { decrement: line.qtyCosted },
+              cogsCents: { decrement: line.cogsCents },
+              preInvoiceShippedQty: { increment: alreadyShipped },
+            },
+          });
+          continue;
+        }
         const soLine = await tx.salesOrderLine.findUniqueOrThrow({ where: { id: line.salesOrderLineId } });
         let qtyCosted = soLine.qtyCosted - line.qtyCosted;
         let cogsCents = soLine.cogsCents - line.cogsCents;

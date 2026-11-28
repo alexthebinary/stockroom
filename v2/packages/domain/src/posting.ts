@@ -33,12 +33,13 @@ export const EVENTS = {
   // Value moves between two items inside the same account: the old item's line is negative, so it credits.
   INVENTORY_RECLASSIFICATION: { label: "Inventory reclassification", sides: { inventoryOnHand: "DEBIT" } },
   BUNDLE_SHIPPED: { label: "Bundle shipped", sides: { cogs: "DEBIT", inventoryOnHand: "CREDIT" } },
-  // Shipment parks cost in outbound.
+  // Kept for sales orders that entered the earlier shipment-posting flow.
   SALES_SHIPPED: { label: "Sales shipment", sides: { inventoryOutbound: "DEBIT", inventoryOnHand: "CREDIT" } },
-  // Revenue splits off shipping and tax. COGS relieves outbound for units this invoice covers.
+  WAREHOUSE_ISSUE: { label: "Warehouse issue", sides: {} },
+  // Revenue splits off shipping and tax. New invoices expense owned inventory at AVCO.
   INVOICE_POSTED: {
     label: "Customer invoice",
-    sides: { receivable: "DEBIT", cogs: "DEBIT", revenue: "CREDIT", shippingRevenue: "CREDIT", salesTaxPayable: "CREDIT", inventoryOutbound: "CREDIT" },
+    sides: { receivable: "DEBIT", cogs: "DEBIT", revenue: "CREDIT", shippingRevenue: "CREDIT", salesTaxPayable: "CREDIT", inventoryOnHand: "CREDIT", inventoryOutbound: "CREDIT" },
   },
   INVOICE_COSTED: { label: "Customer invoice costing", sides: { cogs: "DEBIT", inventoryOutbound: "CREDIT" } },
   // Legacy shipments expensed units in the shipment entry. Void puts that cost back in transit.
@@ -61,7 +62,8 @@ export const BUILTIN_DOCUMENTS = {
   "INVENTORY_ADJUSTMENT_LOSS": { name: "Inventory Adjustment Loss", class: "POSTING" },
   "INVENTORY_RECLASSIFICATION": { name: "Inventory Reclassification", class: "POSTING" },
   "BUNDLE_SHIPPED": { name: "Bundle Shipment", class: "POSTING" },
-  "SALES_SHIPPED": { name: "Warehouse Issue", class: "POSTING" },
+  "SALES_SHIPPED": { name: "Legacy Sales Shipment", class: "POSTING" },
+  "WAREHOUSE_ISSUE": { name: "Warehouse Issue", class: "NON_POSTING" },
   "INVOICE_POSTED": { name: "Sales Invoice", class: "POSTING" },
   "INVOICE_COSTED": { name: "Sales Invoice Cost", class: "POSTING" },
   "INVOICE_UNCOSTED": { name: "Sales Invoice Void Cost", class: "POSTING" },

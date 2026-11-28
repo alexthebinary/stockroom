@@ -52,7 +52,7 @@ describe("feedback #52: Sales shipments on the Stock page", () => {
     const list = ok(await admin.get("/api/sales-shipments")).body;
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({
-      number: shipped.docNumber, units: 4, valueCents: 2000,
+      number: shipped.docNumber, units: 4, valueCents: 0,
       order: { id: order.id, number: order.number }, customer: { name: "Northwind" },
     });
   });

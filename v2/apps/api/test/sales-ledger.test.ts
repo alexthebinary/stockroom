@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { expectBooksSound, ok, sampleCompany, testDb, type Client } from "./helpers";
 
 async function stocked(qty = 10, unitCostCents = 500) {
   const company = await sampleCompany();
@@ -8,6 +8,12 @@ async function stocked(qty = 10, unitCostCents = 500) {
   ok(await admin.post("/api/adjustments", { itemId: item.id, warehouseId: ids.warehouse, qty, unitCostCents, reason: "test stock" }));
   const customer = ok(await admin.post("/api/customers", { name: "Northwind", termsDays: 15 })).body;
   return { ...company, item, customer };
+}
+
+async function legacyOrder(admin: Client, body: unknown) {
+  const order = ok(await admin.post("/api/sales-orders", body)).body;
+  await testDb().salesOrder.update({ where: { id: order.id }, data: { billAndHold: false } });
+  return order;
 }
 
 type JournalLine = { role: string; side: string; amountCents: number; itemId: number | null; soLineId: number | null; customerId: number | null; account: { code: string } };
@@ -24,240 +30,114 @@ async function entry(event: string) {
   });
 }
 
-describe("feedback #56 and #55: shipment and invoice postings", () => {
-  it("ships into in-transit-out, then the invoice recognizes revenue, tax and COGS", async () => {
-    const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
+describe("feedback #62: bill-and-hold sales", () => {
+  it("posts revenue, shipping, tax and AVCO together, then ships from zero-value custody", async () => {
+    const { admin, ids, item, customer } = await stocked(4, 500);
+    const orderInput = {
+      customerId: customer.id, warehouseId: ids.warehouse, shippingCents: 200, taxRatePct: 10,
       lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
-    })).body;
-    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
-    expect(shipped.valueCents).toBe(2000);
-    expect(shipped.docNumber).toBe("WH-OUT-00001");
-
-    const shipEntry = await entry("SALES_SHIPPED");
-    expect(shipEntry.memo).toBe(`${shipped.docNumber} · ${order.number}`);
-    expect(shipEntry.sourceType).toBe("SALES_SHIP");
-    expect(shipEntry.sourceId).toBe(order.id);
-    const shipLines = shipEntry.lines as JournalLine[];
-    expect(sumRole(shipLines, "inventoryOutbound", "DEBIT")).toBe(2000);
-    expect(sumRole(shipLines, "inventoryOnHand", "CREDIT")).toBe(2000);
-    expect(sumRole(shipLines, "cogs", "DEBIT")).toBe(0);
-    expect(shipLines.every((l) => l.itemId === item.id && l.soLineId === order.lines[0].id)).toBe(true);
-    let report = await expectBooksSound();
-    expect(report.figures.outboundGlCents).toBe(2000);
-    expect(report.figures.outboundOpenCents).toBe(2000);
-
+    };
+    const order = ok(await admin.post("/api/sales-orders", orderInput)).body;
     const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
-    const invEntry = await entry("INVOICE_POSTED");
-    expect(invEntry.memo).toBe(`${invoice.number} · ${order.number}`);
-    expect(invEntry.sourceType).toBe("CUSTOMER_INVOICE");
-    expect(invEntry.sourceId).toBe(invoice.id);
-    expect(invoice.salesOrderId).toBe(order.id);
-    const invLines = invEntry.lines as JournalLine[];
-    expect(sumRole(invLines, "receivable", "DEBIT")).toBe(4800);
-    expect(sumRole(invLines, "revenue", "CREDIT")).toBe(4800);
-    expect(invLines.some((l) => l.role === "shippingRevenue" || l.role === "salesTaxPayable")).toBe(false);
-    expect(sumRole(invLines, "cogs", "DEBIT")).toBe(2000);
-    expect(sumRole(invLines, "inventoryOutbound", "CREDIT")).toBe(2000);
-    expect(invLines.find((l) => l.role === "receivable")?.customerId).toBe(customer.id);
-    expect(invLines.filter((l) => l.role === "cogs" || l.role === "inventoryOutbound").every((l) => l.itemId === item.id && l.soLineId === order.lines[0].id)).toBe(true);
-    const line = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: order.lines[0].id } });
-    expect(line).toMatchObject({ qtyShipped: 4, qtyInvoiced: 4, qtyCosted: 4, shippedValueCents: 2000, cogsCents: 2000 });
-    report = await expectBooksSound();
-    expect(report.figures.outboundGlCents).toBe(0);
-    expect(report.figures.outboundOpenCents).toBe(0);
-  });
-
-  it("invoices first, then the shipment expenses the units already billed", async () => {
-    const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
-    })).body;
-    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
-    expect(invoice.totalCents).toBe(4800);
-    const invLines = (await entry("INVOICE_POSTED")).lines as JournalLine[];
-    expect(sumRole(invLines, "receivable", "DEBIT")).toBe(4800);
-    expect(sumRole(invLines, "revenue", "CREDIT")).toBe(4800);
-    expect(sumRole(invLines, "cogs", "DEBIT")).toBe(0);
-    await expectBooksSound();
-
-    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
-    expect(shipped.valueCents).toBe(2000);
-    const shipLines = (await entry("SALES_SHIPPED")).lines as JournalLine[];
-    expect(shipLines).toHaveLength(2);
-    expect(shipLines.find((l) => l.role === "inventoryOutbound" && l.side === "DEBIT")?.amountCents).toBe(2000);
-    expect(sumRole(shipLines, "inventoryOnHand", "CREDIT")).toBe(2000);
-    const line = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: order.lines[0].id } });
-    expect(line).toMatchObject({ qtyShipped: 4, qtyInvoiced: 4, qtyCosted: 4, cogsCents: 2000 });
-    const report = await expectBooksSound();
-    expect(report.figures.outboundOpenCents).toBe(0);
-  });
-
-  it("posts a shipped unit's cost to the invoice that already covered it", async () => {
-    const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 1200 }],
-    })).body;
-    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
-    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
-    const { lines: shipLines } = await entry("SALES_SHIPPED");
-    const dimensions = { itemId: item.id, soLineId: order.lines[0].id, amountCents: shipped.valueCents };
-    expect(shipLines).toHaveLength(2);
-    expect(shipLines).toEqual(expect.arrayContaining([
-      expect.objectContaining({ ...dimensions, role: "inventoryOutbound", side: "DEBIT" }),
-      expect.objectContaining({ ...dimensions, role: "inventoryOnHand", side: "CREDIT" }),
-    ]));
-    const costing = await entry("INVOICE_COSTED");
-    expect(costing).toMatchObject({
-      sourceType: "CUSTOMER_INVOICE", sourceId: invoice.id,
-      memo: `${invoice.number} · ${order.number} · ${shipped.docNumber}`,
+    const db = testDb();
+    const inventory = { itemId: item.id, warehouseId: ids.warehouse };
+    const location = { itemId_warehouseId_kind: { ...inventory, kind: "CUSTODIAL" } };
+    const posted = await db.journalEntry.findMany({
+      where: { sourceType: "CUSTOMER_INVOICE", sourceId: invoice.id },
+      include: { lines: { include: { account: true } } },
     });
-    expect(costing.lines).toHaveLength(2);
-    expect(costing.lines).toEqual(expect.arrayContaining([
-      expect.objectContaining({ ...dimensions, role: "cogs", side: "DEBIT" }),
-      expect.objectContaining({ ...dimensions, role: "inventoryOutbound", side: "CREDIT" }),
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ event: "INVOICE_POSTED", date: new Date(invoice.invoiceDate) });
+    expect(posted[0]!.lines.map((line) => [line.account.code, line.side, line.amountCents])).toEqual(expect.arrayContaining([
+      ["1100", "DEBIT", 5500], ["4000", "CREDIT", 4800], ["4100", "CREDIT", 200],
+      ["2100", "CREDIT", 500], ["5000", "DEBIT", 2000], ["1200", "CREDIT", 2000],
     ]));
-    const updated = ok(await admin.get(`/api/customer-invoices/${invoice.id}`)).body;
-    expect(updated.lines[0]).toMatchObject({ qtyCosted: 1, cogsCents: shipped.valueCents });
-    expect((await expectBooksSound()).figures).toMatchObject({ outboundGlCents: 0, outboundOpenCents: 0 });
+    expect(posted[0]!.lines).toHaveLength(6);
+    expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 4, uncostedQty: 0 });
+    expect(await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: inventory } })).toMatchObject({ onHand: 0, reserved: 0 });
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: item.id } })).toMatchObject({ qty: 0, valueCents: 0 });
+    const other = ok(await admin.post("/api/sales-orders", orderInput)).body;
+    expect((await admin.post(`/api/sales-orders/${other.id}/ship`)).status).toBe(400);
+    expect((await admin.post(`/api/sales-orders/${other.id}/invoice`)).status).toBe(400);
+    const before = await db.journalEntry.count();
+
+    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
+    expect(shipped).toMatchObject({ valueCents: 0, order: { shippingStatus: "SHIPPED" } });
+    expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 0, uncostedQty: 0 });
+    expect(await db.journalEntry.count()).toBe(before);
+    const trial = ok(await admin.get("/api/reports/trial-balance")).body;
+    expect(trial.totalDebitCents).toBe(trial.totalCreditCents);
+    await expectBooksSound();
   });
 
-  it("allocates one shipment across invoices oldest first and gives the last invoice the rounding remainder", async () => {
-    const { admin, ids, item, customer } = await stocked(1, 10);
+  it("keeps pre-invoice shipments owned until invoicing, then costs partial invoices at AVCO", async () => {
+    const { admin, ids, item, customer } = await stocked(2, 10);
     ok(await admin.post("/api/adjustments", { itemId: item.id, warehouseId: ids.warehouse, qty: 1, unitCostCents: 11, reason: "odd cost" }));
     const order = ok(await admin.post("/api/sales-orders", {
       customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 2, unitPriceCents: 1200 }],
+      lines: [{ itemId: item.id, qtyOrdered: 3, unitPriceCents: 1200 }],
     })).body;
-    const lineId = order.lines[0].id;
-    const invoiceBody = { lines: [{ lineId, qty: 1 }] };
-    const first = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, invoiceBody)).body;
-    const second = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, invoiceBody)).body;
-    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
-    expect(shipped.valueCents).toBe(21);
-    const entries = await testDb().journalEntry.findMany({
-      where: { event: "INVOICE_COSTED", sourceType: "CUSTOMER_INVOICE", sourceId: { in: [first.id, second.id] } },
-      include: { lines: true }, orderBy: { sourceId: "asc" },
-    });
-    expect(entries.map((e) => [e.sourceId, sumRole(e.lines, "cogs", "DEBIT")])).toEqual([[first.id, 11], [second.id, 10]]);
-    const lines = await testDb().customerInvoiceLine.findMany({ where: { salesOrderLineId: lineId }, orderBy: { invoiceId: "asc" } });
-    expect(lines.map((l) => [l.invoiceId, l.qtyCosted, l.cogsCents])).toEqual([[first.id, 1, 11], [second.id, 1, 10]]);
-    expect((await expectBooksSound()).figures.outboundOpenCents).toBe(0);
-  });
-
-  it("posts one costing entry per shipment and reverses each entry when the invoice is voided", async () => {
-    const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 2, unitPriceCents: 1200 }],
-    })).body;
-    const lineId = order.lines[0].id;
-    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
-    const shipBody = { lines: [{ lineId, qty: 1 }] };
-    const first = ok(await admin.post(`/api/sales-orders/${order.id}/ship`, shipBody)).body;
-    const second = ok(await admin.post(`/api/sales-orders/${order.id}/ship`, shipBody)).body;
-    const source = { sourceType: "CUSTOMER_INVOICE", sourceId: invoice.id };
-    const costEntries = await testDb().journalEntry.findMany({
-      where: { ...source, event: "INVOICE_COSTED" }, include: { lines: true }, orderBy: { id: "asc" },
-    });
-    expect(costEntries.map((e) => [e.memo, sumRole(e.lines, "cogs", "DEBIT")])).toEqual([first, second].map((ship) => [
-      `${invoice.number} · ${order.number} · ${ship.docNumber}`, ship.valueCents,
-    ]));
-    const updated = ok(await admin.get(`/api/customer-invoices/${invoice.id}`)).body;
-    expect(updated.lines[0]).toMatchObject({ qtyCosted: 2, cogsCents: 1000 });
-    expect((await expectBooksSound()).figures.outboundOpenCents).toBe(0);
-
-    ok(await admin.post(`/api/customer-invoices/${invoice.id}/void`));
-    const reversals = await testDb().journalEntry.findMany({
-      where: source, include: { lines: true }, orderBy: { id: "asc" },
-    });
-    expect(reversals.map((e) => e.event)).toEqual([
-      "INVOICE_POSTED", "INVOICE_COSTED", "INVOICE_COSTED", "INVOICE_POSTED_REVERSAL", "INVOICE_COSTED_REVERSAL", "INVOICE_COSTED_REVERSAL",
-    ]);
-    expect(reversals.slice(3).map((e) => e.reversesId)).toEqual(reversals.slice(0, 3).map((e) => e.id));
-    for (const reversal of reversals.slice(4)) {
-      expect(sumRole(reversal.lines, "inventoryOutbound", "DEBIT")).toBe(500);
-      expect(sumRole(reversal.lines, "cogs", "CREDIT")).toBe(500);
-    }
-    const line = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: lineId } });
-    expect(line).toMatchObject({ qtyShipped: 2, qtyInvoiced: 0, qtyCosted: 0, shippedValueCents: 1000, cogsCents: 0 });
-    expect((await expectBooksSound()).figures).toMatchObject({ outboundGlCents: 1000, outboundOpenCents: 1000 });
-  });
-
-  it("after voiding one of two invoices, a replacement invoice costs only the quantity it bills", async () => {
-    const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 5, unitPriceCents: 1200 }],
-    })).body;
-    const lineId = order.lines[0].id;
-    const twoUnits = { lines: [{ lineId, qty: 2 }] };
-    const first = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, twoUnits)).body;
-    const second = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, twoUnits)).body;
-    ok(await admin.post(`/api/sales-orders/${order.id}/ship`, twoUnits));
-    ok(await admin.post(`/api/customer-invoices/${first.id}/void`));
-    const replacement = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, { lines: [{ lineId, qty: 1 }] })).body;
-    expect(replacement.lines[0]).toMatchObject({ qty: 1, qtyCosted: 1, cogsCents: 500 });
-    expect((await expectBooksSound()).figures.outboundOpenCents).toBe(500);
+    const db = testDb();
+    const before = await db.journalEntry.count();
     ok(await admin.post(`/api/sales-orders/${order.id}/ship`));
-    const updated = ok(await admin.get(`/api/customer-invoices/${second.id}`)).body;
-    expect(updated.lines[0]).toMatchObject({ qtyCosted: 2, cogsCents: 1000 });
-    expect((await expectBooksSound()).figures.outboundOpenCents).toBe(1000);
+    expect(await db.journalEntry.count()).toBe(before);
+    const location = { itemId_warehouseId_kind: { itemId: item.id, warehouseId: ids.warehouse, kind: "CUSTODIAL" } };
+    expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 3, uncostedQty: 3 });
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: item.id } })).toMatchObject({ qty: 3, valueCents: 31 });
+    await expectBooksSound();
+
+    const first = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, { lines: [{ lineId: order.lines[0].id, qty: 2 }] })).body;
+    const last = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+    expect(first.lines[0]).toMatchObject({ qtyCosted: 2, cogsCents: 21 });
+    expect(last.lines[0]).toMatchObject({ qtyCosted: 1, cogsCents: 10 });
+    expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 0, uncostedQty: 0 });
+    await expectBooksSound();
   });
 
-  it("costs only the overlap of a partial shipment and a partial invoice, and the last unit clears the remainder", async () => {
-    const { admin, ids, item, customer } = await stocked(4, 500);
+  it("voids a partly shipped invoice and restores only the original lots still at the warehouse", async () => {
+    const { admin, ids, item, customer } = await stocked(4);
     const order = ok(await admin.post("/api/sales-orders", {
       customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1000 }],
+      lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
+    })).body;
+    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+    ok(await admin.post(`/api/sales-orders/${order.id}/ship`, { lines: [{ lineId: order.lines[0].id, qty: 2 }] }));
+    ok(await admin.post(`/api/customer-invoices/${invoice.id}/void`));
+    const db = testDb();
+    expect(await db.inventoryLot.findFirstOrThrow({ where: { itemId: item.id } })).toMatchObject({ qtyRemaining: 2 });
+    expect(await db.stockBalance.findFirstOrThrow({ where: { itemId: item.id } })).toMatchObject({ onHand: 2 });
+    expect(await db.systemStockBalance.findFirstOrThrow({ where: { itemId: item.id, kind: "CUSTODIAL" } })).toMatchObject({ qty: 2, uncostedQty: 2 });
+    expect((await entry("INVOICE_POSTED_REVERSAL")).reversesId).toBe((await entry("INVOICE_POSTED")).id);
+    await expectBooksSound();
+    const replacement = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+    expect(replacement.lines[0]).toMatchObject({ qtyCosted: 4, cogsCents: 2000 });
+    ok(await admin.post(`/api/sales-orders/${order.id}/ship`));
+    await expectBooksSound();
+  });
+
+  it("allocates a partial issue to the oldest custodial invoice and stages only the excess", async () => {
+    const { admin, ids, item, customer } = await stocked(4);
+    const order = ok(await admin.post("/api/sales-orders", {
+      customerId: customer.id, warehouseId: ids.warehouse,
+      lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
     })).body;
     const lineId = order.lines[0].id;
-    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`, { lines: [{ lineId, qty: 3 }] })).body;
-    expect(shipped.valueCents).toBe(1500);
-    let report = await expectBooksSound();
-    expect(report.figures.outboundOpenCents).toBe(1500);
-
-    const first = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, { lines: [{ lineId, qty: 1 }] })).body;
-    expect(first.subtotalCents).toBe(1000);
-    expect(first.totalCents).toBe(1000);
-    let inv = (await entry("INVOICE_POSTED")).lines as JournalLine[];
-    expect(sumRole(inv, "cogs", "DEBIT")).toBe(500);
-    expect(sumRole(inv, "revenue", "CREDIT")).toBe(1000);
-    let line = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: lineId } });
-    expect(line).toMatchObject({ qtyShipped: 3, qtyInvoiced: 1, qtyCosted: 1, cogsCents: 500 });
-    report = await expectBooksSound();
-    expect(report.figures.outboundOpenCents).toBe(1000);
-
-    ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, { lines: [{ lineId, qty: 2 }] }));
-    inv = (await entry("INVOICE_POSTED")).lines as JournalLine[];
-    expect(sumRole(inv, "cogs", "DEBIT")).toBe(1000);
-    line = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: lineId } });
-    expect(line).toMatchObject({ qtyInvoiced: 3, qtyCosted: 3, cogsCents: 1500, shippedValueCents: 1500 });
-    report = await expectBooksSound();
-    expect(report.figures.outboundOpenCents).toBe(0);
-
-    const odd = ok(await admin.post("/api/items", { sku: "ODD-1", name: "Odd cost", priceCents: 100 })).body;
-    ok(await admin.post("/api/adjustments", { itemId: odd.id, warehouseId: ids.warehouse, qty: 2, unitCostCents: 10, reason: "two" }));
-    ok(await admin.post("/api/adjustments", { itemId: odd.id, warehouseId: ids.warehouse, qty: 1, unitCostCents: 11, reason: "one" }));
-    const oddOrder = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: odd.id, qtyOrdered: 3, unitPriceCents: 100 }],
-    })).body;
-    const oddLine = oddOrder.lines[0].id;
-    const oddShip = ok(await admin.post(`/api/sales-orders/${oddOrder.id}/ship`)).body;
-    expect(oddShip.valueCents).toBe(31);
-    ok(await admin.post(`/api/sales-orders/${oddOrder.id}/invoice`, { lines: [{ lineId: oddLine, qty: 2 }] }));
-    expect(sumRole((await entry("INVOICE_POSTED")).lines, "cogs", "DEBIT")).toBe(21);
+    const units = (qty: number) => ({ lines: [{ lineId, qty }] });
+    const first = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, units(1))).body;
+    const second = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`, units(1))).body;
+    const db = testDb();
+    ok(await admin.post(`/api/sales-orders/${order.id}/ship`, units(1)));
+    const custody = await db.customerInvoiceStock.findMany({ orderBy: { id: "asc" }, select: { qtyRemaining: true, invoiceLine: { select: { invoiceId: true } } } });
+    expect(custody.map((row) => [row.invoiceLine.invoiceId, row.qtyRemaining])).toEqual([[first.id, 0], [second.id, 1]]);
+    const before = await db.journalEntry.count();
+    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`, units(2))).body;
+    expect(ok(await admin.get("/api/sales-shipments")).body.find((doc: { number: string }) => doc.number === shipped.docNumber)).toMatchObject({ units: 2, valueCents: 0 });
+    expect(await db.journalEntry.count()).toBe(before);
+    expect(await db.systemStockBalance.findFirstOrThrow({ where: { kind: "CUSTODIAL", itemId: item.id } })).toMatchObject({ qty: 1, uncostedQty: 1 });
+    const last = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+    expect(last.lines[0]).toMatchObject({ qtyCosted: 2, cogsCents: 1000 });
+    expect(await db.systemStockBalance.findFirstOrThrow({ where: { kind: "CUSTODIAL", itemId: item.id } })).toMatchObject({ qty: 1, uncostedQty: 0 });
     await expectBooksSound();
-    ok(await admin.post(`/api/sales-orders/${oddOrder.id}/invoice`, { lines: [{ lineId: oddLine, qty: 1 }] }));
-    expect(sumRole((await entry("INVOICE_POSTED")).lines, "cogs", "DEBIT")).toBe(10);
-    const cleared = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: oddLine } });
-    expect(cleared).toMatchObject({ qtyCosted: 3, shippedValueCents: 31, cogsCents: 31 });
-    report = await expectBooksSound();
-    expect(report.figures.outboundOpenCents).toBe(0);
   });
 
   it("splits shipping and tax onto their own credits and omits a zero line", async () => {
@@ -292,32 +172,12 @@ describe("feedback #56 and #55: shipment and invoice postings", () => {
     await expectBooksSound();
   });
 
-  it("voiding an invoice puts the cost back in in-transit-out", async () => {
-    const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
-      customerId: customer.id, warehouseId: ids.warehouse,
-      lines: [{ itemId: item.id, qtyOrdered: 2, unitPriceCents: 1000 }],
-    })).body;
-    ok(await admin.post(`/api/sales-orders/${order.id}/ship`));
-    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
-    expect((await expectBooksSound()).figures.outboundOpenCents).toBe(0);
-    const voided = ok(await admin.post(`/api/customer-invoices/${invoice.id}/void`)).body;
-    expect(voided.status).toBe("VOID");
-    const line = await testDb().salesOrderLine.findUniqueOrThrow({ where: { id: order.lines[0].id } });
-    expect(line).toMatchObject({ qtyShipped: 2, qtyInvoiced: 0, qtyCosted: 0, shippedValueCents: 1000, cogsCents: 0 });
-    const report = await expectBooksSound();
-    expect(report.figures.outboundGlCents).toBe(1000);
-    expect(report.figures.outboundOpenCents).toBe(1000);
-    ok(await admin.post(`/api/sales-orders/${order.id}/invoice`));
-    expect((await expectBooksSound()).figures.outboundOpenCents).toBe(0);
-  });
-
   it("void after a legacy invoice-then-ship puts the shipment cost back in in-transit-out", async () => {
     const { admin, ids, item, customer } = await stocked();
-    const order = ok(await admin.post("/api/sales-orders", {
+    const order = await legacyOrder(admin, {
       customerId: customer.id, warehouseId: ids.warehouse,
       lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
-    })).body;
+    });
     const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
     const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
     expect(shipped.valueCents).toBe(2000);

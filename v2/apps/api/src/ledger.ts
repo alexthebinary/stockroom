@@ -40,11 +40,13 @@ async function syncTransactionMap(db: Db) {
       data: Object.entries(BUILTIN_DOCUMENTS).map(([eventType, definition]) => ({ ...definition, eventType, builtIn: true })),
       skipDuplicates: true,
     });
-    const inventoryLabel = { BILL_POSTED: "inventoryInbound", INVOICE_POSTED: "inventoryOutbound" };
+    const inventoryLabel = { BILL_POSTED: "inventoryInbound", INVOICE_POSTED: "inventoryOnHand" };
     await tx.transactionMapLine.createMany({
       data: documents.flatMap(({ id, eventType }) => {
         const event = eventType as EventType;
-        return Object.entries(EVENTS[event].sides).map(([role, side], sortOrder) => ({
+        return Object.entries(EVENTS[event].sides)
+          .filter(([role]) => event !== "INVOICE_POSTED" || role !== "inventoryOutbound")
+          .map(([role, side], sortOrder) => ({
           documentId: id,
           side,
           role,

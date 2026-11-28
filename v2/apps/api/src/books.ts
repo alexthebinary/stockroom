@@ -52,13 +52,15 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   }
   const pools = await db.costPool.findMany();
   const balances = await db.stockBalance.findMany();
+  const custody = await db.systemStockBalance.findMany({ where: { kind: "CUSTODIAL" } });
   const itemIds = new Set([...glByItem.keys(), ...pools.map((p) => p.itemId)]);
   for (const itemId of itemIds) {
     const gl = glByItem.get(itemId) ?? 0;
     const pool = pools.find((p) => p.itemId === itemId);
     if (gl !== (pool?.valueCents ?? 0)) problems.push(`Item ${itemId}: inventory on hand is ${gl} but its stock is valued at ${pool?.valueCents ?? 0}`);
     const onHand = balances.filter((b) => b.itemId === itemId).reduce((s, b) => s + b.onHand, 0);
-    if (onHand !== (pool?.qty ?? 0)) problems.push(`Item ${itemId}: ${onHand} on hand but ${pool?.qty ?? 0} units are costed`);
+    const awaitingInvoice = custody.filter((balance) => balance.itemId === itemId).reduce((sum, balance) => sum + balance.uncostedQty, 0);
+    if (onHand + awaitingInvoice !== (pool?.qty ?? 0)) problems.push(`Item ${itemId}: ${onHand} on hand and ${awaitingInvoice} shipped before invoicing but ${pool?.qty ?? 0} units are costed`);
   }
 
   // 3. Inventory in transit equals what bills charged and has not landed, PO line by PO line.
@@ -81,7 +83,10 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     if (l.soLineId == null) problems.push("An inventory shipped line has no sales order line");
     else glBySoLine.set(l.soLineId, (glBySoLine.get(l.soLineId) ?? 0) + signed(l));
   }
-  const soLines = await db.salesOrderLine.findMany({ select: { id: true, qtyShipped: true, qtyCosted: true, shippedValueCents: true, cogsCents: true } });
+  const soLines = await db.salesOrderLine.findMany({
+    where: { salesOrder: { OR: [{ billAndHold: false }, { billAndHold: null }] } },
+    select: { id: true, qtyShipped: true, qtyCosted: true, shippedValueCents: true, cogsCents: true },
+  });
   const outboundOf = (line: { shippedValueCents: number; cogsCents: number }) => line.shippedValueCents - line.cogsCents;
   const soLineIds = new Set(soLines.map((line) => line.id));
   for (const line of soLines) {
@@ -120,6 +125,29 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     ] as const) {
       const registered = movements.find((m) => m.itemId === b.itemId && m.warehouseId === b.warehouseId && m.bucket === bucket)?._sum.qtyDelta ?? 0;
       if (registered !== qty) problems.push(`Item ${b.itemId} at warehouse ${b.warehouseId}: ${bucket} is ${qty} but the registers say ${registered}`);
+    }
+  }
+
+  // Customer custody is independent of physical stock and the inventory asset.
+  const custodyOrders = await db.salesOrderLine.findMany({
+    where: { salesOrder: { billAndHold: true } },
+    include: { salesOrder: { select: { warehouseId: true } } },
+  });
+  const custodyKey = (itemId: number, warehouseId: number) => `${itemId}/${warehouseId}`;
+  const expectedCustody = new Map<string, { qty: number; uncostedQty: number }>();
+  for (const line of custodyOrders) {
+    const key = custodyKey(line.itemId, line.salesOrder.warehouseId);
+    const balance = expectedCustody.get(key) ?? { qty: 0, uncostedQty: 0 };
+    balance.qty += line.qtyInvoiced - line.qtyShipped + 2 * line.preInvoiceShippedQty;
+    balance.uncostedQty += line.preInvoiceShippedQty;
+    expectedCustody.set(key, balance);
+  }
+  const actualCustody = new Map(custody.map((balance) => [custodyKey(balance.itemId, balance.warehouseId), balance]));
+  for (const key of new Set([...expectedCustody.keys(), ...actualCustody.keys()])) {
+    const expected = expectedCustody.get(key);
+    const actual = actualCustody.get(key);
+    if ((expected?.qty ?? 0) !== (actual?.qty ?? 0) || (expected?.uncostedQty ?? 0) !== (actual?.uncostedQty ?? 0)) {
+      problems.push(`Item/warehouse ${key}: customer custodial stock does not match sales orders`);
     }
   }
 

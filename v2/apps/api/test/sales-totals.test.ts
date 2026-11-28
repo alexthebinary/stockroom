@@ -12,6 +12,7 @@ const { InvoiceDetail, SalesOrderDetail } = await import(resolve(import.meta.dir
 async function setup() {
   const company = await sampleCompany();
   const item = ok(await company.admin.post("/api/items", { sku: "TOT-1", name: "Totals item", priceCents: 1000 })).body;
+  ok(await company.admin.post("/api/adjustments", { itemId: item.id, warehouseId: company.ids.warehouse, qty: 3, unitCostCents: 100, reason: "test stock" }));
   const customer = ok(await company.admin.post("/api/customers", { name: "Contoso" })).body;
   return { ...company, item, customer };
 }

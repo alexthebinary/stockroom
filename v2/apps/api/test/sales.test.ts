@@ -32,20 +32,18 @@ describe("sales", () => {
     expect(first.invoicingStatus).toBe("NOT_INVOICED");
   });
 
-  it("ships at average cost, invoices AR and revenue, and a payment clears AR", async () => {
+  it("ships without a journal entry, invoices AR, revenue and AVCO, and a payment clears AR", async () => {
     const { admin, ids, item, customer } = await stocked();
     const order = ok(await admin.post("/api/sales-orders", {
       customerId: customer.id, warehouseId: ids.warehouse,
       lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
     })).body;
     const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
-    expect(shipped.valueCents).toBe(4 * 500);
+    expect(shipped.valueCents).toBe(0);
     const db = testDb();
     expect((await db.stockBalance.findFirstOrThrow({ where: { itemId: item.id, warehouseId: ids.warehouse } })).onHand).toBe(6);
 
-    const shipEntry = await db.journalEntry.findFirstOrThrow({ where: { event: "SALES_SHIPPED" }, include: { lines: { include: { account: true } } } });
-    expect(shipEntry.lines.find((l) => l.role === "inventoryOutbound")).toMatchObject({ side: "DEBIT", amountCents: 2000, account: { code: "1200" } });
-    expect(shipEntry.lines.find((l) => l.role === "inventoryOnHand")).toMatchObject({ side: "CREDIT", amountCents: 2000, account: { code: "1200" } });
+    expect(await db.journalEntry.count({ where: { sourceType: "SALES_SHIP", sourceId: order.id } })).toBe(0);
 
     const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
     expect(invoice.number).toBe("INV-00001");
@@ -54,6 +52,8 @@ describe("sales", () => {
     const invEntry = await db.journalEntry.findFirstOrThrow({ where: { event: "INVOICE_POSTED" }, include: { lines: { include: { account: true } } } });
     expect(sum(invEntry.lines, "1100", "DEBIT")).toBe(4800);
     expect(sum(invEntry.lines, "4000", "CREDIT")).toBe(4800);
+    expect(sum(invEntry.lines, "5000", "DEBIT")).toBe(2000);
+    expect(sum(invEntry.lines, "1200", "CREDIT")).toBe(2000);
     expect(invEntry.lines.find((l) => l.role === "receivable")?.customerId).toBe(customer.id);
 
     const payment = ok(await admin.post(`/api/customer-invoices/${invoice.id}/payments`, { amountCents: 4800 })).body;

@@ -332,13 +332,15 @@ model InventoryLot {
   valueCents    Int      @default(0)
   createdAt     DateTime @default(now())
 
+  customerCustody CustomerInvoiceStock[]
+
   @@index([itemId, qtyRemaining])
   @@index([poLineId])
   @@index([billLineId])
 }
 
 /// The unit registers of the WMS doc (WH-IN, WH-OUT, ADJ), append-only.
-/// bucket: ON_HAND | HELD. counterType names the document that justifies the
+/// bucket: ON_HAND | HELD | CUSTODIAL. counterType names the document that justifies the
 /// movement: BILL for landed stock, PO for held stock, VENDOR_CREDIT, OPENING.
 model StockMovement {
   id          Int      @id @default(autoincrement())
@@ -726,6 +728,7 @@ model Customer {
 /// until it is shipped (cost) or invoiced (revenue).
 model SalesOrder {
   id              Int      @id @default(autoincrement())
+  billAndHold Boolean? @default(true)
   number          String   @unique
   customerId      Int?
   warehouseId     Int
@@ -765,6 +768,7 @@ model SalesOrderLine {
   qtyInvoiced       Int @default(0)
   qtyCosted         Int @default(0)
   shippedValueCents Int @default(0)
+  preInvoiceShippedQty Int @default(0)
   cogsCents         Int @default(0)
 
   salesOrder   SalesOrder            @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
@@ -818,14 +822,29 @@ model CustomerInvoiceLine {
   qty              Int     @default(0)
   unitPriceCents   Int     @default(0)
   amountCents      Int     @default(0)
-  /// Units and cost this invoice moved from shipped-not-invoiced inventory to COGS. Void rolls these back.
+  /// Units and cost recognized by this invoice. Void rolls these back.
   qtyCosted        Int     @default(0)
   cogsCents        Int     @default(0)
 
   invoice        CustomerInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   salesOrderLine SalesOrderLine? @relation(fields: [salesOrderLineId], references: [id])
 
+  custodialStock CustomerInvoiceStock[]
+
   @@index([invoiceId])
+}
+
+/// The original lots and units still physically held for an invoice.
+model CustomerInvoiceStock {
+  id            Int @id @default(autoincrement())
+  invoiceLineId Int
+  lotId         Int
+  qtyRemaining  Int
+
+  invoiceLine CustomerInvoiceLine @relation(fields: [invoiceLineId], references: [id], onDelete: Cascade)
+  lot         InventoryLot        @relation(fields: [lotId], references: [id])
+
+  @@index([invoiceLineId, id])
 }
 
 /// status: POSTED | VOID (payment machine). Dr cash / Cr accounts receivable.

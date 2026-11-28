@@ -515,7 +515,7 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
 
   /** Sales shipments (WH-OUT against a sales order): what left the warehouse for customers, one row per document, newest first. */
   app.get("/api/sales-shipments", async () => {
-    const moves = await db.stockMovement.findMany({ where: { register: "WH_OUT", counterType: "SALES_ORDER", bucket: "ON_HAND" }, orderBy: { id: "desc" }, take: 1000 });
+    const moves = await db.stockMovement.findMany({ where: { register: "WH_OUT", counterType: "SALES_ORDER", bucket: { in: ["ON_HAND", "CUSTODIAL"] }, qtyDelta: { lt: 0 } }, orderBy: { id: "desc" }, take: 1000 });
     const orders = await db.salesOrder.findMany({
       where: { id: { in: [...new Set(moves.map((m) => m.counterId))] } },
       select: { id: true, number: true, customer: { select: { id: true, name: true } } },
