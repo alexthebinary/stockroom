@@ -4,7 +4,6 @@ import {
   DEFAULT_ROLE_ACCOUNTS,
   landedCost,
   planEntry,
-  receiptValue,
   type PlannedLine,
 } from "../src";
 
@@ -46,12 +45,8 @@ describe("GAAP guide §II.1 — Vendor Bill, Inventory (purchase cycle)", () => 
       { role: "inventoryInbound", itemId: 1, amountCents: widgets!.landedCents },
       { role: "payable", vendorId: 1, amountCents: widgets!.landedCents },
     ]);
-    const receipt = planEntry("RECEIPT_LANDED", [
-      { role: "inventoryOnHand", itemId: 1, amountCents: receiptValue(widgets!.landedCents, 2, 0, 2) },
-      { role: "inventoryInbound", itemId: 1, amountCents: receiptValue(widgets!.landedCents, 2, 0, 2) },
-    ]);
     expect(asTheGuideReadsIt(bill)).toEqual({ "Inventory Asset": dr(1100), "Accounts Payable": cr(1100) });
-    expect(asTheGuideReadsIt(bill, receipt)).toEqual({ "Inventory Asset": dr(1100), "Accounts Payable": cr(1100) });
+    expect(() => planEntry("WAREHOUSE_RECEIPT", [])).toThrow(/nothing to post/);
   });
 
   it("3. Full purchase return (bill unpaid): Dr AP 1,100 / Cr Inventory Asset 1,100", () => {

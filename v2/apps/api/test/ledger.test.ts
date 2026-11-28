@@ -33,6 +33,9 @@ describe("ledger", () => {
     expect(byName("Sales Invoice").class).toBe("POSTING");
     expect(sides(byName("Sales Invoice"))).toEqual(["CREDIT 1200", "CREDIT 2100", "CREDIT 4000", "CREDIT 4100", "DEBIT 1100", "DEBIT 5000"]);
     expect(sides(byName("Vendor Bill"))).toEqual(["CREDIT 2000", "DEBIT 1200"]);
+    for (const name of ["Warehouse Issue", "Warehouse Receipt"]) {
+      expect(byName(name)).toMatchObject({ class: "NON_POSTING", lines: [] });
+    }
     const cash = accounts.find((account: { code: string }) => account.code === "1000");
     const equity = accounts.find((account: { code: string }) => account.code === "3000");
     const created = ok(await admin.post("/api/transaction-map", {

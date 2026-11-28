@@ -87,6 +87,7 @@ export async function landUnits(
     poLineId?: number;
     receiptLineId?: number;
     billLineId?: number;
+    receiptNonPosting?: boolean;
   },
 ) {
   const { tx } = ctx;
@@ -109,6 +110,7 @@ export async function landUnits(
       warehouseId: input.warehouseId,
       poLineId: input.poLineId,
       receiptLineId: input.receiptLineId,
+      receiptNonPosting: input.receiptNonPosting,
       sourceType: input.counter.type,
       sourceId: input.counter.id,
       qtyIn: input.qty,

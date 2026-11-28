@@ -1,8 +1,8 @@
 import { type AllocationBasis, DomainError, State } from "@pi/domain";
 import { postEntry, reverseEntry } from "../ledger";
-import { type StockCtx, unlandLot } from "../stock";
+import { changeSystemStock, type StockCtx, unlandLot } from "../stock";
 import { transition } from "../transition";
-import { applyLineAdjustment } from "./adjust";
+import { applyLineAdjustment, billLineStock } from "./adjust";
 import { ensureDraftBill } from "./bills";
 import { refreshPoStatus } from "./po";
 import { lockBill } from "./locks";
@@ -44,6 +44,11 @@ export async function voidBill(ctx: StockCtx, billId: number) {
       }
     }
     const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: bill.poId! } });
+    for (const line of bill.lines) {
+      if (!line.vendorHeld || !line.itemId) continue;
+      const { pending } = await billLineStock(tx, line.id);
+      await changeSystemStock(tx, { itemId: line.itemId, warehouseId: po.warehouseId, kind: "VENDOR_HELD", qty: -pending });
+    }
     const unlanded = [];
     for (const lot of lots) {
       const receiptLine = await tx.receiptLine.findUniqueOrThrow({ where: { id: lot.receiptLineId! }, include: { receipt: true } });
@@ -68,7 +73,7 @@ export async function voidBill(ctx: StockCtx, billId: number) {
         data: { qtyLanded: { decrement: lot.qtyIn }, qtyHeld: { increment: lot.qtyIn }, inboundCents: { increment: lot.valueCents } },
       });
       await refreshReceiptState(tx, receiptLine.receiptId);
-      unlanded.push({ itemId: lot.itemId, poLineId: lot.poLineId!, valueCents: lot.valueCents });
+      if (!lot.receiptNonPosting) unlanded.push({ itemId: lot.itemId, poLineId: lot.poLineId!, valueCents: lot.valueCents });
     }
     if (unlanded.length) {
       await postEntry(tx, {

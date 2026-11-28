@@ -2,7 +2,7 @@ import { type AllocationBasis, DomainError, landedCost, type LandedLine, State }
 import type { Tx } from "../db";
 import { postEntry } from "../ledger";
 import { nextNumber } from "../numbering";
-import { landUnits, type StockCtx } from "../stock";
+import { changeSystemStock, landUnits, type StockCtx } from "../stock";
 import { transition } from "../transition";
 import { billLineStock, unbilledInboundShare } from "./adjust";
 import { refreshPoStatus } from "./po";
@@ -165,6 +165,7 @@ export async function postInventoryBill(ctx: StockCtx, billId: number, expectedV
   if (lines.length === 0) throw new DomainError("A bill needs at least one line with a quantity", 400);
 
   const landed = landedFor(bill);
+  const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: bill.poId! }, select: { id: true, warehouseId: true } });
   const vendor = await tx.vendor.findUniqueOrThrow({ where: { id: bill.vendorId } });
   const entryLines = [];
   let total = 0;
@@ -175,11 +176,12 @@ export async function postInventoryBill(ctx: StockCtx, billId: number, expectedV
       throw new DomainError(`Line ${billLine.id} bills ${l.qty} but only ${Math.max(poLine.qtyOrdered, poLine.qtyReceived) - poLine.qtyBilled} are ordered or received and not yet billed`, 400);
     }
     const priorFreight = await unbilledInboundShare(tx, poLine.id, l.qty);
-    await tx.vendorBillLine.update({ where: { id: billLine.id }, data: { freightCents: l.freightCents, landedCents: l.landedCents, inboundCents: l.landedCents + priorFreight } });
+    await tx.vendorBillLine.update({ where: { id: billLine.id }, data: { freightCents: l.freightCents, landedCents: l.landedCents, inboundCents: l.landedCents + priorFreight, vendorHeld: true } });
     await tx.purchaseOrderLine.update({
       where: { id: poLine.id },
       data: { qtyBilled: { increment: l.qty }, billedCents: { increment: l.landedCents }, inboundCents: { increment: l.landedCents } },
     });
+    await changeSystemStock(tx, { itemId: poLine.itemId, warehouseId: po.warehouseId, kind: "VENDOR_HELD", qty: l.qty });
     const unitCost = Math.round(l.goodsCents / l.qty);
     await tx.item.update({ where: { id: billLine.itemId! }, data: { lastCostCents: unitCost } });
     await tx.vendorItem.updateMany({ where: { vendorId: vendor.id, itemId: billLine.itemId! }, data: { lastCostCents: unitCost } });
@@ -197,23 +199,23 @@ export async function postInventoryBill(ctx: StockCtx, billId: number, expectedV
     lines: [...entryLines, { role: "payable", amountCents: total, vendorId: vendor.id }],
   });
 
-  await landHeldUnits(ctx, bill.id, bill.poId!, lines.map((l) => l.poLineId!), bill.billDate);
+  await landHeldUnits(ctx, bill.id, po, lines.map((l) => l.poLineId!));
   await refreshPoStatus(tx, bill.poId!);
   return tx.vendorBill.findUniqueOrThrow({ where: { id: bill.id }, include: { lines: true } });
 }
 
 /** Held units on these PO lines that the bill now covers land, oldest receipt first. */
-async function landHeldUnits(ctx: StockCtx, billId: number, poId: number, poLineIds: number[], billDate: Date) {
-  const { tx, actor } = ctx;
-  const byReceipt = new Map<number, { itemId: number; poLineId: number; valueCents: number }[]>();
+async function landHeldUnits(ctx: StockCtx, billId: number, po: { id: number; warehouseId: number }, poLineIds: number[]) {
+  const { tx } = ctx;
+  const receipts = new Set<number>();
   for (const poLineId of poLineIds) {
-    let line = await tx.purchaseOrderLine.findUniqueOrThrow({ where: { id: poLineId } });
+    const line = await tx.purchaseOrderLine.findUniqueOrThrow({ where: { id: poLineId } });
     const owner = await tx.vendorBillLine.findFirstOrThrow({ where: { billId, poLineId } });
     let pendingQty = (await billLineStock(tx, owner.id)).pending;
     let inboundCents = owner.inboundCents;
     let toLand = Math.min(line.qtyHeld, pendingQty);
     if (toLand <= 0) continue;
-    const pending = await tx.receiptLine.findMany({ where: { poLineId, receipt: { poId } }, include: { receipt: true }, orderBy: { id: "asc" } });
+    const pending = await tx.receiptLine.findMany({ where: { poLineId, receipt: { poId: po.id } }, include: { receipt: true }, orderBy: { id: "asc" } });
     for (const receiptLine of pending) {
       const waiting = receiptLine.qty - receiptLine.landedQty;
       if (waiting <= 0 || toLand === 0) continue;
@@ -230,7 +232,9 @@ async function landHeldUnits(ctx: StockCtx, billId: number, poId: number, poLine
         poLineId,
         receiptLineId: receiptLine.id,
         billLineId: owner.id,
+        receiptNonPosting: true,
       });
+      await changeSystemStock(tx, { itemId: line.itemId, warehouseId: po.warehouseId, kind: "VENDOR_HELD", qty: -n });
       await tx.receiptLine.update({ where: { id: receiptLine.id }, data: { landedQty: { increment: n }, valueCents: { increment: valueCents } } });
       const heldSerials = await tx.serialUnit.findMany({ where: { receiptLineId: receiptLine.id, state: State.serialUnit.HELD }, orderBy: { id: "asc" }, take: n });
       if (heldSerials.length > 0) {
@@ -249,30 +253,13 @@ async function landHeldUnits(ctx: StockCtx, billId: number, poId: number, poLine
       inboundCents -= valueCents;
       pendingQty -= n;
       await tx.vendorBillLine.update({ where: { id: owner.id }, data: { inboundCents } });
-      line = await tx.purchaseOrderLine.update({
+      await tx.purchaseOrderLine.update({
         where: { id: poLineId },
         data: { qtyHeld: { decrement: n }, qtyLanded: { increment: n }, inboundCents: { decrement: valueCents } },
       });
-      const list = byReceipt.get(receiptLine.receiptId) ?? [];
-      list.push({ itemId: line.itemId, poLineId, valueCents });
-      byReceipt.set(receiptLine.receiptId, list);
+      receipts.add(receiptLine.receiptId);
       toLand -= n;
     }
   }
-  for (const [receiptId, landed] of byReceipt) {
-    const receipt = await tx.warehouseReceipt.findUniqueOrThrow({ where: { id: receiptId } });
-    await postEntry(tx, {
-      event: "RECEIPT_LANDED",
-      date: receipt.receivedAt > billDate ? receipt.receivedAt : billDate,
-      sourceType: "RECEIPT",
-      sourceId: receiptId,
-      actor,
-      memo: `${receipt.number} lands against the bill`,
-      lines: landed.flatMap((l) => [
-        { role: "inventoryOnHand" as const, amountCents: l.valueCents, itemId: l.itemId, poLineId: l.poLineId },
-        { role: "inventoryInbound" as const, amountCents: l.valueCents, itemId: l.itemId, poLineId: l.poLineId },
-      ]),
-    });
-    await refreshReceiptState(tx, receiptId);
-  }
+  for (const receiptId of receipts) await refreshReceiptState(tx, receiptId);
 }

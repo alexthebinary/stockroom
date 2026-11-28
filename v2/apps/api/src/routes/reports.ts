@@ -86,21 +86,31 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     return { rows, totalDebitCents: posting.reduce((s, r) => s + r.debitCents, 0), totalCreditCents: posting.reduce((s, r) => s + r.creditCents, 0) };
   });
 
-  /** Stock value item by item, against the ledger's on-hand inventory for that item. */
+  /** Owned stock value item by item, against the Inventory Asset account. */
   app.get("/api/reports/valuation", async () => {
-    const [items, balances, pools, gl] = await db.$transaction(async (tx) => {
+    const [items, balances, pools, inbound, legacyOutbound, vendorHeld, gl] = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       return Promise.all([
         tx.item.findMany({ orderBy: { sku: "asc" } }),
         tx.stockBalance.groupBy({ by: ["itemId"], _sum: { onHand: true, held: true } }),
         tx.costPool.findMany(),
-        tx.journalLine.groupBy({ by: ["itemId", "side"], where: { role: "inventoryOnHand" }, _sum: { amountCents: true } }),
+        tx.purchaseOrderLine.groupBy({ by: ["itemId"], _sum: { inboundCents: true } }),
+        tx.salesOrderLine.groupBy({
+          by: ["itemId"],
+          where: { salesOrder: { OR: [{ billAndHold: false }, { billAndHold: null }] } },
+          _sum: { shippedValueCents: true, cogsCents: true },
+        }),
+        tx.systemStockBalance.groupBy({ by: ["itemId"], where: { kind: "VENDOR_HELD" }, _sum: { qty: true } }),
+        tx.journalLine.groupBy({ by: ["itemId", "side"], where: { account: { code: "1200" } }, _sum: { amountCents: true } }),
       ]);
     }, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 });
     const rows = items
       .map((item) => {
         const balance = balances.find((b) => b.itemId === item.id);
         const pool = pools.find((p) => p.itemId === item.id);
+        const inTransit = inbound.find((row) => row.itemId === item.id)?._sum.inboundCents ?? 0;
+        const outbound = legacyOutbound.find((row) => row.itemId === item.id)?._sum;
+        const valueCents = (pool?.valueCents ?? 0) + inTransit + (outbound?.shippedValueCents ?? 0) - (outbound?.cogsCents ?? 0);
         const glCents = gl.filter((g) => g.itemId === item.id).reduce((s, g) => s + (g.side === "DEBIT" ? 1 : -1) * (g._sum.amountCents ?? 0), 0);
         return {
           itemId: item.id,
@@ -110,13 +120,14 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
           category: item.category,
           onHand: balance?._sum.onHand ?? 0,
           held: balance?._sum.held ?? 0,
-          valueCents: pool?.valueCents ?? 0,
+          vendorHeld: vendorHeld.find((row) => row.itemId === item.id)?._sum.qty ?? 0,
+          valueCents,
           averageCents: pool && pool.qty > 0 ? pool.valueCents / pool.qty : 0,
           glCents,
-          varianceCents: glCents - (pool?.valueCents ?? 0),
+          varianceCents: glCents - valueCents,
         };
       })
-      .filter((r) => r.onHand || r.held || r.valueCents || r.glCents);
+      .filter((r) => r.onHand || r.held || r.vendorHeld || r.valueCents || r.glCents);
     return { rows, totalValueCents: rows.reduce((s, r) => s + r.valueCents, 0), totalGlCents: rows.reduce((s, r) => s + r.glCents, 0) };
   });
 

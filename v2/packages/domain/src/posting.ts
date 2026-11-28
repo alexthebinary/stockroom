@@ -15,6 +15,7 @@ export const EVENTS = {
   OPENING_STOCK: { label: "Opening stock", sides: { inventoryOnHand: "DEBIT", openingEquity: "CREDIT" } },
   BILL_POSTED: { label: "Vendor bill – inventory", sides: { inventoryInbound: "DEBIT", payable: "CREDIT" } },
   RECEIPT_LANDED: { label: "Warehouse receipt", sides: { inventoryOnHand: "DEBIT", inventoryInbound: "CREDIT" } },
+  WAREHOUSE_RECEIPT: { label: "Warehouse receipt", sides: {} },
   FREIGHT_IN_POSTED: {
     label: "Vendor bill – freight-in",
     sides: { inventoryInbound: "DEBIT", inventoryOnHand: "DEBIT", cogs: "DEBIT", payable: "CREDIT" },
@@ -53,7 +54,8 @@ export const EVENTS = {
 export const BUILTIN_DOCUMENTS = {
   "OPENING_STOCK": { name: "Opening Stock", class: "POSTING" },
   "BILL_POSTED": { name: "Vendor Bill", class: "POSTING" },
-  "RECEIPT_LANDED": { name: "Warehouse Receipt", class: "POSTING" },
+  "RECEIPT_LANDED": { name: "Legacy Receipt Reversal", class: "POSTING" },
+  "WAREHOUSE_RECEIPT": { name: "Warehouse Receipt", class: "NON_POSTING" },
   "FREIGHT_IN_POSTED": { name: "Freight-in Bill", class: "POSTING" },
   "FREIGHT_OUT_POSTED": { name: "Freight-out Bill", class: "POSTING" },
   "VENDOR_PRICE_ALLOWANCE": { name: "Vendor Price Allowance", class: "POSTING" },

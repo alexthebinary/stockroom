@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { ok, sampleCompany, testDb, expectBooksSound } from "./helpers";
+import { inTx } from "../src/db";
+import { postEntry } from "../src/ledger";
 import { deliver } from "./scan";
 
 type Company = Awaited<ReturnType<typeof sampleCompany>>;
@@ -86,6 +88,19 @@ describe('bill line lineage', () => {
     await arrive(c, po, 2, ['LEGACY-A', 'LEGACY-B']);
     const db = testDb();
     const lots = await db.inventoryLot.findMany({ orderBy: { id: 'asc' } });
+    // Restore the original fixture's pre-bill-and-hold receipt accounting.
+    const receipt = await db.warehouseReceipt.findFirstOrThrow();
+    await inTx(db, async (tx) => {
+      await tx.vendorBillLine.updateMany({ where: { billId: { in: [a.id, b.id] } }, data: { vendorHeld: false } });
+      await tx.inventoryLot.updateMany({ data: { receiptNonPosting: false } });
+      await postEntry(tx, {
+        event: "RECEIPT_LANDED", date: receipt.receivedAt, sourceType: "RECEIPT", sourceId: receipt.id, actor: "legacy test",
+        lines: [
+          { role: "inventoryOnHand", amountCents: 30000, itemId: c.ids.robot, poLineId: po.lines[0].id },
+          { role: "inventoryInbound", amountCents: 30000, itemId: c.ids.robot, poLineId: po.lines[0].id },
+        ],
+      });
+    });
     // Recreate the old receive implementation's one pooled lot, latest bill source.
     await db.inventoryLot.delete({ where: { id: lots[1]!.id } });
     await db.inventoryLot.update({ where: { id: lots[0]!.id }, data: { sourceId: b.id, qtyIn: 2, qtyRemaining: 2, valueCents: 30000 } });

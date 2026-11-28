@@ -50,6 +50,16 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     if (l.itemId == null) problems.push("An inventory on-hand line has no item");
     else glByItem.set(l.itemId, (glByItem.get(l.itemId) ?? 0) + signed(l));
   }
+  // A warehouse receipt changes where the inventory sits. For the location
+  // check, apply that transfer from the lot register without making a GL entry.
+  const transfers = await db.$queryRaw<{ itemId: number; poLineId: number; valueCents: number }[]>`
+    SELECT lot."itemId", lot."poLineId", SUM(lot."valueCents")::float8 AS "valueCents"
+    FROM "InventoryLot" lot JOIN "VendorBill" bill ON bill."id" = lot."sourceId"
+    WHERE lot."receiptNonPosting" AND bill."status" = ${State.bill.POSTED}
+    GROUP BY lot."itemId", lot."poLineId"`;
+  for (const transfer of transfers) {
+    glByItem.set(transfer.itemId, (glByItem.get(transfer.itemId) ?? 0) + transfer.valueCents);
+  }
   const pools = await db.costPool.findMany();
   const balances = await db.stockBalance.findMany();
   const custody = await db.systemStockBalance.findMany({ where: { kind: "CUSTODIAL" } });
@@ -68,6 +78,9 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   for (const l of lines.filter((l) => l.role === "inventoryInbound")) {
     if (l.poLineId == null) problems.push("An inventory in-transit line has no PO line");
     else glByPoLine.set(l.poLineId, (glByPoLine.get(l.poLineId) ?? 0) + signed(l));
+  }
+  for (const transfer of transfers) {
+    glByPoLine.set(transfer.poLineId, (glByPoLine.get(transfer.poLineId) ?? 0) - transfer.valueCents);
   }
   const poLines = await db.purchaseOrderLine.findMany({ select: { id: true, inboundCents: true } });
   for (const line of poLines) {
@@ -148,6 +161,29 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     const actual = actualCustody.get(key);
     if ((expected?.qty ?? 0) !== (actual?.qty ?? 0) || (expected?.uncostedQty ?? 0) !== (actual?.uncostedQty ?? 0)) {
       problems.push(`Item/warehouse ${key}: customer custodial stock does not match sales orders`);
+    }
+  }
+
+  const vendorHeld = await db.systemStockBalance.findMany({ where: { kind: "VENDOR_HELD" } });
+  const pendingBills = await db.$queryRaw<{ itemId: number; warehouseId: number; qty: number }[]>`
+    SELECT line."itemId", po."warehouseId",
+           SUM(line."qty" - COALESCE(landed.qty, 0) - COALESCE(returned.qty, 0))::float8 AS qty
+    FROM "VendorBillLine" line
+    JOIN "VendorBill" bill ON bill."id" = line."billId"
+    JOIN "PurchaseOrder" po ON po."id" = bill."poId"
+    LEFT JOIN LATERAL (
+      SELECT SUM("qtyIn") AS qty FROM "InventoryLot" WHERE "billLineId" = line."id"
+    ) landed ON true
+    LEFT JOIN LATERAL (
+      SELECT SUM("qty") AS qty FROM "VendorCreditLine" WHERE "billLineId" = line."id" AND "received" = false
+    ) returned ON true
+    WHERE line."vendorHeld" AND bill."status" = ${State.bill.POSTED}
+    GROUP BY line."itemId", po."warehouseId"`;
+  const actualVendorHeld = new Map(vendorHeld.map((balance) => [custodyKey(balance.itemId, balance.warehouseId), balance.qty]));
+  const expectedVendorHeld = new Map(pendingBills.map((balance) => [custodyKey(balance.itemId, balance.warehouseId), balance.qty]));
+  for (const key of new Set([...actualVendorHeld.keys(), ...expectedVendorHeld.keys()])) {
+    if ((actualVendorHeld.get(key) ?? 0) !== (expectedVendorHeld.get(key) ?? 0)) {
+      problems.push(`Item/warehouse ${key}: Vendor-Held stock does not match vendor bills`);
     }
   }
 

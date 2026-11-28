@@ -2,7 +2,7 @@ import { DomainError, State } from "@pi/domain";
 import { transition } from "../transition";
 import { postEntry } from "../ledger";
 import { nextNumber } from "../numbering";
-import { issueUnits, revaluePool, type StockCtx } from "../stock";
+import { changeSystemStock, issueUnits, revaluePool, type StockCtx } from "../stock";
 import { applyLineAdjustment, billLineStock } from "./adjust";
 import { refreshPoStatus } from "./po";
 import { lockBill } from "./locks";
@@ -117,6 +117,10 @@ export async function postVendorCredit(
     } else {
       const notLanded = owned.pending;
       if (req.qty > notLanded) throw new DomainError(`${item.name}: only ${notLanded} billed unit(s) have not arrived`, 400);
+      if (billLine.vendorHeld) {
+        const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: poLine.poId }, select: { warehouseId: true } });
+        await changeSystemStock(tx, { itemId: item.id, warehouseId: po.warehouseId, kind: "VENDOR_HELD", qty: -req.qty });
+      }
       costCents = inboundShare(billLine.inboundCents, notLanded, req.qty);
       await tx.vendorBillLine.update({ where: { id: billLine.id }, data: { inboundCents: { decrement: costCents } } });
       varianceCents = amount - costCents;

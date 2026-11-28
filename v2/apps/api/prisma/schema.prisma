@@ -330,6 +330,8 @@ model InventoryLot {
   qtyRemaining  Int
   /// What the units cost when they landed (so a voided bill can take back exactly that).
   valueCents    Int      @default(0)
+  /// Receipt moved cost physically without posting a GL reclassification.
+  receiptNonPosting Boolean @default(false)
   createdAt     DateTime @default(now())
 
   customerCustody CustomerInvoiceStock[]
@@ -469,6 +471,8 @@ model VendorBill {
 model VendorBillLine {
   /// Remaining billed value in transit, including later adjustments.
   inboundCents Int @default(0)
+  /// Posted under bill-and-hold. Outstanding units are tracked in Vendor-Held.
+  vendorHeld    Boolean @default(false)
   id            Int     @id @default(autoincrement())
   billId        Int
   poLineId      Int?

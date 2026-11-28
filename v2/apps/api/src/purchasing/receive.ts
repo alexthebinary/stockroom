@@ -1,8 +1,7 @@
 import { DomainError, receiptState, State } from "@pi/domain";
 import type { Tx } from "../db";
-import { postEntry } from "../ledger";
 import { nextNumber } from "../numbering";
-import { holdUnits, landUnits, type StockCtx } from "../stock";
+import { changeSystemStock, holdUnits, landUnits, type StockCtx } from "../stock";
 import { pendingBillLines } from "./adjust";
 import { ensureDraftBill } from "./bills";
 import { lockPoLinesForOrders } from "./locks";
@@ -35,8 +34,8 @@ export function inboundShare(inboundCents: number, remaining: number, n: number)
  * was matched to an order; otherwise a new PO (source SCAN) is opened for it.
  *
  * Per item, units fill the PO's outstanding lines. Of those, units the
- * vendor has ALREADY billed land at once (WH-IN against the bill: Dr On Hand
- * / Cr Inbound). The rest are held — counted, not valued — until accounting
+ * vendor has already billed move from vendor custody to physical stock.
+ * The rest are held without value until accounting
  * posts the bill. Units beyond the order go onto the same PO while it is
  * unbilled, or onto a new PO if its bill is already posted (a posted bill is
  * never edited). Every PO left holding units gets a draft bill.
@@ -124,7 +123,7 @@ export async function receive(
     const receipt = await tx.warehouseReceipt.create({
       data: { number: docNumber, poId, warehouseId: input.warehouseId, scanSessionId: input.scanSessionId, receivedBy: actor, receivedAt: input.date ?? new Date() },
     });
-    const landedLines = [];
+    const order = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, select: { warehouseId: true } });
     for (const p of planned) {
       const line = await tx.purchaseOrderLine.findUniqueOrThrow({ where: { id: p.poLineId! } });
       const landable = Math.min(p.qty, Math.max(0, line.qtyBilled - line.qtyLanded));
@@ -141,8 +140,9 @@ export async function receive(
           const lot = await landUnits(ctx, {
             itemId: p.itemId, warehouseId: input.warehouseId, qty, valueCents: value,
             fromHeld: false, docNumber, counter: { type: "BILL", id: billLine.billId },
-            poLineId: line.id, receiptLineId: receiptLine.id, billLineId: billLine.id,
+            poLineId: line.id, receiptLineId: receiptLine.id, billLineId: billLine.id, receiptNonPosting: true,
           });
+          if (billLine.vendorHeld) await changeSystemStock(tx, { itemId: p.itemId, warehouseId: order.warehouseId, kind: "VENDOR_HELD", qty: -qty });
           for (const serial of p.serials.slice(serialOffset, serialOffset + qty)) {
             await tx.serialUnit.create({ data: { itemId: p.itemId, serial, warehouseId: input.warehouseId, receiptLineId: receiptLine.id, lotId: lot.id, state: State.serialUnit.IN_STOCK } });
           }
@@ -152,7 +152,6 @@ export async function receive(
           left -= qty;
         }
         if (left !== 0) throw new DomainError("The bill line trail does not cover these units; run the books check", 409);
-        landedLines.push({ itemId: p.itemId, poLineId: line.id, valueCents });
         await tx.receiptLine.update({ where: { id: receiptLine.id }, data: { landedQty: landable, valueCents } });
       }
       if (held > 0) await holdUnits(ctx, { itemId: p.itemId, warehouseId: input.warehouseId, qty: held, docNumber, poId });
@@ -169,20 +168,6 @@ export async function receive(
       }
       result.landedUnits += landable;
       result.heldUnits += held;
-    }
-    if (landedLines.length) {
-      await postEntry(tx, {
-        event: "RECEIPT_LANDED",
-        date: input.date ?? new Date(),
-        sourceType: "RECEIPT",
-        sourceId: receipt.id,
-        actor,
-        memo: docNumber,
-        lines: landedLines.flatMap((l) => [
-          { role: "inventoryOnHand" as const, amountCents: l.valueCents, itemId: l.itemId, poLineId: l.poLineId },
-          { role: "inventoryInbound" as const, amountCents: l.valueCents, itemId: l.itemId, poLineId: l.poLineId },
-        ]),
-      });
     }
     await refreshReceiptState(tx, receipt.id);
     const poNow = await tx.purchaseOrderLine.findMany({ where: { poId } });
