@@ -48,6 +48,28 @@ export const EVENTS = {
   VENDOR_REFUND: { label: "Vendor refund", sides: { bank: "DEBIT", payable: "CREDIT" } },
 } as const satisfies Record<string, { label: string; sides: Partial<Record<Role, Side>> }>;
 
+/** Documents that a screen actually posts. Their Dr/Cr lines seed the editable map. */
+export const BUILTIN_DOCUMENTS = {
+  "OPENING_STOCK": { name: "Opening Stock", class: "POSTING" },
+  "BILL_POSTED": { name: "Vendor Bill", class: "POSTING" },
+  "RECEIPT_LANDED": { name: "Warehouse Receipt", class: "POSTING" },
+  "FREIGHT_IN_POSTED": { name: "Freight-in Bill", class: "POSTING" },
+  "FREIGHT_OUT_POSTED": { name: "Freight-out Bill", class: "POSTING" },
+  "VENDOR_PRICE_ALLOWANCE": { name: "Vendor Price Allowance", class: "POSTING" },
+  "PURCHASE_RETURN": { name: "Purchase Return", class: "POSTING" },
+  "INVENTORY_ADJUSTMENT_GAIN": { name: "Inventory Adjustment Gain", class: "POSTING" },
+  "INVENTORY_ADJUSTMENT_LOSS": { name: "Inventory Adjustment Loss", class: "POSTING" },
+  "INVENTORY_RECLASSIFICATION": { name: "Inventory Reclassification", class: "POSTING" },
+  "BUNDLE_SHIPPED": { name: "Bundle Shipment", class: "POSTING" },
+  "SALES_SHIPPED": { name: "Warehouse Issue", class: "POSTING" },
+  "INVOICE_POSTED": { name: "Sales Invoice", class: "POSTING" },
+  "INVOICE_COSTED": { name: "Sales Invoice Cost", class: "POSTING" },
+  "INVOICE_UNCOSTED": { name: "Sales Invoice Void Cost", class: "POSTING" },
+  "CUSTOMER_PAYMENT": { name: "Sales Invoice Payment", class: "POSTING" },
+  "BILL_PAYMENT": { name: "Vendor Bill Payment", class: "POSTING" },
+  "VENDOR_REFUND": { name: "Vendor Refund", class: "POSTING" },
+} as const satisfies Record<keyof typeof EVENTS, { name: string; class: "POSTING" | "NON_POSTING" }>;
+
 /**
  * "An individual item must be selected for every type of transaction" (GAAP
  * guide §II.3): every inventory line names its item, so stock value

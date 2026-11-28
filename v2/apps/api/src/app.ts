@@ -23,6 +23,7 @@ import { registerReports } from "./routes/reports";
 import { registerSales } from "./routes/sales";
 import { registerSearch } from "./routes/search";
 import { registerSetup } from "./routes/setup";
+import { registerTransactionMap } from "./routes/transaction-map";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -143,6 +144,7 @@ export function buildApp(input: Deps): FastifyInstance {
   registerSetup(app, deps);
   registerCatalog(app, deps);
   registerAccounting(app, deps);
+  registerTransactionMap(app, deps);
   registerPurchasing(app, deps);
   registerSales(app, deps);
   registerPayables(app, deps);

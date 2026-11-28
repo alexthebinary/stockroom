@@ -75,6 +75,7 @@ model Account {
   children Account[]     @relation("AccountTree")
   lines    JournalLine[]
   rules    PostingRule[]
+  mapLines TransactionMapLine[]
 }
 
 /// A role ("payable") points at an account. Admins may repoint unlocked roles.
@@ -96,6 +97,33 @@ model PostingRuleChange {
   at            DateTime @default(now())
 
   rule PostingRule @relation(fields: [ruleId], references: [id])
+}
+
+/// The editable Transaction Map: one financial document and its Dr/Cr lines.
+/// Built-ins come from the posted screens; class and accounts remain editable.
+model TransactionDocument {
+  id        Int                 @id @default(autoincrement())
+  name      String              @unique
+  class     String              @default("POSTING")
+  builtIn   Boolean             @default(false)
+  eventType String?             @unique
+  createdAt DateTime            @default(now())
+  lines     TransactionMapLine[]
+}
+
+model TransactionMapLine {
+  id         Int                 @id @default(autoincrement())
+  documentId Int
+  side       String
+  role       String
+  label      String
+  accountId  Int?
+  sortOrder  Int                 @default(0)
+
+  document TransactionDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  account  Account?            @relation(fields: [accountId], references: [id])
+
+  @@index([documentId, sortOrder])
 }
 
 model JournalEntry {
@@ -259,6 +287,21 @@ model StockBalance {
   version     Int @default(0)
 
   @@unique([itemId, warehouseId])
+}
+
+/// System locations: Customer Custodial (not owned) and Vendor-Held (owned,
+/// not physically available), separate so no existing StockBalance row is rewritten.
+model SystemStockBalance {
+  id          Int    @id @default(autoincrement())
+  itemId      Int
+  warehouseId Int
+  kind        String
+  qty         Int    @default(0)
+  /// Units whose cost left owned stock but has not yet been recognized.
+  uncostedQty Int    @default(0)
+  version     Int    @default(0)
+
+  @@unique([itemId, warehouseId, kind])
 }
 
 /// Average cost (AVCO), one pool per item across all warehouses. valueCents is

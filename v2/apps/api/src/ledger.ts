@@ -1,5 +1,5 @@
-import { type AmountLine, CHART, DEFAULT_ROLE_ACCOUNTS, DomainError, type EventType, planEntry, ROLES, type Role } from "@pi/domain";
-import type { Db, Tx } from "./db";
+import { type AmountLine, BUILTIN_DOCUMENTS, CHART, DEFAULT_ROLE_ACCOUNTS, DomainError, type EventType, EVENTS, planEntry, ROLES, type Role } from "@pi/domain";
+import { inTx, type Db, type Tx } from "./db";
 import { nextNumber } from "./numbering";
 
 /**
@@ -30,6 +30,30 @@ export async function syncChart(db: Db) {
   for (const [role, code] of Object.entries(DEFAULT_ROLE_ACCOUNTS)) {
     await db.postingRule.upsert({ where: { role }, create: { role, accountId: byCode.get(code)!.id }, update: {} });
   }
+  await syncTransactionMap(db);
+}
+
+/** An unset account inherits the company's role assignment until explicitly overridden. */
+async function syncTransactionMap(db: Db) {
+  await inTx(db, async (tx) => {
+    const documents = await tx.transactionDocument.createManyAndReturn({
+      data: Object.entries(BUILTIN_DOCUMENTS).map(([eventType, definition]) => ({ ...definition, eventType, builtIn: true })),
+      skipDuplicates: true,
+    });
+    const inventoryLabel = { BILL_POSTED: "inventoryInbound", INVOICE_POSTED: "inventoryOutbound" };
+    await tx.transactionMapLine.createMany({
+      data: documents.flatMap(({ id, eventType }) => {
+        const event = eventType as EventType;
+        return Object.entries(EVENTS[event].sides).map(([role, side], sortOrder) => ({
+          documentId: id,
+          side,
+          role,
+          label: role === inventoryLabel[event as keyof typeof inventoryLabel] ? "Inventory Asset" : ROLES[role as Role].label,
+          sortOrder,
+        }));
+      }),
+    });
+  });
 }
 
 export type PostInput = {
@@ -48,10 +72,16 @@ export type PostInput = {
  * entry. A zero entry (nothing to post) returns null rather than an empty row.
  */
 export async function postEntry(tx: Tx, input: PostInput) {
+  const document = await tx.transactionDocument.findUnique({ where: { eventType: input.event }, include: { lines: { include: { account: true } } } });
+  const definition = BUILTIN_DOCUMENTS[input.event];
+  if ((document?.class ?? definition.class) === "NON_POSTING") {
+    throw new DomainError(`${document?.name ?? definition.name} is NON_POSTING and cannot create a journal entry`, 409);
+  }
   if (input.lines.every((l) => l.amountCents === 0)) return null;
   const planned = planEntry(input.event, input.lines);
   const rules = await tx.postingRule.findMany({ include: { account: true } });
   const accountFor = new Map(rules.map((r) => [r.role, r.account]));
+  const mapFor = new Map((document?.lines ?? []).filter((line) => line.accountId != null).map((line) => [line.role, line.account]));
   const number = await nextNumber(tx, "JE");
   return tx.journalEntry.create({
     data: {
@@ -64,9 +94,9 @@ export async function postEntry(tx: Tx, input: PostInput) {
       memo: input.memo,
       lines: {
         create: planned.map((line) => {
-          const account = accountFor.get(line.role);
+          const account = mapFor.get(line.role) ?? accountFor.get(line.role);
           if (!account || !account.isActive || account.isHeader) {
-            throw new DomainError(`The ${line.role} role points at no usable account. Fix it under Settings → Account assignment.`, 409);
+            throw new DomainError(`The ${line.role} role points at no usable account. Fix it under Settings → Transaction Map.`, 409);
           }
           return {
             accountId: account.id,

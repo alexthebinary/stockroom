@@ -24,6 +24,53 @@ describe("ledger", () => {
     ).rejects.toThrow(/does not balance/);
   });
 
+  it("seeds spreadsheet accounts and lets a document override the next posting", async () => {
+    const { admin, ids } = await sampleCompany();
+    const { documents, accounts } = ok(await admin.get("/api/transaction-map")).body;
+    const byName = (name: string) => documents.find((document: { name: string }) => document.name === name);
+    const sides = (document: { lines: { side: string; account: { code: string } }[] }) =>
+      document.lines.map((line) => `${line.side} ${line.account.code}`).sort();
+    expect(byName("Sales Invoice").class).toBe("POSTING");
+    expect(sides(byName("Sales Invoice"))).toEqual(["CREDIT 1200", "CREDIT 2100", "CREDIT 4000", "CREDIT 4100", "DEBIT 1100", "DEBIT 5000"]);
+    expect(sides(byName("Vendor Bill"))).toEqual(["CREDIT 2000", "DEBIT 1200"]);
+    const cash = accounts.find((account: { code: string }) => account.code === "1000");
+    const equity = accounts.find((account: { code: string }) => account.code === "3000");
+    const created = ok(await admin.post("/api/transaction-map", {
+      name: "Capital contribution",
+      class: "POSTING",
+      lines: [
+        { side: "DEBIT", role: "cash", label: "Cash received", accountId: cash.id },
+        { side: "CREDIT", role: "equity", label: "Capital", accountId: equity.id },
+      ],
+    }), 201).body;
+    expect(created).toMatchObject({ builtIn: false, eventType: null, lines: [{ accountId: cash.id }, { accountId: equity.id }] });
+    expect((await admin.del(`/api/transaction-map/${byName("Sales Invoice").id}`)).status).toBe(409);
+
+    const payment = byName("Vendor Bill Payment");
+    const operating = ok(await admin.post("/api/accounts", { code: "1010", name: "Operating cash", type: "ASSET", normalSide: "DEBIT" })).body;
+    ok(await admin.put(`/api/transaction-map/${payment.id}`, {
+      lines: [{ side: "CREDIT", role: "bank", label: "Bank", accountId: operating.id }],
+    }));
+    const entry = await inTx(testDb(), (tx) => postEntry(tx, {
+      event: "BILL_PAYMENT", date: new Date(), sourceType: "TEST", sourceId: 1, actor: "test",
+      lines: [{ role: "bank", amountCents: 100 }, { role: "payable", amountCents: 100, vendorId: ids.supplier }],
+    }));
+    expect(entry?.lines.find((line) => line.role === "bank")?.accountId).toBe(operating.id);
+  });
+
+  it("refuses to post a NON_POSTING document before writing a journal entry", async () => {
+    const { admin, ids } = await sampleCompany();
+    const db = testDb();
+    const document = await db.transactionDocument.findUniqueOrThrow({ where: { eventType: "BILL_PAYMENT" } });
+    ok(await admin.put(`/api/transaction-map/${document.id}`, { class: "NON_POSTING" }));
+    const before = await db.journalEntry.count();
+    await expect(inTx(db, (tx) => postEntry(tx, {
+      event: "BILL_PAYMENT", date: new Date(), sourceType: "TEST", sourceId: 1, actor: "test",
+      lines: [{ role: "bank", amountCents: 100 }, { role: "payable", amountCents: 100, vendorId: ids.supplier }],
+    }))).rejects.toThrow(/NON_POSTING/);
+    expect(await db.journalEntry.count()).toBe(before);
+  });
+
   it("has the database refuse an unbalanced entry even if code tried to write one", async () => {
     const db = await resetDb();
     const bank = await db.account.findUniqueOrThrow({ where: { code: "1000" } });
