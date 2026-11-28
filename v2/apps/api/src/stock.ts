@@ -203,21 +203,36 @@ async function changeCustody(ctx: StockCtx, input: CustodyMovement, qty: number,
 }
 
 /** Shipment before invoice takes units off the shelf while keeping their cost in owned inventory. */
-export async function stageUninvoicedShipment(ctx: StockCtx, input: CustodyMovement, qty: number) {
+export async function stageUninvoicedShipment(ctx: StockCtx, input: CustodyMovement, salesOrderLineId: number, qty: number) {
   await lockPool(ctx.tx, input.itemId);
-  await takePhysicalUnits(ctx, { ...input, qty }, 0);
+  const lots = await takePhysicalUnits(ctx, { ...input, qty }, 0);
+  await ctx.tx.customerInvoiceStock.createMany({ data: lots.map((lot) => ({ ...lot, salesOrderLineId })) });
   await changeCustody(ctx, input, qty, qty);
 }
 
 /** Invoice at today's AVCO, moving the units still on the shelf into customer custody. */
-export async function invoiceOwnedUnits(ctx: StockCtx, input: CustodyMovement, qty: number, alreadyShipped: number) {
-  const pool = await lockPool(ctx.tx, input.itemId);
+export async function invoiceOwnedUnits(ctx: StockCtx, input: CustodyMovement, salesOrderLineId: number, qty: number, alreadyShipped: number) {
+  const { tx } = ctx;
+  const pool = await lockPool(tx, input.itemId);
   const costCents = issueCost(pool, qty);
   const onShelf = qty - alreadyShipped;
-  const lots = onShelf > 0 ? await takePhysicalUnits(ctx, { ...input, qty: onShelf }, Math.round(costCents * onShelf / qty)) : [];
-  await changePool(ctx.tx, input.itemId, -qty, -costCents);
+  const physicalLots = onShelf > 0 ? await takePhysicalUnits(ctx, { ...input, qty: onShelf }, Math.round(costCents * onShelf / qty)) : [];
+  const shippedLots: { lotId: number; qtyRemaining: number; qtyShipped: number }[] = [];
+  if (alreadyShipped) {
+    let remaining = alreadyShipped;
+    const pending = await tx.customerInvoiceStock.findMany({ where: { salesOrderLineId, qtyRemaining: { gt: 0 } }, orderBy: { id: "asc" } });
+    for (const lot of pending) {
+      const take = Math.min(remaining, lot.qtyRemaining);
+      await tx.customerInvoiceStock.update({ where: { id: lot.id }, data: { qtyRemaining: { decrement: take } } });
+      shippedLots.push({ lotId: lot.lotId, qtyRemaining: 0, qtyShipped: take });
+      remaining -= take;
+      if (remaining === 0) break;
+    }
+    if (remaining > 0) throw new DomainError("The shipment is missing its original inventory lots. Run the books check.", 409);
+  }
+  await changePool(tx, input.itemId, -qty, -costCents);
   await changeCustody(ctx, input, onShelf - alreadyShipped, -alreadyShipped);
-  return { costCents, lots };
+  return { costCents, lots: [...physicalLots, ...shippedLots] };
 }
 
 /** Warehouse issue physically releases units that already belong to the customer. */
@@ -225,15 +240,26 @@ export async function releaseCustodialShipment(ctx: StockCtx, input: CustodyMove
   await changeCustody(ctx, input, -qty);
 }
 
-export async function undoOwnedInvoice(ctx: StockCtx, input: CustodyMovement, qty: number, costCents: number, lots: { lotId: number; qtyRemaining: number }[]) {
+export async function undoOwnedInvoice(
+  ctx: StockCtx, input: CustodyMovement, salesOrderLineId: number, qty: number, costCents: number,
+  lots: { lotId: number; qtyRemaining: number; qtyShipped: number }[],
+) {
   const { tx } = ctx;
   await lockPool(tx, input.itemId);
   const onShelf = lots.reduce((total, lot) => total + lot.qtyRemaining, 0);
-  const alreadyShipped = qty - onShelf;
+  const alreadyShipped = lots.reduce((total, lot) => total + lot.qtyShipped, 0);
+  if (onShelf + alreadyShipped !== qty) throw new DomainError("The invoice is missing its original inventory lots. Run the books check.", 409);
   if (onShelf) {
     await bump(tx, input.itemId, input.warehouseId, onShelf, 0);
-    for (const lot of lots) await tx.inventoryLot.update({ where: { id: lot.lotId }, data: { qtyRemaining: { increment: lot.qtyRemaining } } });
+    for (const lot of lots.filter((lot) => lot.qtyRemaining > 0)) {
+      await tx.inventoryLot.update({ where: { id: lot.lotId }, data: { qtyRemaining: { increment: lot.qtyRemaining } } });
+    }
     await record(ctx, { ...input, register: "WH_IN", bucket: "ON_HAND", qtyDelta: onShelf, valueCents: Math.round(costCents * onShelf / qty) });
+  }
+  if (alreadyShipped) {
+    await tx.customerInvoiceStock.createMany({
+      data: lots.filter((lot) => lot.qtyShipped > 0).map((lot) => ({ lotId: lot.lotId, qtyRemaining: lot.qtyShipped, salesOrderLineId })),
+    });
   }
   await changePool(tx, input.itemId, qty, costCents);
   await changeCustody(ctx, input, alreadyShipped - onShelf, alreadyShipped);
@@ -255,10 +281,20 @@ export async function revaluePool(tx: Tx, itemId: number, deltaCents: number): P
   return deltaCents - applied;
 }
 
-/** How many of a PO line's landed units are still on the shelf (for the freight split). */
-export async function onHandFromLine(tx: Tx, poLineId: number): Promise<number> {
-  const result = await tx.inventoryLot.aggregate({ where: { poLineId }, _sum: { qtyRemaining: true } });
-  return result._sum.qtyRemaining ?? 0;
+/** For landed-cost adjustments, shipped units remain owned until invoiced. */
+export async function ownedLandedUnits(tx: Tx, itemId: number, poLineId: number, billLineId?: number): Promise<number> {
+  await lockPool(tx, itemId);
+  const [result] = await tx.$queryRaw<{ qty: number }[]>`
+    SELECT COALESCE(SUM(lot."qtyRemaining" + COALESCE(pending.qty, 0)), 0)::float8 AS qty
+    FROM "InventoryLot" lot
+    LEFT JOIN LATERAL (
+      SELECT SUM("qtyRemaining") AS qty
+      FROM "CustomerInvoiceStock"
+      WHERE "lotId" = lot."id" AND "salesOrderLineId" IS NOT NULL
+    ) pending ON true
+    WHERE lot."poLineId" = ${poLineId}
+      AND (${billLineId ?? null}::integer IS NULL OR lot."billLineId" = ${billLineId ?? null}::integer)`;
+  return result!.qty;
 }
 
 /**

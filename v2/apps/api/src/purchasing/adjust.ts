@@ -1,6 +1,6 @@
 import { allocate, splitAdjustment, State } from "@pi/domain";
 import type { Tx } from "../db";
-import { onHandFromLine, revaluePool } from "../stock";
+import { ownedLandedUnits, revaluePool } from "../stock";
 
 export type LineEffect = { poLineId: number; itemId: number; amountCents: number; inbound: number; onHand: number; cogs: number };
 
@@ -9,8 +9,8 @@ export type LineEffect = { poLineId: number; itemId: number; amountCents: number
  * (positive) or a vendor's price discount (negative). Split by where the
  * line's units are (GAAP guide §I.4, AVCO):
  *   not yet landed  → inventory in transit (they will cost more/less on arrival)
- *   still on hand   → the item's average-cost pool (inventory on hand)
- *   already gone    → Cost of Goods Sold
+ *   still owned    → the item's average-cost pool (including shipments awaiting invoice)
+ *   cost recognized → Cost of Goods Sold
  * A pool that is empty, or would go below zero, passes the rest to COGS.
  */
 export async function applyLineAdjustment(tx: Tx, poLineId: number, amountCents: number, billLineId?: number): Promise<LineEffect> {
@@ -18,8 +18,8 @@ export async function applyLineAdjustment(tx: Tx, poLineId: number, amountCents:
   const owned = billLineId ? await billLineStock(tx, billLineId) : null;
   const expected = owned ? Math.max(owned.remaining, 1) : Math.max(line.qtyOrdered, line.qtyBilled, line.qtyReceived, 1);
   const landed = Math.min(owned ? owned.landed : line.qtyLanded, expected);
-  const stillHere = Math.min(owned ? owned.onHand : await onHandFromLine(tx, poLineId), landed);
-  const split = splitAdjustment(amountCents, { lineQty: expected, receivedQty: landed, onHandQty: stillHere });
+  const stillOwned = Math.min(await ownedLandedUnits(tx, line.itemId, poLineId, billLineId), landed);
+  const split = splitAdjustment(amountCents, { lineQty: expected, receivedQty: landed, onHandQty: stillOwned });
   let inbound = split.inbound;
   let cogs = split.sold;
   // A discount can't take Inbound below zero for this line; the excess follows the units.

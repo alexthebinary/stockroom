@@ -778,6 +778,8 @@ model SalesOrderLine {
   salesOrder   SalesOrder            @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   invoiceLines CustomerInvoiceLine[]
 
+  pendingShipmentLots CustomerInvoiceStock[]
+
   @@index([salesOrderId])
 }
 
@@ -838,17 +840,23 @@ model CustomerInvoiceLine {
   @@index([invoiceId])
 }
 
-/// The original lots and units still physically held for an invoice.
+/// Original lot lineage for pre-invoice shipments and units already invoiced.
 model CustomerInvoiceStock {
-  id            Int @id @default(autoincrement())
-  invoiceLineId Int
-  lotId         Int
-  qtyRemaining  Int
+  id               Int @id @default(autoincrement())
+  invoiceLineId    Int?
+  salesOrderLineId Int?
+  lotId            Int
+  /// Pending invoice with a sales order line, or pending physical issue with an invoice line.
+  qtyRemaining     Int
+  qtyShipped       Int @default(0)
 
-  invoiceLine CustomerInvoiceLine @relation(fields: [invoiceLineId], references: [id], onDelete: Cascade)
-  lot         InventoryLot        @relation(fields: [lotId], references: [id])
+  invoiceLine    CustomerInvoiceLine? @relation(fields: [invoiceLineId], references: [id], onDelete: Cascade)
+  salesOrderLine SalesOrderLine?       @relation(fields: [salesOrderLineId], references: [id], onDelete: Cascade)
+  lot            InventoryLot          @relation(fields: [lotId], references: [id])
 
   @@index([invoiceLineId, id])
+  @@index([salesOrderLineId, id])
+  @@index([lotId, salesOrderLineId])
 }
 
 /// status: POSTED | VOID (payment machine). Dr cash / Cr accounts receivable.

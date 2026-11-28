@@ -56,7 +56,10 @@ describe("feedback #62: bill-and-hold sales", () => {
     expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 4, uncostedQty: 0 });
     expect(await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: inventory } })).toMatchObject({ onHand: 0, reserved: 0 });
     expect(await db.costPool.findUniqueOrThrow({ where: { itemId: item.id } })).toMatchObject({ qty: 0, valueCents: 0 });
-    const other = ok(await admin.post("/api/sales-orders", orderInput)).body;
+    const anotherCustomer = ok(await admin.post("/api/customers", { name: "Another customer" })).body;
+    const current = ok(await admin.get(`/api/sales-orders/${order.id}`)).body;
+    expect((await admin.put(`/api/sales-orders/${order.id}`, { version: current.version, customerId: anotherCustomer.id })).status).toBe(409);
+    const other = ok(await admin.post("/api/sales-orders", { ...orderInput, customerId: anotherCustomer.id })).body;
     expect((await admin.post(`/api/sales-orders/${other.id}/ship`)).status).toBe(400);
     expect((await admin.post(`/api/sales-orders/${other.id}/invoice`)).status).toBe(400);
     const before = await db.journalEntry.count();
@@ -128,7 +131,7 @@ describe("feedback #62: bill-and-hold sales", () => {
     const db = testDb();
     ok(await admin.post(`/api/sales-orders/${order.id}/ship`, units(1)));
     const custody = await db.customerInvoiceStock.findMany({ orderBy: { id: "asc" }, select: { qtyRemaining: true, invoiceLine: { select: { invoiceId: true } } } });
-    expect(custody.map((row) => [row.invoiceLine.invoiceId, row.qtyRemaining])).toEqual([[first.id, 0], [second.id, 1]]);
+    expect(custody.map((row) => [row.invoiceLine?.invoiceId, row.qtyRemaining])).toEqual([[first.id, 0], [second.id, 1]]);
     const before = await db.journalEntry.count();
     const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`, units(2))).body;
     expect(ok(await admin.get("/api/sales-shipments")).body.find((doc: { number: string }) => doc.number === shipped.docNumber)).toMatchObject({ units: 2, valueCents: 0 });

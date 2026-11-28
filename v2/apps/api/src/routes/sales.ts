@@ -253,6 +253,10 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true } });
       if (so.version !== body.version) throw new DomainError(`${so.number} was changed by someone else. Reload it.`, 409);
       if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
+      if (so.billAndHold && body.customerId !== undefined && body.customerId !== so.customerId &&
+          so.lines.some((line) => line.qtyInvoiced > 0 || line.qtyShipped > 0)) {
+        throw new DomainError(`${so.number} has already been invoiced or shipped for this customer`, 409);
+      }
       if (body.customerId) {
         const customer = await tx.customer.findUnique({ where: { id: body.customerId } });
         if (!customer || !customer.isActive) throw new DomainError("That customer was not found", 400);
@@ -347,7 +351,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       if (billAndHold) {
         for (const step of plan) {
           const movement = { itemId: step.line.itemId, warehouseId: so.warehouseId, docNumber, counter };
-          if (step.fromShelf) await stageUninvoicedShipment({ tx, actor }, movement, step.fromShelf);
+          if (step.fromShelf) await stageUninvoicedShipment({ tx, actor }, movement, step.line.id, step.fromShelf);
           const fromCustody = step.qty - step.fromShelf;
           if (fromCustody) {
             let remaining = fromCustody;
@@ -357,7 +361,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
             });
             for (const lot of lots) {
               const qty = Math.min(remaining, lot.qtyRemaining);
-              await tx.customerInvoiceStock.update({ where: { id: lot.id }, data: { qtyRemaining: { decrement: qty } } });
+              await tx.customerInvoiceStock.update({ where: { id: lot.id }, data: { qtyRemaining: { decrement: qty }, qtyShipped: { increment: qty } } });
               remaining -= qty;
               if (remaining === 0) break;
             }
@@ -525,7 +529,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
           const { costCents, lots } = await invoiceOwnedUnits({ tx, actor }, {
             itemId: line.line.itemId, warehouseId: so.warehouseId, docNumber: number,
             counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
-          }, line.qty, alreadyShipped);
+          }, line.line.id, line.qty, alreadyShipped);
           line.cogsCents = costCents;
           const invoiceLine = invoice.lines.find((row) => row.salesOrderLineId === line.line.id)!;
           await tx.customerInvoiceLine.update({
@@ -610,7 +614,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       const [locked] = await tx.$queryRaw<{ salesOrderId: number | null }[]>`SELECT "salesOrderId" FROM "CustomerInvoice" WHERE "id" = ${id} FOR UPDATE`;
       if (!locked) throw notFound("Invoice");
       if (locked.salesOrderId) await lockOrder(tx, locked.salesOrderId);
-      const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: { where: { qtyRemaining: { gt: 0 } } } } } } });
+      const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: true } } } });
       if (invoice.paidCents > 0) throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
       await transition({
         machine: "customerInvoice",
@@ -640,7 +644,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
           const alreadyShipped = await undoOwnedInvoice({ tx, actor }, {
             itemId: line.itemId, warehouseId: so.warehouseId, docNumber: invoice.number,
             counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
-          }, line.qty, line.cogsCents, line.custodialStock);
+          }, line.salesOrderLineId, line.qty, line.cogsCents, line.custodialStock);
           await tx.customerInvoiceStock.updateMany({ where: { invoiceLineId: line.id }, data: { qtyRemaining: 0 } });
           await tx.salesOrderLine.update({
             where: { id: line.salesOrderLineId },

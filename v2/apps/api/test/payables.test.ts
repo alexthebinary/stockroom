@@ -61,6 +61,32 @@ describe("Vendor Bill – Freight-In from a third-party carrier (GAAP guide §II
     await expectBooksSound();
   });
 
+  it("keeps freight on pre-invoice shipments in inventory until their sale is invoiced", async () => {
+    const c = await sampleCompany();
+    const { po } = await billedPo(c, 2);
+    ok((await deliver(c.clerk, { warehouseId: c.ids.warehouse, poId: po.id }, [{ code: WIDGET, qty: 2 }])).submitted);
+    const customer = ok(await c.admin.post("/api/customers", { name: "Freight customer" })).body;
+    const order = ok(await c.admin.post("/api/sales-orders", {
+      customerId: customer.id, warehouseId: c.ids.warehouse,
+      lines: [{ itemId: c.ids.widget, qtyOrdered: 2, unitPriceCents: 90000 }],
+    })).body;
+    ok(await c.admin.post(`/api/sales-orders/${order.id}/ship`));
+
+    const freight = await freightBill(c, [po.id], 10000);
+    expect(freight.allocations[0]).toMatchObject({ onHandCents: 10000, soldCents: 0 });
+    expect(await balance("5000")).toBe(0);
+    expect(await pool(c.ids.widget)).toMatchObject({ qty: 2, valueCents: 110000 });
+    const invoice = ok(await c.admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+    expect(invoice.lines[0]).toMatchObject({ cogsCents: 110000 });
+
+    ok(await c.admin.post(`/api/customer-invoices/${invoice.id}/void`));
+    const nextFreight = await freightBill(c, [po.id], 2000, "FR-2");
+    expect(nextFreight.allocations[0]).toMatchObject({ onHandCents: 2000, soldCents: 0 });
+    const replacement = ok(await c.admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+    expect(replacement.lines[0]).toMatchObject({ cogsCents: 112000 });
+    await expectBooksSound();
+  });
+
   it("spreads one freight bill over two orders by value", async () => {
     const c = await sampleCompany();
     const a = await billedPo(c, 1, 0, "A");
