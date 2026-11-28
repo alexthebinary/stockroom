@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { MantineProvider } from "@mantine/core";
-import { CHART, DEFAULT_ROLE_ACCOUNTS, EVENTS, ROLES, type Role } from "@pi/domain";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -9,11 +8,16 @@ import { afterEach, expect, test, vi } from "vitest";
 import { Settings } from "../src/features/settings/Settings";
 
 const accounts = [
-  ...CHART.map(({ code, name, type, header }, index) => ({ id: index + 1, code, name, type, isHeader: Boolean(header), isActive: true, parentId: null })),
-  { id: 100, code: "2010", name: "Trade payables", type: "LIABILITY", isHeader: false, isActive: true, parentId: null },
-  { id: 101, code: "2020", name: "Liabilities header", type: "LIABILITY", isHeader: true, isActive: true, parentId: null },
-  { id: 102, code: "2030", name: "Inactive payables", type: "LIABILITY", isHeader: false, isActive: false, parentId: null },
+  { id: 1, code: "1100", name: "Accounts Receivable", type: "ASSET", isHeader: false, isActive: true },
+  { id: 2, code: "1200", name: "Inventory Asset", type: "ASSET", isHeader: false, isActive: true },
+  { id: 3, code: "4000", name: "Sales Revenue", type: "INCOME", isHeader: false, isActive: true },
+  { id: 4, code: "4010", name: "Product sales", type: "INCOME", isHeader: false, isActive: true },
+  { id: 5, code: "4020", name: "Revenue header", type: "INCOME", isHeader: true, isActive: true },
+  { id: 6, code: "4030", name: "Inactive revenue", type: "INCOME", isHeader: false, isActive: false },
 ];
+
+type TestLine = { id: number; role: string; side: string; label: string; accountId: number | null; account: typeof accounts[number] | null; defaultAccount: typeof accounts[number] | null; locked: boolean };
+type TestDocument = { id: number; name: string; class: string; builtIn: boolean; lines: TestLine[] };
 
 afterEach(() => {
   cleanup();
@@ -21,20 +25,41 @@ afterEach(() => {
 });
 
 function renderSettings() {
-  const assignments = (Object.keys(ROLES) as Role[]).map((role) => ({
-    role,
-    ...ROLES[role],
-    account: accounts.find((account) => account.code === DEFAULT_ROLE_ACCOUNTS[role])!,
-  }));
+  const documents: TestDocument[] = [
+    {
+      id: 1, name: "Sales Invoice", class: "POSTING", builtIn: true, lines: [
+        { id: 1, side: "DEBIT", role: "receivable", label: "Accounts Receivable", accountId: null, account: accounts[0]!, defaultAccount: accounts[0]!, locked: false },
+        { id: 2, side: "CREDIT", role: "revenue", label: "Sales Revenue", accountId: null, account: accounts[2]!, defaultAccount: accounts[2]!, locked: false },
+        { id: 3, side: "CREDIT", role: "inventoryOnHand", label: "Inventory Asset", accountId: null, account: accounts[1]!, defaultAccount: accounts[1]!, locked: true },
+      ],
+    },
+    { id: 2, name: "Warehouse Issue", class: "NON_POSTING", builtIn: true, lines: [] },
+  ];
   const fetch = vi.fn(async (path: string, request?: RequestInit) => {
-    if (path === "/api/accounts") return Response.json(accounts);
-    if (path === "/api/posting-rules") return Response.json(assignments);
-    if (path === "/api/posting-rules/payable" && request?.method === "PUT") {
-      const { accountId } = JSON.parse(String(request.body));
-      const payable = assignments.find(({ role }) => role === "payable")!;
-      payable.account = accounts.find(({ id }) => id === accountId)!;
-      return Response.json({ role: payable.role, accountId });
+    if (path === "/api/transaction-map" && request?.method === "POST") {
+      const body = JSON.parse(String(request.body));
+      const document = {
+        ...body, id: 3, builtIn: false,
+        lines: body.lines?.map((line: TestLine, index: number) => ({
+          ...line, id: 10 + index, account: accounts.find(({ id }) => id === line.accountId), locked: false,
+        })) ?? [],
+      };
+      documents.push(document);
+      return Response.json(document, { status: 201 });
     }
+    if (path === "/api/transaction-map") return Response.json({ accounts, documents });
+    if (path === "/api/transaction-map/1" && request?.method === "PUT") {
+      const invoice = documents[0]!;
+      const body = JSON.parse(String(request.body));
+      invoice.class = body.class;
+      for (const updated of body.lines ?? []) {
+        const line = invoice.lines.find(({ role }) => role === updated.role)!;
+        line.accountId = updated.accountId;
+        line.account = accounts.find(({ id }) => id === line.accountId) ?? line.defaultAccount;
+      }
+      return Response.json(invoice);
+    }
+    if (path === "/api/accounts") return Response.json(accounts);
     if (path === "/api/setup") return Response.json({ company: { name: "Test" }, sample: { loaded: false } });
     if (path === "/api/companies") return Response.json({ enabled: false, current: "main", companies: [] });
     return Response.json([]);
@@ -57,54 +82,77 @@ function renderSettings() {
       </QueryClientProvider>
     </MantineProvider>,
   );
+  fireEvent.click(screen.getByRole("tab", { name: "Transaction map" }));
   return fetch;
 }
 
-test("Settings shows each event once and distinguishes debit and credit assignments", async () => {
+function select(picker: HTMLElement, option: string) {
+  fireEvent.click(picker);
+  fireEvent.click(screen.getByRole("option", { name: option, exact: true }));
+}
+
+test("shows document class badges and filters the debit and credit table", async () => {
   renderSettings();
-  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-    "Team", "Warehouses & vendors", "Accounts", "Transaction map", "Company",
-  ]);
-  fireEvent.click(screen.getByRole("tab", { name: "Transaction map" }));
-  const map = within(screen.getByRole("tabpanel", { name: "Transaction map" }));
+  const table = within(await screen.findByRole("table", { name: "Transaction map" }));
+  expect(table.getAllByRole("columnheader").map((column) => column.textContent)).toEqual(["Document", "Class", "Debit", "Credit"]);
+  const invoice = within(table.getByRole("row", { name: /Sales Invoice/ }));
+  expect(invoice.getByText("Posting")).toBeTruthy();
+  expect(invoice.getByText("1100 Accounts Receivable")).toBeTruthy();
+  expect(invoice.getByText("4000 Sales Revenue")).toBeTruthy();
+  expect(invoice.getByText("1200 Inventory Asset")).toBeTruthy();
+  const issue = within(table.getByRole("row", { name: /Warehouse Issue/ }));
+  expect(issue.getByText("Non-posting")).toBeTruthy();
+  expect(issue.getByText("No journal entry")).toBeTruthy();
 
-  expect(map.getAllByRole("heading", { level: 2 }).slice(0, 3).map((heading) => heading.textContent)).toEqual([
-    "Purchasing", "Sales", "Inventory",
-  ]);
-  expect(map.getAllByRole("article")).toHaveLength(Object.keys(EVENTS).length);
-  expect(map.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent).sort()).toEqual(
-    Object.values(EVENTS).map(({ label }) => label).sort(),
-  );
-
-  const bill = within(map.getByRole("article", { name: EVENTS.BILL_POSTED.label }));
-  await bill.findByText("1200 Inventory Asset · locked");
-  expect(bill.getAllByText(/^(Dr|Cr)$/).map((badge) => badge.textContent)).toEqual(["Dr", "Cr"]);
-  expect(bill.getByText("Inventory billed, in transit")).toBeTruthy();
-  expect(bill.getAllByRole("combobox")).toEqual([bill.getByRole("combobox", { name: "Accounts payable" })]);
-  expect(bill.getByDisplayValue("2000 Accounts Payable")).toBeTruthy();
-  expect(bill.getByText(/^Also used by: .*Vendor payment/)).toBeTruthy();
+  const filter = screen.getByRole("combobox", { name: "Filter by class" });
+  select(filter, "Non-posting");
+  expect(table.queryByRole("row", { name: /Sales Invoice/ })).toBeNull();
+  expect(table.getByRole("row", { name: /Warehouse Issue/ })).toBeTruthy();
+  select(filter, "Posting");
+  expect(table.getByRole("row", { name: /Sales Invoice/ })).toBeTruthy();
+  expect(table.queryByRole("row", { name: /Warehouse Issue/ })).toBeNull();
 });
 
-test("changing a shared role sends one PUT and refreshes the map and Account assignment", async () => {
+test("adds a posting document with accounts and shows that it is a definition", async () => {
   const fetch = renderSettings();
-  fireEvent.click(screen.getByRole("tab", { name: "Transaction map" }));
-  const bill = within(screen.getByRole("article", { name: EVENTS.BILL_POSTED.label }));
-  const payable = await bill.findByRole("combobox", { name: "Accounts payable" });
-  await bill.findByDisplayValue("2000 Accounts Payable");
-  fireEvent.click(payable);
-  expect(screen.queryByRole("option", { name: "2020 Liabilities header" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "2030 Inactive payables" })).toBeNull();
-  fireEvent.click(screen.getByRole("option", { name: "2010 Trade payables" }));
+  await screen.findByRole("table", { name: "Transaction map" });
+  fireEvent.click(screen.getByRole("button", { name: "Add document" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Add document" }));
+  fireEvent.change(editor.getByRole("textbox", { name: "Document name" }), { target: { value: "Customer deposit" } });
+  select(editor.getByRole("combobox", { name: "Debit account 1" }), "1100 Accounts Receivable");
+  select(editor.getByRole("combobox", { name: "Credit account 1" }), "4010 Product sales");
+  fireEvent.click(editor.getByRole("button", { name: "Save document" }));
 
-  const refund = within(screen.getByRole("article", { name: EVENTS.VENDOR_REFUND.label }));
-  await refund.findByDisplayValue("2010 Trade payables");
-  expect(bill.getByDisplayValue("2010 Trade payables")).toBe(payable);
-  const writes = fetch.mock.calls.filter(([, request]) => request?.method === "PUT");
-  expect(writes).toEqual([["/api/posting-rules/payable", expect.objectContaining({ body: '{"accountId":100}' })]]);
-
-  fireEvent.click(screen.getByRole("tab", { name: "Accounts", exact: true }));
-  const accountsPanel = within(screen.getByRole("tabpanel", { name: "Accounts" }));
-  await waitFor(() => {
-    expect(accountsPanel.getByDisplayValue("2010 Trade payables")).toBe(accountsPanel.getByRole("combobox", { name: "Accounts payable" }));
+  const created = within(await screen.findByRole("row", { name: /Customer deposit/ }));
+  expect(created.getByText("Not used by any screen yet")).toBeTruthy();
+  expect(created.getByText("4010 Product sales")).toBeTruthy();
+  const request = fetch.mock.calls.find(([path, init]) => path === "/api/transaction-map" && init?.method === "POST")?.[1];
+  expect(JSON.parse(String(request?.body))).toMatchObject({
+    name: "Customer deposit", class: "POSTING", lines: [{ side: "DEBIT", accountId: 1 }, { side: "CREDIT", accountId: 4 }],
   });
+});
+
+test("edits a built-in account and class through the document editor", async () => {
+  const fetch = renderSettings();
+  fireEvent.click(await screen.findByRole("button", { name: "Sales Invoice" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Edit Sales Invoice" }));
+  expect(editor.getByText("1200 Inventory Asset · locked")).toBeTruthy();
+  fireEvent.click(editor.getByRole("combobox", { name: "Sales Revenue" }));
+  expect(screen.queryByRole("option", { name: "4020 Revenue header" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "4030 Inactive revenue" })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "4010 Product sales" }));
+  fireEvent.click(editor.getByRole("button", { name: "Save document" }));
+  const invoice = within(await screen.findByRole("row", { name: /Sales Invoice/ }));
+  await invoice.findByText("4010 Product sales");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const request = fetch.mock.calls.find(([path, init]) => path === "/api/transaction-map/1" && init?.method === "PUT")?.[1];
+  expect(JSON.parse(String(request?.body))).toMatchObject({
+    lines: [{ role: "receivable", accountId: null }, { role: "revenue", accountId: 4 }, { role: "inventoryOnHand", accountId: null }],
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Sales Invoice" }));
+  const classEditor = within(await screen.findByRole("dialog", { name: "Edit Sales Invoice" }));
+  select(classEditor.getByRole("combobox", { name: "Document class" }), "Non-posting");
+  fireEvent.click(classEditor.getByRole("button", { name: "Save document" }));
+  await invoice.findByText("No journal entry");
 });

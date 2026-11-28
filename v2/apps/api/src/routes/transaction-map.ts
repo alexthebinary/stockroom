@@ -18,8 +18,9 @@ type MapLine = z.infer<typeof lineBody>;
 
 async function validateLines(tx: Tx, lines: MapLine[], documentClass: string, eventType?: string | null) {
   if (!eventType && documentClass === "POSTING" && (
-    !lines.some((line) => line.side === "DEBIT" && line.accountId) ||
-    !lines.some((line) => line.side === "CREDIT" && line.accountId)
+    lines.some((line) => line.accountId == null) ||
+    !lines.some((line) => line.side === "DEBIT") ||
+    !lines.some((line) => line.side === "CREDIT")
   )) throw new DomainError("Choose a debit and a credit account for a posting document", 400);
 
   const ids = [...new Set(lines.flatMap((line) => line.accountId == null ? [] : [line.accountId]))];
@@ -29,6 +30,7 @@ async function validateLines(tx: Tx, lines: MapLine[], documentClass: string, ev
 
   const sides = EVENTS[eventType as EventType].sides as Partial<Record<Role, string>>;
   const inventoryIds = new Set((await tx.postingRule.findMany()).filter((rule) => ROLES[rule.role as Role]?.locked).map((rule) => rule.accountId));
+  for (const account of accounts) if (account.code === "1200") inventoryIds.add(account.id);
   if (new Set(lines.map((line) => line.role)).size !== lines.length) throw new DomainError("Each built-in role can be assigned once", 400);
   for (const line of lines) {
     const role = line.role as Role;
@@ -54,6 +56,7 @@ export function registerTransactionMap(app: FastifyInstance, { db }: Deps) {
         lines: document.lines.map((line) => ({
           ...line,
           account: line.account ?? (document.builtIn ? defaults.get(line.role) ?? null : null),
+          defaultAccount: document.builtIn ? defaults.get(line.role) ?? null : null,
           locked: document.builtIn && Boolean(ROLES[line.role as Role]?.locked),
         })),
       })),
@@ -82,7 +85,7 @@ export function registerTransactionMap(app: FastifyInstance, { db }: Deps) {
       if (!rows.length) throw new DomainError("That document was not found", 404);
       const existing = await tx.transactionDocument.findUniqueOrThrow({ where: { id }, include: { lines: true } });
       if (existing.builtIn && body.name !== undefined && body.name !== existing.name) throw new DomainError("Built-in document names are fixed", 409);
-      if (lines || body.class !== undefined) await validateLines(tx, lines ?? existing.lines as MapLine[], body.class ?? existing.class, existing.eventType);
+      if (lines || body.class === "POSTING") await validateLines(tx, lines ?? existing.lines as MapLine[], body.class ?? existing.class, existing.eventType);
       if (lines) {
         if (existing.builtIn) {
           // Preserve all code-driven roles. An omitted override goes back to its default.

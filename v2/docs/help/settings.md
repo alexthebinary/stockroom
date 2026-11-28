@@ -4,15 +4,17 @@ Settings has Team, Warehouses & vendors, Accounts, Transaction map and Company t
 
 Accounts shows Account assignment and Chart of accounts. The Code, Name and type fields add a posting account. Header accounts only total children; entries use active non-header accounts. Account assignment maps the meaning of a posting line to an account. Changing an unlocked assignment affects new entries only; existing entries retain their original account.
 
-1200 Inventory Asset is one account with three locked posting roles: inventoryOnHand (Inventory on hand), inventoryInbound (Inventory billed, in transit) and inventoryOutbound (Inventory shipped, not yet invoiced). They are not separate 1201/1202 accounts. Posting an inventory bill initially debits the inbound role and credits Accounts Payable. A warehouse receipt debits the on-hand role and credits the inbound role on the same 1200 account. A sales shipment debits inventoryOutbound and credits inventoryOnHand; the customer invoice debits Cost of Goods Sold and credits inventoryOutbound for the shipped units it covers. Those equal debit and credit lines net to zero on 1200 while reclassifying the value. That is expected, not duplicate posting. The books check uses the roles to reconcile the parts separately.
+1200 Inventory Asset is the account for owned stock, including billed goods still at the vendor. Its inventory roles are locked so the books check can reconcile the ledger with the stock records. The check also tracks inventory shipped before invoicing under the previous sales flow.
 
 Default accounts include 1000 Bank / Cash, 2000 Accounts Payable, 3000 Opening Balance Equity, 5000 Cost of Goods Sold, 6100 Outbound Shipping Expense, 6900 Inventory Adjustment Loss, 4900 Inventory Adjustment Gain and 6950 Vendor Return Variance. A return's difference between the vendor credit and stock cost removed uses the returnVariance role, default 6950, rather than 5000. Unlocked assignments may have been changed; inspect Account assignment for the current configuration.
 
-Some chart accounts support accounting concepts beyond the screens currently shipped. Their presence does not imply a sales or customer invoicing screen exists. The assistant cannot edit settings, inspect assignments or create accounts.
+The assistant can explain which accounts the app uses and how to change them.
 
 ## Transaction map
 
-Open **Settings > Transaction map** to see each transaction's debit (Dr) and credit (Cr) roles and their assigned accounts. Use the account dropdown to change an unlocked role. **Also used by** lists the other transactions that share that role. A change applies to new entries for every transaction using the role and appears in **Accounts > Account assignment**. Posted entries keep their accounts. Inventory roles are locked to 1200 Inventory Asset so the books check can reconcile them with the stock records.
+Open **Settings > Transaction map** to see each financial document, its class and the accounts for its debit and credit lines. Filter by **Posting** or **Non-posting**. Posting documents write journal entries. Warehouse Issue and Warehouse Receipt show **No journal entry** and record stock movements. A screen that needs a journal entry refuses to post if its document class is set to **Non-posting**.
+
+Select a document name to edit its class or choose accounts from the Chart of Accounts. **Use role default** follows the assignment in **Accounts**. A specific account applies to future entries for that document. Inventory lines stay on 1200 Inventory Asset. Choose **Add document** to define a new document and its debit and credit lines. User-created definitions display **Not used by any screen yet**.
 
 ## Test companies
 
