@@ -37,7 +37,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "stock_adjustment", when: "How to enter a stock adjustment, opening stock, inventory gain, inventory loss or stock reclassification.",
     answer: "Open Stock, then Stock adjustments. Choose New adjustment at the top of the page and pick the kind of adjustment.", screen: "items" },
   { id: "print_labels", when: "How to print barcode labels or open the label sheet for an item.",
-    answer: "On Stock, open Inventory. On a phone, tap Print label on the item row. On a larger screen, tick the items and choose Print labels. Choose how many copies and tap Print.", screen: "items" },
+    answer: "On Stock, open Inventory. On a phone, swipe the item row left or open its actions menu, then choose Print label. On a larger screen, tick the items and choose Print labels. Choose how many copies and tap Print.", screen: "items" },
   { id: "inventory_transfer", when: "How to transfer inventory between warehouses, ship or receive a TR document, or find stock in transfer.",
     answer: "On Stock, open Transfers and choose New transfer. Pick two different warehouses and enter the items, quantities and any required serial numbers. Save a draft, then open it to Ship and later Receive. Tick Receive now to post both steps together. Cancel is available on drafts. Units in transfer remain in inventory value and become available at the destination on receipt. Transfers create no journal entry.", screen: "items" },
   { id: "ship_bundle", when: "How to ship a bundle, or what happens to stock and cost when a bundle ships.",

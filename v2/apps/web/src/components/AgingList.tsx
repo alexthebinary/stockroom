@@ -49,7 +49,7 @@ export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]
             label={`${document}s for ${party.name}`}
             rows={entries}
             rowKey={(entry) => entry.id}
-            to={(entry) => bills ? `/bills/${entry.id}?tab=unpaid` : `/sales/invoices/${entry.id}`}
+            to={(entry) => bills ? `/bills/${entry.id}?tab=unpaid` : `/sales/invoices/${entry.id}?tab=unpaid`}
             phoneActions={phoneActions}
             empty="Nothing owed."
             columns={columns}

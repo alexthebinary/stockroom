@@ -103,7 +103,7 @@ function AccountingHome() {
         </Group>
       )}
       <GuidedPath name={name} intro="You turn what the dock counted into stock and money: review each draft bill, post it, then pay it when it is due." steps={[
-        { label: "Review and post your first bill", why: "A draft bill appears when the dock scans a delivery. Check the invoice number, prices and freight, then hold to post. The waiting units become stock at landed cost.", to: drafts[0] ? `/bills/${drafts[0].id}` : "/bills", done: posted.some((b) => b.kind === "INVENTORY"), cta: drafts[0] ? "Open the draft" : "Open Bills" },
+        { label: "Review and post your first bill", why: "A draft bill appears when the dock scans a delivery. Check the invoice number, prices and freight, then hold to post. The waiting units become stock at landed cost.", to: drafts[0] ? `/bills/${drafts[0].id}` : "/bills", done: posted.some((b) => b.kind === "INVENTORY"), cta: drafts[0] ? "Open the draft" : "Open bills" },
         { label: "Add a freight bill", why: "A carrier's invoice spreads its cost over the units it carried.", to: "/bills/freight/new", done: posted.some((b) => b.kind !== "INVENTORY"), cta: "New freight bill" },
         { label: "Pay a bill", why: "Open a posted bill and record a full or part payment.", to: unpaidBills, done: posted.some((b) => b.paidCents > 0), cta: "Open unpaid bills" },
       ]} />
@@ -179,8 +179,8 @@ function AdminHome() {
       <GuidedPath name={name} intro="You set the business up and watch it run. Four steps take you from an empty company to a posted bill." steps={[
         { label: "Finish setup", why: "Company details, people, warehouses, vendors and items.", to: "/setup", done: setup.data?.company.setupCompletedAt != null, cta: "Continue setup" },
         { label: "Place a purchase order", why: "An order commits to buy and posts no money. The dock can also create one by scanning a surprise delivery.", to: "/orders/new", done: (orders.data ?? []).some((o) => o.source === "MANUAL"), cta: "New purchase order" },
-        { label: "See a delivery received", why: "On a phone, open Receive, scan the boxes and finish.", to: "/receive", done: (orders.data ?? []).some((o) => o.receivingStatus !== "NOT_RECEIVED"), cta: "Open Receive" },
-        { label: "See a bill posted", why: "Accounting posts the draft bill and the units land in stock at landed cost.", to: "/bills", done: (bills.data ?? []).some((b) => b.status === "POSTED"), cta: "Open Bills" },
+        { label: "See a delivery received", why: "On a phone, open Receive, scan the boxes and finish.", to: "/receive", done: (orders.data ?? []).some((o) => o.receivingStatus !== "NOT_RECEIVED"), cta: "Open receiving" },
+        { label: "See a bill posted", why: "Accounting posts the draft bill and the units land in stock at landed cost.", to: "/bills", done: (bills.data ?? []).some((b) => b.status === "POSTED"), cta: "Open bills" },
       ]} />
     </Stack>
   );

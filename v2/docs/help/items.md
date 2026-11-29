@@ -42,4 +42,4 @@ Review lists only the lines whose count differs from on hand. Anything you did n
 
 ## Labels
 
-In Stock → Inventory, use Print label on an item row on your phone. On a larger screen, tick one or more items and choose Print labels. Each label has the SKU, the name and a barcode (the item's first barcode, or its SKU). Choose how many copies of each, then Print. Labels print alone, 4 by 2 inches.
+In Stock → Inventory, swipe an item row left or open its actions menu, then choose Print label. On a larger screen, tick one or more items and choose Print labels. Each label has the SKU, the name and a barcode (the item's first barcode, or its SKU). Choose how many copies of each, then Print. Labels print alone, 4 by 2 inches.

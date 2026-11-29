@@ -215,7 +215,7 @@ a.ruled-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px;
 @media (prefers-reduced-motion: reduce) { .tab-fade { animation: none; } }
 
 /* ── Data table: one line per row on a wide screen (phones get the two-line ruled rows). Used by DataTable. ── */
-.data-table-scroll { overflow-x: auto; min-width: 0; }
+@media screen { .data-table-scroll { overflow-x: auto; min-width: 0; } }
 .data-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .data-table thead th { text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted);
   padding: var(--space-3); border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); white-space: nowrap; }

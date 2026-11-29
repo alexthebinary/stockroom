@@ -555,7 +555,8 @@ export function InvoiceDetail() {
   const { hash } = useLocation();
   const paymentForm = useRef<HTMLDivElement>(null);
   const [params] = useSearchParams();
-  const listUrl = params.get("tab") === "all" ? "/sales/invoices?tab=all" : "/sales/invoices?tab=unpaid";
+  const tab = params.get("tab");
+  const listUrl = tab === "all" || tab === "unpaid" ? `/sales/invoices?tab=${tab}` : "/sales/invoices";
   const queryClient = useQueryClient();
   const invoice = useQuery({ queryKey: ["customer-invoice", id], queryFn: () => get<Invoice>(`/customer-invoices/${id}`) });
   const eligibility = useReturnableInvoice(id, invoice.data?.status === "POSTED");
