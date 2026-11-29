@@ -10,6 +10,6 @@ The normal purchase flow is Purchase order → Vendor bill → Warehouse receipt
 
 Receive is the dock workflow. The clerk counts physical goods; accounting reviews Bills and posts their cost. If goods arrive first they remain awaiting bill, not sellable or valued. Posting the draft bill lands the counted units automatically. If the bill is posted first, the stock sits in transit until received.
 
-On phones, admins have Home, Purchase orders, Bills and Reports in the bottom bar. Find Settings under More. Warehouse clerks have Home, Receive, Stock and Stock count in the bottom bar, with Sales orders and Purchase orders under More. On desktop, Receive and Stock count are directly below Home in the warehouse clerk's menu.
+On phones, admins have Home, Purchase orders, Bills and Reports in the bottom bar. Find Settings under More. Warehouse clerks have Home, Receive, Stock and Stock count in the bottom bar, with Sales orders and Purchase orders under More. On a wide screen, admin and accounting sections are Home, Sales, Purchases, Warehouse and Reports in the top bar, with that section's pages on the row below. A clerk's top bar lists Home, Receive, Stock count, Stock, Sales orders and Purchase orders. Settings, About and Feedback are in the avatar menu for admin and accounting. Between the phone and the wide layout, the sections are icons on the left.
 
 The help assistant can offer Take me there for other screens. Open About from Help for the document flow. The assistant explains and navigates only. Use the app yourself to inspect records or perform actions.

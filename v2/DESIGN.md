@@ -8,8 +8,8 @@ every record a datasheet.
 
 ## Tokens
 
-The sidebar and the page behind the cards use the sunken `--canvas`. The topbar
-holds search and the profile menu. The phone keeps its bottom tabs.
+The page behind the cards uses the sunken `--canvas`. The top bar is `--surface`.
+The phone keeps its bottom tabs.
 
 | Role | Light | Dark |
 |---|---|---|
@@ -30,6 +30,29 @@ chart. Use plate and ink for surfaces. Use warning orange for overdue balances
 and other items that need attention. Reserve red for failed, void and error states.
 Mantine palettes run light to dark. Use `lime.4` when a control needs the signal
 as its fill.
+
+## Navigation
+
+From 1100 px the job's sections sit in a top bar: the ProfitIndex mark, the
+section links, a search field (also opened with ⌘K or Ctrl+K), and the avatar
+menu. Admin and accounting see Home, Sales, Purchases, Warehouse and Reports.
+A clerk keeps today's menu on that bar: Home, Receive, Stock count, Stock,
+Sales orders and Purchase orders.
+
+The row under the bar lists the current section's pages as pills. The active
+pill is filled with `--signal`. Bills shows how many drafts are waiting, from
+the same bills query the desk already loads. Home and Reports have no second
+row. Reports keeps its own category tabs. Settings, About, Feedback, the
+company switch and who's working live in the avatar menu.
+
+From 641 px to 1099 px those sections collapse to an icon rail on the left,
+with tooltips and no labels. The page row stays. At 640 px and below (the
+same breakpoint as the phone layouts) the bottom tab bar and More are unchanged.
+
+The page column is centred and stops at 1440 px. On a phone the page leaves
+room under the last card so the round feedback button, which sits above the
+tab bar, does not cover it. The edge Feedback tab and its element marking stay
+on wider screens.
 
 ## Components
 
@@ -126,3 +149,4 @@ charts show positive open balances by due date.
 ## Change log
 
 - 2026-11-29 card-based redesign. References in `docs/design/refs/`.
+- 2026-11-29 desktop navigation moves to a top bar. The phone tab bar stays.

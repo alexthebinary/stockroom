@@ -240,6 +240,9 @@ a.ruled-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px;
 .data-table thead th { text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted);
   padding: var(--space-3); border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .data-table td { padding: 0 var(--space-3); height: 48px; border-bottom: 1px solid var(--line); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.data-table:has(td.doc) { table-layout: auto; }
+.data-table th.doc, .data-table td.doc { width: 1%; min-width: max-content; white-space: nowrap; overflow: visible; text-overflow: clip; }
+.data-table td.doc .row-link { white-space: nowrap; }
 .data-table .num { text-align: right; }
 .data-table .strong { font-weight: 600; color: var(--text-strong); }
 .data-table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
@@ -329,7 +332,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .fact-link { display: inline-flex; align-items: center; }
 @media (min-width: 900px) and (pointer: fine) { .fact-link { min-height: 24px; } }
 @media (min-width: 1100px) {
-  .detail-aside { grid-column: 2; grid-row: 1; position: sticky; top: 72px; padding-left: 24px; border-left: 1px solid var(--line); }
+  .detail-aside { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--app-shell-header-height, 56px) + var(--space-4)); padding-left: 24px; border-left: 1px solid var(--line); }
   .detail-main { grid-column: 1; grid-row: 1; }
 }
 

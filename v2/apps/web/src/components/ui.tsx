@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { usePhone } from "../lib/phone";
 import { isCalendarDay, toInputDate } from "../lib/dates";
+import { usePageActions } from "./nav/pageActions";
 import { StatusPill } from "./StatusPill";
 
 export { toInputDate };
@@ -61,6 +62,8 @@ export function Stat({ label, value, signal, hint, tone }: { label: string; valu
 
 export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: ReactNode; action?: ReactNode; back?: { to: string; label: string } }) {
   const phone = usePhone();
+  const pageActions = usePageActions();
+  const docked = pageActions.dock && pageActions.host != null && action != null;
   const marker = useRef<HTMLSpanElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
@@ -88,7 +91,7 @@ export function PageHeader({ title, subtitle, action, back }: { title: string; s
           </Text>
         ) : null}
       </Stack>
-      {action}
+      {docked ? createPortal(action, pageActions.host!) : action}
     </Group>
   );
 }

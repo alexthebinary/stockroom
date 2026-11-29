@@ -23,7 +23,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "new_order", when: "How to create or place a new purchase order.",
     answer: "Open Purchase orders and tap New. Pick the Vendor and Deliver to, add each Item with Qty and Unit $, then tap Create order. An order posts nothing until its bill is posted.", screen: "new_order" },
   { id: "who_working", when: "How to change the person or job (clerk, accounting, admin), switch profile, or log out.",
-    answer: "Open the avatar menu at the top right and choose Switch person. Your job picks your Home screen and the main navigation. There are no passwords, only a profile choice.", screen: "home" },
+    answer: "Open the avatar menu at the top right and choose Switch person. On a wide screen the top bar is Home, Sales, Purchases, Warehouse and Reports, with that section's pages on the row below. A clerk's top bar is Home, Receive, Stock count, Stock, Sales orders and Purchase orders. Settings, About and Feedback sit in the avatar menu for admin and accounting.", screen: "home" },
   { id: "add_item", when: "How to add a new item or product.",
     answer: "Open Stock and choose + Add item on the Inventory tab. Enter the SKU and Name, add optional measurements, brand, category, default vendor, reorder minimum and reorder quantity, then Save. The SKU can't be changed later.", screen: "items" },
   { id: "edit_item", when: "How to edit or change an existing item's name, brand, category, measurements, vendor or reorder quantities.",
