@@ -6,41 +6,60 @@ brand lives in precise details. The visual world is carried over from v1
 (`../DESIGN.md`, "machine-shop precision"): every number a measured figure,
 every record a datasheet.
 
-## Tokens (`apps/web/src/theme.css`, `theme.ts`)
+## Tokens
+
+The sidebar and the page behind the cards use the sunken `--canvas`. The topbar
+holds search and the profile menu. The phone keeps its bottom tabs.
 
 | Role | Light | Dark |
 |---|---|---|
-| Plate `--surface` | #fafaf7 | #121311 |
-| Sunken `--surface-sunken` | #f0f1ec | #0c0d0b |
-| Ink `--ink` (primary fill, rules) | #111210 | #eeefe9 |
-| Signal `--signal` | #c6d55a | #c6d55a |
-| Text `--text-strong / --text / --text-muted` | #111210 / #2b2d28 / #4a4d45 | #eeefe9 / #d9dbd3 / #b0b3a8 |
+| `--canvas` | #f0f1ec | #0c0d0b |
+| `--surface` | #fafaf7 | #121311 |
+| `--ink` | #111210 | #eeefe9 |
+| `--hero-ink` | #111210 | #111210 |
+| `--signal` | #c6d55a | #c6d55a |
 
-- Mantine palettes `ink` and `lime` both run light → dark in order, so derived
-  hovers are sane (v1's non-monotonic ramps made the black pill hover white).
-  `primaryShade` is 9 light / 1 dark — so **anything that fills with the
-  signal names `lime.4` explicitly**; plain `lime` would fill dark olive.
-- **Lime is a signal, never decoration** (≤5% of pixels): progress, the active
-  tab, done ticks, the one "go" action, a tip's marker dot.
-- Funnel Sans Variable, tabular numerals everywhere. Selection, caret, focus
-  ring and link underlines are themed (`theme.css`, "Browser surfaces").
+`theme.css` owns the spacing scale (4 / 8 / 12 / 16 / 24 / 32 / 48), type scale
+(12 / 14 / 16 / 20 / 25 / 31 and 44 for the hero), and color tints. Use Funnel
+Sans Variable and tabular numerals. A card uses one 1 px border and the 14 px
+`--radius-card`. Chips and inputs use the 8 px `--radius-control`. Where
+elevation helps, use `--shadow-card` once.
+
+Lime signals the active tab, a completed step, the primary action, or data in a
+chart. Use plate and ink for surfaces. Use warning orange for overdue balances
+and other items that need attention. Reserve red for failed, void and error states.
+Mantine palettes run light to dark. Use `lime.4` when a control needs the signal
+as its fill.
 
 ## Components
 
-- **`Stat`** — a ruled spec figure: tracked caps label, large tabular value, one ink rule.
-- **`Ruled` / `RuledRow`** — lists as datasheet rows under one ink rule;
-  tappable rows say so on hover. Used instead of stacks of cards.
-- **`Coach`** — first-use tips as a quiet sunken aside with a lime dot; gone
-  for good after "Got it" (per device).
-- **`Checklist`** — "Getting started" per home screen; disappears when done.
-- **Kitchen components** (`components/kitchen/`, adapted from dqnamo's
-  Kitchen, github.com/dqnamo/website, ISC):
-  - `TactileButton` — the clerk's few big actions (Receive, Open scanner,
-    Finish). A key with travel reads at a glance with gloves on.
-  - `HoldToConfirmButton` — **every action that moves money and can't be
-    undone with a tap**: posting a bill, voiding one. Keyboard: hold Enter/Space.
-  - `ReceiptPrinter` — finishing a delivery prints the WH-IN receipt. This is
-    the clerk flow's **one authored moment**; nothing else animates for show.
+- **Card.** Use one surface per section, with a title, optional subtitle, and
+  an optional action at the right. Keep records together on hairlines inside
+  the section.
+- **KpiCard and HeroCard.** Put the measured value below its label and show the
+  comparison period in the delta. The net position hero uses a fixed ink
+  background, a sparkline, and at most two actions.
+- **StatusPill.** Label the state in words on a tinted surface. Paid and Posted
+  use lime. Open uses ink. Draft and Overdue use orange. Void and Failed use red.
+- **LineChart, Sparkline and SegmentBar.** Use lime, ink, orange and their tints.
+  Previous-period lines use dashed ink. Give chart values on hover and keyboard
+  focus. Aging legends name each bucket and show its share. Use solid strokes
+  and fills. A faint fill under a line is optional.
+- **AlertBanner.** Keep the message and one action together on the relevant
+  status tint.
+- **DataTable.** The card variant is the default. Use a tinted header row and
+  hairlines between records. Wide screens use a table. Under 900 px the rows
+  stack and remain tappable, grouped by party where appropriate. The name cell
+  keeps the real link or button.
+- **Stat, Ruled and RuledRow** remain available for existing pages and compact
+  lists within a card.
+- **Coach and Checklist.** Keep first-use tips quiet and dismissible. The home
+  walkthrough disappears when the steps are done.
+- **Kitchen components** (`components/kitchen/`, adapted from dqnamo's Kitchen,
+  github.com/dqnamo/website, ISC). `TactileButton` gives dock controls travel.
+  `HoldToConfirmButton` guards actions that move money and cannot be undone with
+  a tap. The keyboard equivalent is holding Enter or Space. `ReceiptPrinter`
+  prints the WH-IN receipt after delivery.
 
 ## Onboarding (`components/onboarding/`, `features/setup/`)
 
@@ -58,7 +77,8 @@ of avatar tiles. Choices and roles are real radios (`Choice`, `Chips`).
 
 150–250 ms state changes on an exponential ease-out. One authored moment per
 flow: the receipt feeding out of the printer (dock), the lime rule drawing
-under a settled figure (bill paid). All of it is off under
+under a settled figure (bill paid). Tabs fade in over 160 ms. Existing stat
+figures count up once, and buttons dip on press. All of it is off under
 `prefers-reduced-motion`.
 
 ## Process
@@ -74,43 +94,35 @@ radius or font size that is not a `theme.css` / `theme.ts` token. Multi-line tex
 line height of at least 1.3. `.claude/tools/ui-audit.py` reports the elements that push a
 page wider than the screen and any tight multi-line text.
 
-## Lists and tables (2026-11-10)
+## Pilot screens
 
-- **One list pattern: `DataTable`** (`components/DataTable.tsx`). Stock, Orders, Bills,
-  receipts, adjustments and the Reports held/to-receive lists are one-line-per-row tables
-  on wide screens (>= 900 px) and two-line `RuledRow`s on phones. The whole row opens its
-  document; the name cell holds the real link or button. The detail pages use
-  Mantine tables, styled to match in `theme.css` (caps tracked headers, ink top rule).
-- Status and warning text use `--ok-fg` / `--warn-fg` (and `--ok-bg` / `--warn-bg`); muted
-  text is `--text-muted` (also Mantine `dimmed`). Paper and Card sit on `--surface`.
-- Motion additions: 160 ms tab-panel fade, Home stat count-up (once), button press dip;
-  all off for `prefers-reduced-motion`.
-- Touch screens (`pointer: coarse`): buttons, tabs, inputs, links and nav are >= 44 px.
-- There is no test sheet page any more.
+Admin Home reads top to bottom through net position, KPIs, money in vs out,
+aging, bills due this week and work waiting. From 1100 px, Recent activity and
+Books check sit in a right column. They follow Work waiting in the single-column
+layout. On phones the KPI row swipes horizontally. Accounting Home leads with
+payables and upcoming bills. Clerk Home puts four quick actions above expected
+deliveries. Bills puts its summary and overdue notice above the tabbed list card.
 
-## Scales and the four-pass audit (2026-11-11)
+Use 7d or 30d for rolling periods through today, and Month or Quarter for the
+calendar period to date. Each period compares with the same elapsed days in the
+prior period, capped at the previous calendar period's end. The KPIs reflect
+period-end balances. Money in and out reflect recorded cash activity. Aging
+charts show positive open balances by due date.
 
-Measured at 390, 768 and 1440 px on every route, before and after (harness: headless Chromium, read-only).
+## Forms and accessibility
 
-- **Spacing:** 4 / 8 / 12 / 16 / 24 / 32 / 48 (`--space-1..7`). **Type:** 12 / 14 / 16 / 20 / 25 / 31 (`--text-xs..2xl`);
-  nothing else renders (13 px and 12.8 px strays removed).
-- **Five colours, the rest are tints of them:** plate (`--surface`), ink (`--ink`, `--text-strong`), muted ink
-  (`--text-muted`, `--text`), signal lime (`--signal`, `--ok-*`), warning orange (`--warn-*`). Sunken, line and border
-  are plate darkened; `-bg` values are the hue at low alpha. Red appears only on the hold-to-void key. No gradients in
-  page content (the one exception is the scroll-edge shadow on a wide table).
-- **Home (admin)** reads top to bottom by urgency: what needs a person (broken books and late money first, with the
-  amount), then money figures (owe, overdue, due in 7 days), then work in hand. Reassurance ("the books are sound") and
-  the help field sit in a side column from 1100 px. One ink rule per section; figures inside a section sit on hairlines.
-  The page's primary action is in the header.
 - **Forms** (`components/form.ts`, `useBlurErrors`): labels above inputs; a field is checked when it is left, never per
   keystroke, and all fields on submit, with focus moved to the first problem. Messages say what to do ("Choose the
   vendor this order goes to."). Submit is not disabled for an incomplete form; it shows `loading` while saving and an
   inline alert that says nothing was saved if the request fails. Number fields have no stepper buttons.
-- **Responsive:** under 900 px every Mantine table stacks into cards, one record per block, first column as the title,
-  each other value beside its column name (`lib/domPolish.ts` writes `data-label`; rules in `theme.css`). That is the
-  same switch point as `DataTable`. Under 900 px, or on any touch screen, every control is at least 44 px; with a mouse,
-  at least 24 px. No page scrolls sideways at any of the three widths.
-- **Accessibility (WCAG 2.2 AA):** skip link, a named browser tab per page, 2 px ink focus ring on every control
-  including text fields, named icon buttons, labelled landmarks, and a global reduced-motion rule (the busy spinner
-  still turns). Contrast: no text pair under 4.5:1 in light or dark.
-- A calendar day (due date, bill date) is stored as midnight UTC and shown as that day, not the evening before.
+- Touch controls have at least 44 px of target area. Standalone mouse targets
+  have at least 24 px. Keep horizontal scrolling within the component.
+- Keep the skip link, named tabs and icon buttons, labelled landmarks, 2 px
+  keyboard focus ring and reduced-motion support. Measure light and dark text
+  against the WCAG 2.2 AA contrast threshold.
+- A calendar day (due date, bill date) is stored as midnight UTC and shown as
+  that day in every time zone.
+
+## Change log
+
+- 2026-11-29 card-based redesign. References in `docs/design/refs/`.

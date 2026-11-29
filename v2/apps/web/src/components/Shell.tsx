@@ -76,7 +76,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
 
   const sectionLink = (key: keyof typeof SECTIONS) => {
     const s = SECTIONS[key]!;
-    return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: 8 }} />;
+    return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: "var(--radius-control)" }} />;
   };
   const sectionGroup = (heading: string, keys: string[]) => keys.length > 0 && (
     <Stack component="section" aria-label={heading} gap={2} mt="xs">
@@ -91,7 +91,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
     <>
     <a href="#main" className="skip-link">Skip to content</a>
     <AppShell header={{ height: 56 }} navbar={{ width: 232, breakpoint: "sm", collapsed: { mobile: true } }} padding="md">
-      <AppShell.Header className="no-print">
+      <AppShell.Header className="shell-topbar no-print">
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
           <div className="shell-identity">
           <Link to="/" className="brand-link" aria-label="ProfitIndex, home">
@@ -148,7 +148,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />
       </AppShell.Header>
 
-      <AppShell.Navbar visibleFrom="sm" p="xs" className="no-print" aria-label="Sections">
+      <AppShell.Navbar visibleFrom="sm" p="xs" className="shell-rail no-print" aria-label="Sections">
         <AppShell.Section grow component={ScrollArea} type="auto" scrollbarSize={8} offsetScrollbars="y">
         <Stack gap={2}>
           {job === "CLERK" ? RAIL.CLERK.map(sectionLink) : <>
@@ -162,7 +162,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         </AppShell.Section>
       </AppShell.Navbar>
 
-      <AppShell.Main id="main" tabIndex={-1}>
+      <AppShell.Main id="main" tabIndex={-1} className="shell-canvas">
         <Box maw={1280} mx="auto" pb={{ base: 136, sm: 32 }} key={pathname} className="route-fade">
           {children}
         </Box>
@@ -172,7 +172,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         <Stack gap={2} pb="md">
           {more.map((key) => {
             const s = SECTIONS[key]!;
-            return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={20} />} active={isActive(pathname, s.to)} onClick={() => setMoreOpen(false)} style={{ borderRadius: 8, minHeight: 48 }} />;
+            return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={20} />} active={isActive(pathname, s.to)} onClick={() => setMoreOpen(false)} style={{ borderRadius: "var(--radius-control)", minHeight: 48 }} />;
           })}
         </Stack>
       </Drawer>
