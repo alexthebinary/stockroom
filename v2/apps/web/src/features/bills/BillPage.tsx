@@ -25,6 +25,7 @@ import { IconPaperclip } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
+import { useFormLink } from "../../components/FormSheet";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
 import { useBlurErrors } from "../../components/form";
 import { del, get, patch, post } from "../../lib/api";
@@ -67,6 +68,7 @@ function useRules() {
  * that posts them, so what you see is exactly what will be booked.
  */
 function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
+  const formLink = useFormLink();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const account = useRules();
@@ -255,7 +257,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
           </div>
         </SimpleGrid>
         <Text size="sm" c="dimmed" mt="xs">
-          A separate carrier's invoice? Post it as a <Anchor component={Link} to={`/bills/freight/new?po=${bill.poId}`}>freight bill</Anchor> against this order instead.
+          A separate carrier's invoice? Post it as a <Anchor component={Link} {...formLink(`/bills/freight/new?po=${bill.poId}`)}>freight bill</Anchor> against this order instead.
         </Text>
       </Card>
 
@@ -412,7 +414,7 @@ function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }
 
 export function NewFreightBill() {
   const navigate = useNavigate();
-  const params = new URLSearchParams(window.location.search);
+  const [params] = useSearchParams();
   const carriers = useQuery({ queryKey: ["vendors", "CARRIER"], queryFn: () => get<Vendor[]>("/vendors?kind=CARRIER") });
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
   const [kind, setKind] = useState("FREIGHT_IN");
@@ -432,7 +434,7 @@ export function NewFreightBill() {
     setFailed("");
     try {
       const bill = await post<Bill>("/freight-bills", { kind, vendorId: Number(vendorId), amountCents: cents(amount), targetPoIds: inbound ? targets.map(Number) : [] });
-      navigate(`/bills/${bill.id}`);
+      navigate(`/bills/${bill.id}`, { replace: true });
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error));
       toastErr(error);
@@ -443,7 +445,6 @@ export function NewFreightBill() {
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void create(); }}>
     <Stack maw={520}>
-      <PageHeader title="Freight bill" />
       <SegmentedControl value={kind} onChange={setKind} data={[{ value: "FREIGHT_IN", label: "Bringing stock in" }, { value: "FREIGHT_OUT", label: "Shipping to customers" }]} />
       <Select
         label="Carrier" withAsterisk

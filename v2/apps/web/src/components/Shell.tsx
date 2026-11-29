@@ -19,7 +19,7 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
-import { Link, NavLink as RouterNavLink, useLocation } from "react-router-dom";
+import { Link, NavLink as RouterNavLink } from "react-router-dom";
 import { CompaniesModal } from "../features/settings/Companies";
 import type { Job } from "../lib/api";
 import { JOB_LABEL, useProfile } from "../lib/profile";
@@ -64,9 +64,8 @@ const STOCK = ["items", "receive", "stocktake"];
 
 const isActive = (pathname: string, to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
   const { profile, choose } = useProfile();
-  const { pathname } = useLocation();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const job = profile?.job ?? "CLERK";
   const [companiesOpen, setCompaniesOpen] = useState(false);

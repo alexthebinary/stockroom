@@ -1,10 +1,11 @@
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconPencil, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBlurErrors } from "../../components/form";
+import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { Loading, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
@@ -36,6 +37,7 @@ export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
 
 /** Find an item: what's on the shelf, what's waiting for a bill, and its codes. Filter by brand and category. */
 export function Items() {
+  const formLink = useFormLink();
   const phone = usePhone();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -49,7 +51,6 @@ export function Items() {
   const [bundleForm, setBundleForm] = useState<Item | "new" | null>(null);
   const [bundleSeed, setBundleSeed] = useState<Row[] | null>(null);
   const [shipping, setShipping] = useState<Item | null>(null);
-  const [newTx, setNewTx] = useState<TxKind | null>(null);
   const [debounced] = useDebouncedValue(search, 250);
   const facets = useQuery({ queryKey: ["item-facets"], queryFn: () => get<Facets>("/items/facets") });
   const query = new URLSearchParams();
@@ -87,15 +88,8 @@ export function Items() {
         </Group>,
         receipts: <Button component={Link} to="/receive">Receive</Button>,
         shipments: null,
-        adjustments: (
-          <Menu position="bottom-end" width={260}>
-            <Menu.Target><Button>New transaction</Button></Menu.Target>
-            <Menu.Dropdown>
-              {(Object.keys(TX_KINDS) as TxKind[]).map((k) => <Menu.Item key={k} onClick={() => setNewTx(k)}>{TX_KINDS[k].label}</Menu.Item>)}
-            </Menu.Dropdown>
-          </Menu>
-        ),
-        transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} to="/transfers/new">New transfer</Button> : null,
+        adjustments: <Button component={Link} {...formLink("/adjustments/new")}>New adjustment</Button>,
+        transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} {...formLink("/transfers/new")}>New transfer</Button> : null,
       }[tab]} />
       <PageTabs tabs={[...STOCK_TABS]} value={tab} label="Stock views" onChange={(v) => setSearchParams((current) => {
         const next = new URLSearchParams(current);
@@ -311,19 +305,6 @@ export function Items() {
           />
         ) : null}
       </Modal>
-      <Modal opened={newTx != null} onClose={() => setNewTx(null)} title={newTx ? TX_KINDS[newTx].label : ""} size="lg">
-        {newTx ? (
-          <NewTransaction
-            key={newTx}
-            kind={newTx}
-            onPosted={async (docNumber) => {
-              setNewTx(null);
-              toastOk(`Posted ${docNumber}`);
-              await Promise.all([refreshItems(), queryClient.invalidateQueries({ queryKey: ["valuation"] }), queryClient.invalidateQueries({ queryKey: ["other-transactions"] })]);
-            }}
-          />
-        ) : null}
-      </Modal>
       <Modal opened={shipping != null} onClose={() => setShipping(null)} title={shipping ? `Ship ${shipping.name}` : "Ship bundle"}>
         {shipping ? (
           <ShipBundle
@@ -345,12 +326,29 @@ export const TX_KINDS = {
   OPENING: { label: "Opening stock", entry: "Dr Inventory asset · Cr Opening balance equity" },
   GAIN: { label: "Inventory adjustment gain", entry: "Dr Inventory asset · Cr Inventory adjustment gain" },
   LOSS: { label: "Inventory adjustment loss", entry: "Dr Inventory adjustment loss · Cr Inventory asset" },
-  RECLASS: { label: "Inventory Reclassification", entry: "Moves quantity and cost to a new item; the inventory asset total does not change" },
+  RECLASS: { label: "Inventory reclassification", entry: "Moves quantity and cost to a new item; the inventory asset total does not change" },
 } as const;
 type TxKind = keyof typeof TX_KINDS;
+const TX_CHOICES = (Object.keys(TX_KINDS) as TxKind[]).map((value) => ({ value, label: TX_KINDS[value].label }));
+
+export function NewAdjustment({ onClose }: { onClose: () => void }) {
+  const [params] = useSearchParams();
+  const queryClient = useQueryClient();
+  const [kind, setKind] = useState(() => TX_CHOICES.find(({ value }) => value === params.get("kind")?.toUpperCase())?.value ?? "GAIN");
+  return <NewTransaction key={kind} kind={kind} onChangeKind={setKind} onPosted={async (docNumber) => {
+    toastOk(`Posted ${docNumber}`);
+    await Promise.all(["items", "item-facets", "valuation", "other-transactions"]
+      .map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+    onClose();
+  }} />;
+}
 
 /** Opening stock, or a found (gain) / lost (loss) adjustment: one item line, posted to stock and the journal together. */
-export function NewTransaction({ kind, onPosted }: { kind: TxKind; onPosted: (docNumber: string) => Promise<void> }) {
+export function NewTransaction({ kind, onChangeKind, onPosted }: {
+  kind: TxKind;
+  onChangeKind?: (kind: TxKind) => void;
+  onPosted: (docNumber: string) => Promise<void>;
+}) {
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const valuation = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
@@ -399,6 +397,8 @@ export function NewTransaction({ kind, onPosted }: { kind: TxKind; onPosted: (do
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void post_(); }}>
     <Stack>
+      {onChangeKind ? <Select label="Transaction type" value={kind} data={TX_CHOICES} disabled={busy}
+        allowDeselect={false} onChange={(value) => { if (value) onChangeKind(value as TxKind); }} /> : null}
       <Text size="sm" c="dimmed">{TX_KINDS[kind].entry}. Posting is final; fix a mistake with a reversing adjustment.</Text>
       <Select
         label="Item" withAsterisk searchable

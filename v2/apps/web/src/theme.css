@@ -552,3 +552,32 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 }
 
 .record-payment { scroll-margin-top: calc(var(--app-shell-header-height) + var(--space-4)); }
+
+.form-sheet {
+  position: relative;
+  max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top)));
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.form-sheet-header { padding-top: var(--space-6); }
+.form-sheet-handle {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--space-7);
+  height: var(--space-6);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  cursor: grab;
+}
+.form-sheet-handle::after {
+  content: "";
+  width: var(--space-6);
+  height: var(--space-1);
+  border-radius: var(--mantine-radius-xl);
+  background: var(--surface-border);
+}

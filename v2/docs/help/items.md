@@ -30,7 +30,7 @@ Transit units stay in inventory value at the item's company-wide average cost. T
 
 ## Stock adjustments and counts
 
-For a single opening stock entry, gain, loss or reclassification, open Stock → Stock adjustments and choose New transaction at the top of the page.
+For a single opening stock entry, gain, loss or reclassification, open Stock → Stock adjustments and choose New adjustment at the top of the page.
 
 For a shelf count, open Stock count. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.
 

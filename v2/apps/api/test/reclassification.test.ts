@@ -8,7 +8,7 @@ import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
 
 const { NewTransaction, TX_KINDS } = await import(resolve(import.meta.dirname, "../../web/src/features/settings/Items.tsx"));
 
-describe("feedback #44: Inventory Reclassification", () => {
+describe("feedback #44: Inventory reclassification", () => {
   it("moves quantity and cost from the old item to a new item with a new SKU and name", async () => {
     const { admin, ids } = await sampleCompany();
     const w = ids.warehouse;
@@ -42,8 +42,8 @@ describe("feedback #44: Inventory Reclassification", () => {
     ok(await admin.post("/api/reclassifications", { itemId: ids.widget, warehouseId: w, qty: 1, newSku: " ", newName: "x" }), 400);
   });
 
-  it("offers Inventory Reclassification as a New transaction option with SKU and name fields", () => {
-    expect(Object.values(TX_KINDS).map((k) => (k as { label: string }).label)).toContain("Inventory Reclassification");
+  it("offers Inventory reclassification as a New adjustment option with SKU and name fields", () => {
+    expect(Object.values(TX_KINDS).map((k) => (k as { label: string }).label)).toContain("Inventory reclassification");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(["items"], []);
     client.setQueryData(["warehouses"], []);

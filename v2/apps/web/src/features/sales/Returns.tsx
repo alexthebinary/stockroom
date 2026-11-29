@@ -98,9 +98,8 @@ export function useReturnableInvoice(id: string | undefined, enabled = true) {
   return useQuery({ queryKey: ["returnable", id], queryFn: () => get<Returnable>(`/customer-invoices/${id}/returnable`), enabled: Boolean(id) && enabled });
 }
 
-export function NewSalesReturn() {
-  const { id } = useParams();
-  const invoice = useReturnableInvoice(id);
+export function NewSalesReturn({ invoiceId }: { invoiceId: string }) {
+  const invoice = useReturnableInvoice(invoiceId);
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const error = invoice.error ?? warehouses.error;
   if (error) return <Problem error={error} retry={() => { void invoice.refetch(); void warehouses.refetch(); }} />;
@@ -154,17 +153,16 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
       });
       await queryClient.invalidateQueries({ queryKey: ["sales-returns"] });
       await queryClient.invalidateQueries({ queryKey: ["customer-invoice", String(invoice.id)] });
-      navigate(`/sales/returns/${doc.id}`);
+      navigate(`/sales/returns/${doc.id}`, { replace: true });
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
   };
-  const invoiceLink = { to: `/sales/invoices/${invoice.id}`, label: invoice.number };
   return (
     <Stack gap="lg">
-      <PageHeader title="Return items" back={invoiceLink} subtitle={`Invoice ${invoice.number}`} />
+      <Text c="dimmed" size="sm">Invoice {invoice.number}</Text>
       {eligible.length === 0 ? <Text c="dimmed">This invoice has no units available to return. <Anchor component={Link} to="/sales/invoices?tab=all">Browse invoices</Anchor></Text> : (
         <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <Stack gap="lg">

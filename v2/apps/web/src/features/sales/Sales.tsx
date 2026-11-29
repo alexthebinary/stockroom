@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
@@ -549,6 +550,7 @@ function AllInvoices({ rows }: { rows: Invoice[] }) {
 }
 
 export function InvoiceDetail() {
+  const formLink = useFormLink();
   const { id } = useParams();
   const { hash } = useLocation();
   const paymentForm = useRef<HTMLDivElement>(null);
@@ -602,7 +604,7 @@ export function InvoiceDetail() {
           <StatusBadge status={current.status} />
           {current.status === "POSTED" && eligibility.isSuccess ? <>
             <Text size="sm" c="dimmed">{eligibleQty > 0 ? `${plural(eligibleQty, "unit")} available to return` : "No units available to return"}</Text>
-            {eligibleQty > 0 ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+            {eligibleQty > 0 ? <Button component={Link} {...formLink(`/sales/invoices/${current.id}/return`)}>Return items</Button> : null}
           </> : null}
         </Group>}
       />

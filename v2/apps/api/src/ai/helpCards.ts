@@ -35,7 +35,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "stocktake", when: "How to count stock, do a stock count (stocktake), or post counted differences as one adjustment.",
     answer: "Open Stock count. Choose the warehouse, unless there is only one. Scan a barcode or search for an item and type how many you counted. The line shows short, over, or ok against on hand. Counting the same item again adds to its line. Review posts only the differences as one ADJ document. Items you did not count stay as they are. Serial-tracked items and bundles cannot be counted.", screen: "stocktake" },
   { id: "stock_adjustment", when: "How to enter a stock adjustment, opening stock, inventory gain, inventory loss or stock reclassification.",
-    answer: "Open Stock, then Stock adjustments. Choose New transaction at the top of the page and pick the kind of adjustment.", screen: "items" },
+    answer: "Open Stock, then Stock adjustments. Choose New adjustment at the top of the page and pick the kind of adjustment.", screen: "items" },
   { id: "print_labels", when: "How to print barcode labels or open the label sheet for an item.",
     answer: "On Stock, open Inventory. On a phone, tap Print label on the item row. On a larger screen, tick the items and choose Print labels. Choose how many copies and tap Print.", screen: "items" },
   { id: "inventory_transfer", when: "How to transfer inventory between warehouses, ship or receive a TR document, or find stock in transfer.",

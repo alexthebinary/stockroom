@@ -4,6 +4,7 @@ import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
@@ -40,6 +41,7 @@ export function billDetailCsv(bills: Bill[], items: Pick<Item, "id" | "sku" | "n
 
 /** The accounting inbox: what the dock received that needs a bill, then what's posted and unpaid. */
 export function BillDesk() {
+  const formLink = useFormLink();
   const bills = useQuery({ queryKey: ["bills"], queryFn: () => get<Bill[]>("/bills"), refetchInterval: 30_000 });
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const unknown = useQuery({ queryKey: ["unknown"], queryFn: () => get<{ sessionId: number; code: string | null; name: string | null; qty: number; startedBy: string; submittedAt: string }[]>("/receiving/unknown") });
@@ -63,7 +65,7 @@ export function BillDesk() {
         title="Bills"
         subtitle="Bills from vendors. Review, then post."
         action={
-          <Button component={Link} to="/bills/freight/new" leftSection={<IconTruck size={18} />} variant="light">
+          <Button component={Link} {...formLink("/bills/freight/new")} leftSection={<IconTruck size={18} />} variant="light">
             Freight bill
           </Button>
         }
