@@ -19,7 +19,10 @@ Run: two isolated sub-agent assessments (A: Opus, rubric + unslop + motion-desig
 | 12 | P2 | Settings/Feedback show no active nav item | Avatar menu active state |
 | 13 | P3 | 818 kB main JS, 317 kB CSS (full Mantine styles), 3.2 MiB precache | Route-level code split; per-component Mantine CSS |
 
-Open questions (for the operator): sheet as the only bordered surface? which of lime's four jobs to drop? separate dock-style shell for the clerk?
+Operator decisions (2026-11-29):
+1. **Sheet only.** Each page = one bordered folder sheet; sections inside are sunken tiles + hairlines, no nested bordered cards.
+2. **Lime drops 'you are here'.** Active top-nav pill and page/folder states use ink fill; lime keeps go, done, money-in, and the 2 px folder-tab top edge.
+3. **Shared shell + big targets** for the clerk (48-56 px on clerk screens), no separate clerk shell.
 
 ---
 # Appendix A: design review
