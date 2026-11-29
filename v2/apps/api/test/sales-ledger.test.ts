@@ -213,14 +213,14 @@ describe("feedback #62: bill-and-hold sales", () => {
     expect((await expectBooksSound()).figures.outboundOpenCents).toBe(0);
   });
 
-  it("seeds the new roles and keeps inventory shipped locked to 1200", async () => {
+  it("seeds the new roles and lets inventory shipped use another asset account", async () => {
     const { admin } = await stocked();
-    const rules = ok(await admin.get("/api/posting-rules")).body as { role: string; account: { code: string }; locked?: boolean }[];
+    const rules = ok(await admin.get("/api/posting-rules")).body as { role: string; account: { code: string } }[];
     expect(rules.find((r) => r.role === "inventoryOutbound")?.account.code).toBe("1200");
     expect(rules.find((r) => r.role === "shippingRevenue")?.account.code).toBe("4100");
     expect(rules.find((r) => r.role === "salesTaxPayable")?.account.code).toBe("2100");
     const operating = ok(await admin.post("/api/accounts", { code: "1011", name: "Operating two", type: "ASSET", normalSide: "DEBIT" })).body;
-    expect((await admin.put("/api/posting-rules/inventoryOutbound", { accountId: operating.id })).status).toBe(409);
+    ok(await admin.put("/api/posting-rules/inventoryOutbound", { accountId: operating.id }));
     await expectBooksSound();
   });
 });

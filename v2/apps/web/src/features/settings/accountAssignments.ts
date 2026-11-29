@@ -1,13 +1,21 @@
+import { DEFAULT_ROLE_ACCOUNTS, isInventoryRole } from "@pi/domain";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toastErr, toastOk } from "../../components/ui";
 import { get, put } from "../../lib/api";
 
 type AccountName = { code: string; name: string };
-type Account = AccountName & { id: number; type: string; isHeader: boolean; isActive: boolean; parentId: number | null };
-type Rule = { role: string; label: string; locked: boolean; account: AccountName & { id: number } };
+export type PostingAccount = AccountName & { id: number; type: string; isHeader: boolean; isActive: boolean };
+type Account = PostingAccount & { parentId: number | null };
+type Rule = { role: string; label: string; account: AccountName & { id: number } };
 
-export const LOCKED_INVENTORY_NOTE = "Inventory always posts to 1200 Inventory Asset (locked): the books check compares it to the stock records.";
 export const formatAccount = ({ code, name }: AccountName) => `${code} ${name}`;
+
+export function postingAccountOptions(accounts: PostingAccount[], role?: string) {
+  return accounts
+    .filter((account) => !account.isHeader && account.isActive)
+    .filter((account) => !role || (isInventoryRole(role) ? account.type === "ASSET" : account.code !== DEFAULT_ROLE_ACCOUNTS.inventoryOnHand))
+    .map((account) => ({ value: String(account.id), label: formatAccount(account) }));
+}
 
 const repointKey = ["repoint-posting-rule"];
 
@@ -15,10 +23,6 @@ export function useAccountAssignments() {
   const queryClient = useQueryClient();
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: () => get<Account[]>("/accounts") });
   const rules = useQuery({ queryKey: ["posting-rules"], queryFn: () => get<Rule[]>("/posting-rules") });
-  const usable = (accounts.data ?? [])
-    .filter((account) => !account.isHeader && account.isActive)
-    .map((account) => ({ value: String(account.id), label: formatAccount(account) }));
-
   const saving = useIsMutating({ mutationKey: repointKey }) > 0;
   const { mutate } = useMutation({
     mutationKey: repointKey,
@@ -35,5 +39,5 @@ export function useAccountAssignments() {
     }
   };
 
-  return { accounts, rules, usable, repoint, saving };
+  return { accounts, rules, repoint, saving };
 }

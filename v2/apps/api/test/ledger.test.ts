@@ -61,6 +61,53 @@ describe("ledger", () => {
     expect(entry?.lines.find((line) => line.role === "bank")?.accountId).toBe(operating.id);
   });
 
+  it("posts inventory to a document override, then an updated default, and reconciles the historical accounts", async () => {
+    const { admin, ids } = await sampleCompany();
+    const db = testDb();
+    const document = await db.transactionDocument.findUniqueOrThrow({ where: { eventType: "INVENTORY_ADJUSTMENT_GAIN" } });
+    const opening = await db.account.findUniqueOrThrow({ where: { code: "1200" } });
+    const gain = await db.account.findUniqueOrThrow({ where: { code: "4900" } });
+    const found = ok(await admin.post("/api/accounts", { code: "1210", name: "Found inventory", type: "ASSET", normalSide: "DEBIT" })).body;
+    const stock = ok(await admin.post("/api/accounts", { code: "1220", name: "New inventory default", type: "ASSET", normalSide: "DEBIT" })).body;
+    const setOverride = (accountId: number | null) => admin.put(`/api/transaction-map/${document.id}`, {
+      lines: [{ side: "DEBIT", role: "inventoryOnHand", label: "Inventory on hand", accountId }],
+    });
+    const adjust = (unitCostCents: number) => admin.post("/api/adjustments", {
+      itemId: ids.widget, warehouseId: ids.warehouse, qty: 1, unitCostCents, reason: "found stock",
+    });
+
+    ok(await adjust(100));
+    expect(ok(await admin.get("/api/books/check")).body.sound).toBe(true);
+    ok(await admin.put("/api/posting-rules/inventoryOnHand", { accountId: stock.id }));
+    for (const result of [await setOverride(gain.id), await admin.put("/api/posting-rules/inventoryOnHand", { accountId: gain.id })]) {
+      expect(result).toMatchObject({ status: 409, body: { error: "Choose an asset account for inventory." } });
+    }
+    const saved = ok(await setOverride(found.id)).body;
+    expect(saved.lines).toContainEqual(expect.objectContaining({ role: "inventoryOnHand", accountId: found.id }));
+    ok(await adjust(200));
+
+    const checked = ok(await admin.get("/api/books/check")).body;
+    expect(checked).toMatchObject({ sound: true, problems: [], inventoryAccounts: [
+      { accountId: opening.id, glCents: 100, stockCents: 100 },
+      { accountId: found.id, glCents: 200, stockCents: 200 },
+      { accountId: stock.id, glCents: 0, stockCents: 0 },
+    ] });
+    ok(await setOverride(null));
+    ok(await adjust(300));
+    const journalLines = await db.journalLine.findMany({ where: { role: "inventoryOnHand" }, orderBy: { id: "asc" } });
+    expect(journalLines.map((line) => [line.accountId, line.amountCents])).toEqual([[opening.id, 100], [found.id, 200], [stock.id, 300]]);
+    expect(ok(await admin.get("/api/books/check")).body).toMatchObject({
+      sound: true,
+      problems: [],
+      figures: { inventoryGlCents: 600, inventoryStockCents: 600 },
+      inventoryAccounts: [
+        { accountId: opening.id, glCents: 100, stockCents: 100 },
+        { accountId: found.id, glCents: 200, stockCents: 200 },
+        { accountId: stock.id, glCents: 300, stockCents: 300 },
+      ],
+    });
+  });
+
   it("refuses to post a NON_POSTING document before writing a journal entry", async () => {
     const { admin, ids } = await sampleCompany();
     const db = testDb();
@@ -107,7 +154,7 @@ describe("ledger", () => {
     await expect(inTx(db, (tx) => reverseEntry(tx, entry!.id, "test"))).rejects.toThrow(/already been reversed/);
   });
 
-  it("lets an admin repoint an unlocked role, with history, and refuses the locked inventory roles", async () => {
+  it("lets an admin repoint a role with history and refuses an inactive account", async () => {
     const { admin } = await sampleCompany();
     const operating = ok(await admin.post("/api/accounts", { code: "1010", name: "Operating account", type: "ASSET", normalSide: "DEBIT" })).body;
     ok(await admin.put("/api/posting-rules/bank", { accountId: operating.id }));
@@ -115,8 +162,6 @@ describe("ledger", () => {
     const bank = rules.find((r) => r.role === "bank")!;
     expect(bank.account.code).toBe("1010");
     expect(bank.changes).toHaveLength(1);
-    const locked = await admin.put("/api/posting-rules/inventoryOnHand", { accountId: operating.id });
-    expect(locked.status).toBe(409);
     const retired = ok(await admin.post("/api/accounts", { code: "5010", name: "Old COGS", type: "EXPENSE", normalSide: "DEBIT" })).body;
     ok(await admin.put(`/api/accounts/${retired.id}`, { isActive: false }));
     expect((await admin.put("/api/posting-rules/cogs", { accountId: retired.id })).status).toBe(400);

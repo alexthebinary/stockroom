@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, Group, Select, Stack, Switch, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Card, Group, Select, Stack, Switch, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -7,7 +7,7 @@ import { PageHeader, toastErr, toastOk } from "../../components/ui";
 import { del, get, post, type Profile, put } from "../../lib/api";
 import { JOB_LABEL } from "../../lib/profile";
 import type { Setup, Vendor, Warehouse } from "../../lib/types";
-import { formatAccount, LOCKED_INVENTORY_NOTE, useAccountAssignments } from "./accountAssignments";
+import { formatAccount, postingAccountOptions, useAccountAssignments } from "./accountAssignments";
 import { CompaniesPanel, TestCompanyNotice } from "./Companies";
 import { TransactionMap } from "./TransactionMap";
 
@@ -139,7 +139,8 @@ function Places() {
 }
 
 function Accounts() {
-  const { accounts, rules, usable, repoint, saving } = useAccountAssignments();
+  const { accounts, rules, repoint, saving } = useAccountAssignments();
+  const queryClient = useQueryClient();
   const [form, setForm] = useState({ code: "", name: "", type: "ASSET" });
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
@@ -153,7 +154,7 @@ function Accounts() {
       await post("/accounts", { ...form, normalSide });
       setForm({ code: "", name: "", type: "ASSET" });
       errors.reset();
-      accounts.refetch();
+      await Promise.all([accounts.refetch(), queryClient.invalidateQueries({ queryKey: ["transaction-map"] })]);
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error));
       toastErr(error);
@@ -166,19 +167,13 @@ function Accounts() {
       <Card withBorder className="section">
         <Text fw={600}>Account assignment</Text>
         <Text size="sm" c="dimmed" mb="sm">
-          Which account each kind of posting lands in. {LOCKED_INVENTORY_NOTE}
+          Choose the default account for each posting role. Changes affect new entries only.
         </Text>
         <Stack gap="xs">
           {(rules.data ?? []).map((r) => (
             <Group key={r.role} justify="space-between" wrap="nowrap">
               <Text>{r.label}</Text>
-              {r.locked ? (
-                <Badge color="gray">
-                  {formatAccount(r.account)} · locked
-                </Badge>
-              ) : (
-                <Select aria-label={r.label} placeholder={accounts.isLoading ? "Loading…" : formatAccount(r.account)} disabled={accounts.isLoading || saving} data={usable} value={String(r.account.id)} onChange={(v) => repoint(r.role, v)} allowDeselect={false} w={260} />
-              )}
+              <Select aria-label={r.label} placeholder={accounts.isLoading ? "Loading…" : formatAccount(r.account)} disabled={accounts.isLoading || saving} data={postingAccountOptions(accounts.data ?? [], r.role)} value={String(r.account.id)} onChange={(v) => repoint(r.role, v)} allowDeselect={false} w={260} />
             </Group>
           ))}
         </Stack>

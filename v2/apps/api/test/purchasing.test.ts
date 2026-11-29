@@ -98,8 +98,15 @@ describe("scan first, bill after (the clerk's surprise delivery)", () => {
 });
 
 describe("bill first, goods after (the WMS doc's order: PO → Bill → Receipt)", () => {
-  it("a bill values Vendor-Held stock and three warehouse receipts move it without posting", async () => {
+  it.each(["1200", "1210"])("values Vendor-Held stock on account %s and receives it without posting", async (accountCode) => {
     const { admin, clerk, accountant, ids } = await sampleCompany();
+    if (accountCode !== "1200") {
+      const account = ok(await admin.post("/api/accounts", { code: accountCode, name: "Billed inventory", type: "ASSET", normalSide: "DEBIT" })).body;
+      const document = await testDb().transactionDocument.findUniqueOrThrow({ where: { eventType: "BILL_POSTED" } });
+      ok(await admin.put(`/api/transaction-map/${document.id}`, {
+        lines: [{ side: "DEBIT", role: "inventoryInbound", label: "Inventory Asset", accountId: account.id }],
+      }));
+    }
     const po = ok(await admin.post("/api/purchase-orders", { vendorId: ids.supplier, warehouseId: ids.warehouse, lines: [{ itemId: ids.widget, qtyOrdered: 3, unitCostCents: 33333 }] })).body;
     expect(await testDb().journalEntry.count(), "a PO posts nothing").toBe(0);
     const draft = ok(await accountant.post("/api/bills", { poId: po.id })).body;
@@ -111,7 +118,7 @@ describe("bill first, goods after (the WMS doc's order: PO → Bill → Receipt)
     expect(posting).toHaveLength(1);
     expect(posting[0]).toMatchObject({ event: "BILL_POSTED", sourceType: "BILL", sourceId: draft.id });
     expect(posting[0]!.lines.map((line) => [line.account.code, line.side, line.amountCents])).toEqual([
-      ["1200", "DEBIT", 100000], ["2000", "CREDIT", 100000],
+      [accountCode, "DEBIT", 100000], ["2000", "CREDIT", 100000],
     ]);
     expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 3 });
     expect(await stock(ids.widget)).toMatchObject({ onHand: 0, poolQty: 0 });
@@ -139,7 +146,8 @@ describe("bill first, goods after (the WMS doc's order: PO → Bill → Receipt)
     });
     expect(await stock(ids.widget)).toEqual({ onHand: 3, held: 0, poolQty: 3, poolValue: 100000 });
     expect((await testDb().purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).receivingStatus).toBe("RECEIVED");
-    await expectBooksSound();
+    const books = await expectBooksSound();
+    expect(books.inventoryAccounts).toContainEqual(expect.objectContaining({ code: accountCode, glCents: 100000, stockCents: 100000 }));
   });
 
   it("receives an outstanding historical bill without reclassifying its posted journal", async () => {

@@ -1,4 +1,4 @@
-import { Axis, DomainError, State } from "@pi/domain";
+import { Axis, DEFAULT_ROLE_ACCOUNTS, DomainError, INVENTORY_ROLES, State } from "@pi/domain";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
@@ -86,7 +86,7 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     return { rows, totalDebitCents: posting.reduce((s, r) => s + r.debitCents, 0), totalCreditCents: posting.reduce((s, r) => s + r.creditCents, 0) };
   });
 
-  /** Owned stock value item by item, against the Inventory Asset account. */
+  /** Owned stock value item by item, against the inventory postings in the ledger. */
   app.get("/api/reports/valuation", async () => {
     const [items, balances, pools, inbound, legacyOutbound, vendorHeld, gl] = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
@@ -101,7 +101,11 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
           _sum: { shippedValueCents: true, cogsCents: true },
         }),
         tx.systemStockBalance.groupBy({ by: ["itemId"], where: { kind: "VENDOR_HELD" }, _sum: { qty: true } }),
-        tx.journalLine.groupBy({ by: ["itemId", "side"], where: { account: { code: "1200" } }, _sum: { amountCents: true } }),
+        tx.journalLine.groupBy({
+          by: ["itemId", "side"],
+          where: { OR: [{ role: { in: [...INVENTORY_ROLES] } }, { account: { code: DEFAULT_ROLE_ACCOUNTS.inventoryOnHand } }] },
+          _sum: { amountCents: true },
+        }),
       ]);
     }, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 });
     const rows = items

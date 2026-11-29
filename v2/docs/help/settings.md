@@ -2,11 +2,11 @@
 
 Settings has Team, Warehouses & vendors, Accounts, Transaction map and Company tabs. Team lists people and their jobs; Remove deactivates a profile. People add themselves from Who's working? The avatar menu's Switch person returns there. Warehouses & vendors lists warehouses, supplier/carrier kinds and payment terms; its setup link is where more are added. Company contains company settings.
 
-Accounts shows Account assignment and Chart of accounts. The Code, Name and type fields add a posting account. Header accounts only total children; entries use active non-header accounts. Account assignment maps the meaning of a posting line to an account. Changing an unlocked assignment affects new entries only; existing entries retain their original account.
+Accounts shows Account assignment and Chart of accounts. The Code, Name and type fields add a posting account. Header accounts only total children; entries use active non-header accounts. Account assignment maps the meaning of a posting line to an account. Changing an assignment affects new entries only. Existing entries retain their original accounts.
 
-1200 Inventory Asset is the account for owned stock, including billed goods still at the vendor. Its inventory roles are locked so the books check can reconcile the ledger with the stock records. The check also tracks inventory shipped before invoicing under the previous sales flow.
+1200 Inventory Asset is the default account for owned stock, including billed goods still at the vendor. Inventory roles can use any active asset posting account. The check also tracks inventory shipped before invoicing under the previous sales flow.
 
-Default accounts include 1000 Bank / Cash, 2000 Accounts Payable, 3000 Opening Balance Equity, 5000 Cost of Goods Sold, 6100 Outbound Shipping Expense, 6900 Inventory Adjustment Loss, 4900 Inventory Adjustment Gain and 6950 Vendor Return Variance. A return's difference between the vendor credit and stock cost removed uses the returnVariance role, default 6950, rather than 5000. Unlocked assignments may have been changed; inspect Account assignment for the current configuration.
+Default accounts include 1000 Bank / Cash, 2000 Accounts Payable, 3000 Opening Balance Equity, 5000 Cost of Goods Sold, 6100 Outbound Shipping Expense, 6900 Inventory Adjustment Loss, 4900 Inventory Adjustment Gain and 6950 Vendor Return Variance. A return's difference between the vendor credit and stock cost removed uses the returnVariance role, default 6950, rather than 5000. See Account assignment for the current configuration.
 
 The assistant can explain which accounts the app uses and how to change them.
 
@@ -14,7 +14,7 @@ The assistant can explain which accounts the app uses and how to change them.
 
 Open **Settings > Transaction map** to see each financial document, its class and the accounts for its debit and credit lines. Filter by **Posting** or **Non-posting**. Posting documents write journal entries. Warehouse Issue and Warehouse Receipt show **No journal entry** and record stock movements. A screen that needs a journal entry refuses to post if its document class is set to **Non-posting**.
 
-Select a document name to edit its class or choose accounts from the Chart of Accounts. **Use role default** follows the assignment in **Accounts**. A specific account applies to future entries for that document. Inventory lines stay on 1200 Inventory Asset. Choose **Add document** to define a new document and its debit and credit lines. User-created definitions display **Not used by any screen yet**.
+Select a document name to edit its class or choose accounts from the Chart of Accounts. **Use role default** follows the assignment in **Accounts**. A specific account applies to future entries for that document. Inventory lines offer active asset posting accounts. Choose **Add document** to define a new document and its debit and credit lines. User-created definitions display **Not used by any screen yet**.
 
 ## Test companies
 
