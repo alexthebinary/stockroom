@@ -20,6 +20,14 @@ Create bundle asks for Name, SKU, an optional price and the component rows (pick
 
 Ship on a bundle row asks for Warehouse, How many and a Reference. Shipping takes every component out of that warehouse at its average cost and books the total to Cost of Goods Sold. If any component is short, nothing is shipped and the message names it. Bundles cannot be received or have their stock adjusted; receive and adjust the components instead.
 
+## Inventory transfers
+
+Open Stock, Transfers, then New transfer. Choose different source and destination warehouses, enter the date and any notes, and add each item and quantity. You can move only available owned stock at the source. Select the serial numbers for serial-tracked items. Transfer the components of a bundle individually.
+
+Save a draft, then open its TR document and choose Ship. Drafts leave stock available at the source. Shipping makes the units unavailable at either warehouse until you choose Receive. If the units are already at the destination, tick Receive now and choose Post transfer to record both steps together. You can cancel a draft before shipping.
+
+Transit units stay in inventory value at the item's company-wide average cost. Transfers have no journal entry. Inventory movement shows Transfer out and Transfer in with links to the transfer, and the Transaction Map lists both events as non-posting.
+
 ## Stock count
 
 Open Stock count under Stock. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.

@@ -11,8 +11,9 @@ import { SavedViews } from "../../components/SavedViews";
 import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
+import { TransferList } from "../stock/Transfers";
 
-type Valuation = { rows: { itemId: number; onHand: number; held: number; valueCents: number; averageCents: number }[] };
+type Valuation = { rows: { itemId: number; onHand: number; held: number; transferInTransit?: number; valueCents: number; averageCents: number }[] };
 type ReceiptRow = { id: number; number: string; state: string; receivedAt: string; receivedBy: string; po: { number: string }; lines: { qty: number }[] };
 type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null };
 type OtherTx = { number: string; type: string; date: string; qty: number; lines: number; actor: string };
@@ -27,7 +28,7 @@ export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
 export function Items() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = ["receipts", "shipments", "adjustments"].includes(searchParams.get("tab") ?? "") ? searchParams.get("tab") : "inventory";
+  const tab = ["receipts", "shipments", "adjustments", "transfers"].includes(searchParams.get("tab") ?? "") ? searchParams.get("tab") : "inventory";
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -57,19 +58,22 @@ export function Items() {
   return (
     <>
       <title>Stock · ProfitIndex</title>
-      <PageHeader title="Stock" subtitle="Items, receipts and adjustments." action={
+      <PageHeader title="Stock" subtitle="Items, receipts, adjustments and transfers." action={tab === "transfers" ? (
+        <Button component={Link} to="/transfers/new">New transfer</Button>
+      ) : (
         <Group gap="xs">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
           <Button variant="light" onClick={() => setBundleForm("new")}>Create bundle</Button>
           <ItemCsvImport onImported={refreshItems} />
         </Group>
-      } />
+      )} />
       <Tabs value={tab} onChange={(v) => setSearchParams(v && v !== "inventory" ? { tab: v } : {}, { replace: true })} keepMounted={false}>
       <Tabs.List mb="md">
         <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
         <Tabs.Tab value="receipts">Warehouse receipts</Tabs.Tab>
         <Tabs.Tab value="shipments">Sales shipments</Tabs.Tab>
         <Tabs.Tab value="adjustments">Stock adjustments</Tabs.Tab>
+        <Tabs.Tab value="transfers">Transfers</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="inventory" className="tab-fade">
       <Stack gap="xs" mb="md">
@@ -112,9 +116,10 @@ export function Items() {
           { key: "sku", label: "SKU", width: 170, mono: true, render: (i) => i.sku },
           { key: "bc", label: "Brand · Category", width: 190, render: (i) => [i.brand, i.category].filter(Boolean).join(" · ") || "—" },
           { key: "qty", label: "On hand", width: 150, align: "right", strong: true, render: (i) => {
-            const held = !i.isBundle ? valuation.data?.rows.find((r) => r.itemId === i.id)?.held : 0;
-            const count = i.isBundle ? (i.available ?? 0) : (valuation.data?.rows.find((r) => r.itemId === i.id)?.onHand ?? 0);
-            return <>{held ? <span className="unit warn" title="Counted at the dock, awaiting a bill">{held} awaiting bill · </span> : null}{count}{i.isBundle ? <span className="unit"> avail.</span> : null}</>;
+            const v = valuation.data?.rows.find((r) => r.itemId === i.id);
+            const count = i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0);
+            return <>{!i.isBundle && v?.held ? <span className="unit warn" title="Counted at the dock, awaiting a bill">{v.held} awaiting bill · </span> : null}{count}{i.isBundle ? <span className="unit"> avail.</span> : null}
+              {!i.isBundle && v?.transferInTransit ? <span className="unit"> · {v.transferInTransit} in transfer</span> : null}</>;
           } },
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
@@ -137,6 +142,7 @@ export function Items() {
                 <span className="fig">{count}</span>
                 <span className="fig-unit">{i.isBundle ? "available" : "on hand"}{i.priceCents != null ? ` · $${(i.priceCents / 100).toFixed(2)}` : ""}</span>
                 {!i.isBundle && v?.held ? <span className="fig-unit fig-warn">{v.held} awaiting bill</span> : null}
+                {!i.isBundle && v?.transferInTransit ? <span className="fig-unit">{v.transferInTransit} in transfer</span> : null}
                 {i.isBundle ? <Button className="row-action" size="sm" variant="light" onClick={(e) => { e.stopPropagation(); setShipping(i); }} aria-label={`Ship ${i.name}`}>Ship</Button> : null}
               </>
             ),
@@ -239,6 +245,9 @@ export function Items() {
         />
         )}
       </section>
+      </Tabs.Panel>
+      <Tabs.Panel value="transfers" className="tab-fade">
+        <TransferList />
       </Tabs.Panel>
       </Tabs>
       <Modal opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">
