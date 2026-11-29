@@ -9,6 +9,7 @@ export const SCREENS = {
   sales_orders: { to: "/sales/orders", label: "Sales orders" },
   new_sales_order: { to: "/sales/orders/new", label: "New sales order" },
   invoices: { to: "/sales/invoices", label: "Invoices" },
+  sales_returns: { to: "/sales/returns", label: "Returns" },
   receivables: { to: "/sales/receivables", label: "Receivables" },
   orders: { to: "/orders", label: "Orders" },
   new_order: { to: "/orders/new", label: "New order" },

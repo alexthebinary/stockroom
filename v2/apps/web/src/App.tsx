@@ -13,6 +13,7 @@ import { ProfilePicker } from "./features/home/ProfilePicker";
 import { TestCompanyPill } from "./features/settings/Companies";
 import { NewOrder, OrderDetail, Orders } from "./features/orders/Orders";
 import { InvoiceDetail, Invoices, NewSalesOrder, Receivables, SalesOrderDetail, SalesOrders } from "./features/sales/Sales";
+import { NewSalesReturn, SalesReturnDetail, SalesReturns } from "./features/sales/Returns";
 import { Payables } from "./features/payables/Payables";
 import { ReceiveWizard } from "./features/receive/ReceiveWizard";
 import { Stocktake } from "./features/stocktake/Stocktake";
@@ -82,6 +83,9 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/sales/orders/:id" element={<SalesOrderDetail />} />
         <Route path="/sales/invoices" element={<Invoices />} />
         <Route path="/sales/invoices/:id" element={<InvoiceDetail />} />
+        <Route path="/sales/invoices/:id/return" element={<NewSalesReturn />} />
+        <Route path="/sales/returns" element={<SalesReturns />} />
+        <Route path="/sales/returns/:id" element={<SalesReturnDetail />} />
         <Route path="/sales/receivables" element={<Receivables />} />
         <Route path="/orders" element={<Orders />} />
         <Route path="/orders/new" element={<NewOrder />} />

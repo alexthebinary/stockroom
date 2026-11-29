@@ -21,6 +21,7 @@ type SalesLine = {
   unitPriceCents: number;
   qtyShipped: number;
   qtyInvoiced: number;
+  qtyReturnedFromCustody?: number;
   item?: { sku: string; name: string };
 };
 type InvoiceSummary = { id: number; number: string; status: string; totalCents: number; paidCents: number; openCents: number; dueDate: string };
@@ -57,6 +58,7 @@ type Invoice = InvoiceSummary & {
   termsDays: number;
   invoiceDate: string;
   lines: { id: number; qty: number; unitPriceCents: number; amountCents: number; item?: { sku: string; name: string } | null }[];
+  salesReturns?: { id: number; number: string; status: string; totalCents: number }[];
   payments: { id: number; number: string; amountCents: number; paidAt: string; method: string }[];
 };
 
@@ -76,7 +78,7 @@ const filterKeys = ["search", "customerId", "invoicingStatus", "paymentStatus", 
 type FilterKey = (typeof filterKeys)[number];
 const filterOptions = {
   invoicingStatus: [{ value: "NOT_INVOICED", label: "Not invoiced" }, { value: "PARTIAL", label: "Part invoiced" }, { value: "INVOICED", label: "Invoiced" }],
-  paymentStatus: [{ value: "UNPAID", label: "Unpaid" }, { value: "PARTIAL", label: "Part paid" }, { value: "PAID", label: "Paid" }],
+  paymentStatus: [{ value: "UNPAID", label: "Unpaid" }, { value: "PARTIAL", label: "Part paid" }, { value: "PAID", label: "Paid" }, { value: "REFUND_DUE", label: "Credit due" }],
   shippingStatus: [{ value: "NOT_SHIPPED", label: "Not shipped" }, { value: "PARTIAL", label: "Part shipped" }, { value: "SHIPPED", label: "Shipped" }],
   lifecycle: [{ value: "OPEN", label: "Open" }, { value: "ALL", label: "All" }, { value: "CLOSED", label: "Closed / cancelled" }],
 };
@@ -121,7 +123,7 @@ function Axes({ order }: { order: SalesOrder }) {
   return (
     <Group gap={6}>
       <StatusBadge status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} />
-      <StatusBadge status={order.paymentStatus} />
+      <StatusBadge status={order.paymentStatus} label={order.paymentStatus === "REFUND_DUE" ? "Credit due" : undefined} />
       <StatusBadge status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} />
     </Group>
   );
@@ -355,12 +357,13 @@ export function SalesOrderDetail() {
       qty: line.qtyOrdered,
       price: line.unitPriceCents / 100,
       qtyShipped: line.qtyShipped,
-      qtyInvoiced: line.qtyInvoiced,
+      qtyInvoiced: line.qtyInvoiced + (line.qtyReturnedFromCustody ?? 0),
     })));
   }, [order.data, seed]);
   if (order.error) return <Problem error={order.error} retry={() => void order.refetch()} />;
   if (!order.data) return <Loading />;
   const current = order.data;
+  const remainingToShip = current.lines.some((line) => line.qtyOrdered > line.qtyShipped + (line.qtyReturnedFromCustody ?? 0));
   const open = current.lifecycle === "OPEN";
   const sellable = (items.data ?? []).filter((item) => !item.isBundle && item.trackingMode !== "SERIAL");
   const act = async (work: () => Promise<unknown>, done: string) => {
@@ -465,12 +468,12 @@ export function SalesOrderDetail() {
         </Card>
         <Card withBorder className="section">
           <Title order={3} mb="xs">Shipment</Title>
-          <Text c="dimmed" size="sm" mb="sm">Ship takes the remaining units out at average cost and posts cost of goods sold.</Text>
-          {open && current.shippingStatus !== "SHIPPED" ? (
+          <Text c="dimmed" size="sm" mb="sm">Ship releases invoiced units from customer custody.</Text>
+          {open && remainingToShip ? (
             <HoldToConfirmButton onConfirm={() => act(() => post(`/sales-orders/${current.id}/ship`), `${current.number} shipped`)} busy={busy} confirmed="Shipping…">
               Hold to ship remaining
             </HoldToConfirmButton>
-          ) : <Text>{current.shippingStatus === "SHIPPED" ? "Everything on this order has shipped." : "This order is cancelled."}</Text>}
+          ) : <Text>{open ? "Nothing left to ship." : "This order is cancelled."}</Text>}
           {open && current.shippingStatus === "NOT_SHIPPED" && current.invoicingStatus === "NOT_INVOICED" ? (
             <Button mt="sm" variant="default" color="red" loading={busy} onClick={() => void act(() => post(`/sales-orders/${current.id}/cancel`), `${current.number} cancelled`)}>Cancel order</Button>
           ) : null}
@@ -550,11 +553,14 @@ export function InvoiceDetail() {
         back={{ to: "/sales/invoices", label: "Invoices" }}
         title={current.number}
         subtitle={`${current.customer?.name ?? "Customer"} · due ${formatDate(current.dueDate)}${current.salesOrder ? ` · ${current.salesOrder.number}` : ""}`}
-        action={<StatusBadge status={current.status} />}
+        action={<Group>
+          <StatusBadge status={current.status} />
+          {current.status === "POSTED" ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+        </Group>}
       />
       <SimpleGrid cols={{ base: 2, sm: 3 }}>
         <Card withBorder className="section"><Text size="sm" c="dimmed">Total</Text><Money cents={current.totalCents} /></Card>
-        <Card withBorder className="section"><Text size="sm" c="dimmed">Open</Text><Money cents={current.openCents} /></Card>
+        <Card withBorder className="section"><Text size="sm" c="dimmed">{current.openCents < 0 ? "Customer credit" : "Open"}</Text><Money cents={current.openCents} /></Card>
       </SimpleGrid>
       <Card withBorder className="section">
         <Table>
@@ -572,6 +578,17 @@ export function InvoiceDetail() {
         </Table>
         <Group mt="md" justify="flex-end"><SalesTotals {...current} /></Group>
       </Card>
+      {current.salesReturns?.length ? (
+        <Card withBorder className="section">
+          <Title order={3} mb="xs">Returns</Title>
+          {current.salesReturns.map((doc) => (
+            <Group key={doc.id} justify="space-between">
+              <Anchor component={Link} to={`/sales/returns/${doc.id}`}>{doc.number}</Anchor>
+              <Group gap="xs"><Money cents={doc.totalCents} /><StatusBadge status={doc.status} /></Group>
+            </Group>
+          ))}
+        </Card>
+      ) : null}
       {current.payments.length > 0 ? (
         <Card withBorder className="section">
           <Title order={3} mb="xs">Payments</Title>
@@ -615,7 +632,7 @@ export function InvoiceDetail() {
           </Group>
         </Card>
       ) : null}
-      {current.status === "POSTED" && current.paidCents === 0 ? (
+      {current.status === "POSTED" && current.paidCents === 0 && !current.salesReturns?.some((doc) => doc.status === "POSTED") ? (
         <Card withBorder className="section">
           {voiding ? (
             <>
@@ -645,7 +662,7 @@ export function Receivables() {
   if (!aging.data) return <><PageHeader title="Receivables" /><Loading /></>;
   const customers = aging.data.customers;
   const total = customers.reduce((s, c) => s + c.totalCents, 0);
-  const late = customers.reduce((s, c) => s + c.invoices.filter((i) => i.bucket !== "current").reduce((x, i) => x + i.openCents, 0), 0);
+  const late = customers.reduce((s, c) => s + c.invoices.filter((i) => i.bucket !== "current" && i.openCents > 0).reduce((x, i) => x + i.openCents, 0), 0);
   return (
     <>
       <PageHeader title="Receivables" subtitle="Posted invoices not yet settled, by due date." />
@@ -653,7 +670,7 @@ export function Receivables() {
         Open an invoice and record the payment, in full or in part. Current means it is not late yet.
       </Coach>
       <SimpleGrid cols={{ base: 2, sm: 3 }} mb="lg" spacing="lg">
-        <Stat label="They owe" value={usd(total)} />
+        <Stat label="Net receivables" value={usd(total)} />
         <Stat label="Past due" value={usd(late)} />
         <Stat label="Customers" value={customers.length} />
       </SimpleGrid>
@@ -672,7 +689,7 @@ export function Receivables() {
                 {row.invoices.map((invoice) => (
                   <Table.Tr key={invoice.id}>
                     <Table.Td pl={24}><Anchor component={Link} to={`/sales/invoices/${invoice.id}`}>{invoice.number}</Anchor></Table.Td>
-                    <Table.Td c={invoice.bucket === "current" ? undefined : "var(--warn-fg)"}>{invoice.bucket === "current" ? formatDate(invoice.dueDate) : `${invoice.bucket} days late`}</Table.Td>
+                    <Table.Td c={invoice.bucket === "current" || invoice.openCents < 0 ? undefined : "var(--warn-fg)"}>{invoice.openCents < 0 ? "Customer credit" : invoice.bucket === "current" ? formatDate(invoice.dueDate) : `${invoice.bucket} days late`}</Table.Td>
                     <Table.Td ta="right"><Money cents={invoice.openCents} /></Table.Td>
                   </Table.Tr>
                 ))}

@@ -1,18 +1,24 @@
 # Sales
 
-Sales sits above Purchases. It has three screens: Sales orders, Invoices and Receivables.
+Sales sits above Purchases. It has four screens: Sales orders, Invoices, Returns and Receivables.
 
 A sales order commits to sell and posts no money by itself. Open Sales orders and tap New. Choose the customer and the warehouse the goods leave from, add each item with a quantity and a price, then Create order. Numbers run SO-00001, SO-00002, and so on. The list has the same tools as purchase orders: search, filters, saved views, a column chooser, row checkboxes and a CSV of the rows you tick.
 
-Each order shows three statuses. Invoicing is not invoiced, part invoiced or invoiced. Payment is unpaid, part paid or paid. Shipping is not shipped, part shipped or shipped. Open an order to change lines while it is still open. A line that has shipped or been invoiced cannot drop below that quantity, and an invoiced line keeps its price.
+Each order shows three statuses. Invoicing is not invoiced, part invoiced or invoiced. Payment is unpaid, part paid, paid or credit due. Shipping is not shipped, part shipped or shipped. Open an order to change lines while it is still open. A line that has shipped or been invoiced cannot drop below that quantity, and an invoiced line keeps its price.
 
 Create invoice bills the outstanding quantity at the order price. Posting debits Accounts Receivable for the total and credits Sales Revenue, Shipping & Handling Revenue and Sales Tax Payable. It also debits Cost of Goods Sold and credits Inventory Asset at average landed cost. Invoiced units still at the warehouse move to Customer Custodial at zero inventory value. They are reserved for the invoiced customer and unavailable to other orders. The due date is the invoice date plus the customer's terms.
 
 **Ship remaining** issues the customer's units and records a WH-OUT movement without a journal entry. If goods ship first, they leave available stock and remain in owned inventory until the invoice recognizes their cost. Invoicing needs stock on hand or units already shipped for that order. Serial-tracked items and bundles follow their existing stock workflows.
 
-Void an unpaid invoice to reverse its posting. Units still in Customer Custodial return to available stock. Shipped units stay shipped and their cost returns to owned inventory until a replacement invoice is posted. Sales orders already in progress at the cutover can finish under the previous posting flow.
+Void an unpaid invoice with no posted returns to reverse its posting. Units still in Customer Custodial return to available stock. Shipped units stay shipped and their cost returns to owned inventory until a replacement invoice is posted. Sales orders already in progress at the cutover can finish under the previous posting flow.
 
 On the invoice, enter the amount and hold Record payment. A payment number is CP-00001 and up. It debits cash and credits Accounts Receivable, in full or in part, and never more than is still open.
+
+### Sales returns
+
+Open a posted invoice and choose **Return items**. Choose the receiving warehouse, date and reason, then enter the quantities coming from customer custody or back from the customer. Enter one serial number per serial-tracked unit. Bundles cannot be returned. Tick the checkbox to credit a proportional share of shipping and sales tax. **Save draft** creates an RMA number. Open the draft under **Returns** and hold **Post return** to put the units back in available stock at their original invoice cost. Units returned from customer custody leave the original order's remaining shipment.
+
+Posting debits Sales Returns and Allowances (4050), credits Accounts Receivable, and reverses the original inventory cost against Cost of Goods Sold. The journal and Transaction Map show the Sales Return entry. If the customer paid more than the new balance, the invoice and Receivables show a negative balance as customer credit. A posted return can be voided while the returned stock is still available and no later activity depends on the return.
 
 Receivables lists posted invoices that still have a balance, grouped by customer. Current means not yet past the due date. 1–30, 31–60, 61–90 and 90+ are days late. Open an invoice number to record the payment.
 
