@@ -8,6 +8,6 @@ Check & finish shows Does this match what's in front of you? Check the quantitie
 
 The receipt shows In stock now and Awaiting the bill. Without a posted vendor bill, the counted goods wait unvalued and unsellable. A draft bill appears in Bills → To review. Posting it lands the held units automatically. With a posted bill, receiving moves its inventory value from in transit to on hand.
 
-Both roles use account 1200 Inventory Asset. The warehouse receipt debits 1200 for inventoryOnHand and credits 1200 for inventoryInbound for the same amount: it nets to zero on 1200, while changing where the value sits. It does not create a second payable. Partial deliveries leave the remaining units to receive. Reports → Purchases → To receive lists outstanding units; Awaiting bill lists counted goods waiting on accounting.
+The warehouse receipt records stock movement without a journal entry. Partial deliveries leave the remaining units to receive. Reports → Purchases → To receive lists outstanding units. Awaiting bill lists counted goods waiting on accounting.
 
 Offline scans queue on the phone and send when back online. Wait for pending scans to send before finishing. The help assistant cannot count or submit a receipt for you.
