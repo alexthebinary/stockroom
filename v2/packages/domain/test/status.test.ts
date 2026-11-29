@@ -9,6 +9,7 @@ import {
   FEEDBACK_AUTO_STATES,
   FEEDBACK_SPEC_STATES,
   FEEDBACK_STATUSES,
+  INVENTORY_TRANSFER_STATES,
   MACHINES,
   PAYMENT_STATES,
   paymentStatus,
@@ -83,6 +84,7 @@ describe("declared machines", () => {
     feedbackStatus: FEEDBACK_STATUSES,
     feedbackSpec: FEEDBACK_SPEC_STATES,
     feedbackAuto: FEEDBACK_AUTO_STATES,
+    inventoryTransfer: INVENTORY_TRANSFER_STATES,
   } as const;
 
   it("exports each machine's states, and every edge stays inside them", () => {

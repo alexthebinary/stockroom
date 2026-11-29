@@ -1,5 +1,6 @@
-import { DomainError, issueCost } from "@pi/domain";
+import { DomainError, issueCost, State, type SerialState } from "@pi/domain";
 import type { Tx } from "./db";
+import { transition } from "./transition";
 
 /**
  * THE ONLY MODULE THAT CHANGES STOCK. Balances, the average-cost pool, the
@@ -16,7 +17,7 @@ export type StockCtx = { tx: Tx; actor: string };
 
 type Register = "WH_IN" | "WH_OUT" | "ADJ";
 type Bucket = "ON_HAND" | "HELD" | "CUSTODIAL";
-export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER" | "CUSTOMER_INVOICE"; id: number };
+export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER" | "CUSTOMER_INVOICE" | "TRANSFER"; id: number };
 
 async function ensureRows(tx: Tx, itemId: number, warehouseId: number) {
   await tx.$executeRaw`INSERT INTO "StockBalance" ("itemId", "warehouseId") VALUES (${itemId}, ${warehouseId}) ON CONFLICT DO NOTHING`;
@@ -139,7 +140,7 @@ type PhysicalIssue = {
   register?: Register;
 };
 
-async function takePhysicalUnits(ctx: StockCtx, input: PhysicalIssue, valueCents: number) {
+async function takePhysicalUnits(ctx: StockCtx, input: PhysicalIssue, valueCents: number, qtyByLot?: ReadonlyMap<number, number>) {
   const { tx } = ctx;
   await bump(tx, input.itemId, input.warehouseId, -input.qty, 0);
   const lots = await tx.$queryRaw<{ id: number; qtyRemaining: number }[]>`
@@ -153,7 +154,8 @@ async function takePhysicalUnits(ctx: StockCtx, input: PhysicalIssue, valueCents
   let left = input.qty;
   for (const lot of lots) {
     if (left === 0) break;
-    const take = Math.min(left, lot.qtyRemaining);
+    const take = qtyByLot ? qtyByLot.get(lot.id)! : Math.min(left, lot.qtyRemaining);
+    if (take > lot.qtyRemaining) throw new DomainError("Some selected serial numbers have already left stock", 409);
     await tx.inventoryLot.update({ where: { id: lot.id }, data: { qtyRemaining: { decrement: take } } });
     withdrawn.push({ lotId: lot.id, qtyRemaining: take });
     left -= take;
@@ -180,7 +182,7 @@ export async function issueUnits(ctx: StockCtx, input: PhysicalIssue): Promise<n
 
 /** Changes a virtual location without making those units available to physical stock operations. */
 export async function changeSystemStock(tx: Tx, input: {
-  itemId: number; warehouseId: number; kind: "CUSTODIAL" | "VENDOR_HELD"; qty: number; uncostedQty?: number;
+  itemId: number; warehouseId: number; kind: "CUSTODIAL" | "VENDOR_HELD" | "TRANSFER_IN_TRANSIT"; qty: number; uncostedQty?: number;
 }) {
   const { itemId, warehouseId, kind, qty, uncostedQty = 0 } = input;
   if (qty === 0 && uncostedQty === 0) return;
@@ -193,6 +195,92 @@ export async function changeSystemStock(tx: Tx, input: {
      WHERE "itemId" = ${itemId} AND "warehouseId" = ${warehouseId} AND "kind" = ${kind}
        AND "uncostedQty" + ${uncostedQty} BETWEEN 0 AND "qty" + ${qty}`;
   if (!changed) throw new DomainError("The system location has insufficient stock. Run the books check.", 409);
+}
+
+type TransferLineInput = { itemId: number; qty: number; serials: string[] };
+type TransferDoc = { id: number; number: string; fromWarehouseId: number; toWarehouseId: number };
+type TransferLine = TransferLineInput & { id: number };
+
+export async function checkTransferStock(tx: Tx, warehouseId: number, line: TransferLineInput) {
+  const { itemId, qty, serials } = line;
+  const item = await tx.item.findUnique({ where: { id: itemId } });
+  if (!item?.isActive) throw new DomainError("Choose an active item for each transfer line", 400);
+  if (item.isBundle) throw new DomainError(`Transfer the components of ${item.sku} individually`, 400);
+  const balance = await tx.stockBalance.findUnique({ where: { itemId_warehouseId: { itemId, warehouseId } } });
+  if (!balance || qty > balance.onHand - balance.reserved) {
+    throw new DomainError(`Not enough available stock of ${item.sku} at the source warehouse`, 400);
+  }
+  const serialQty = item.trackingMode === "SERIAL" ? qty : 0;
+  if (serials.length !== serialQty || new Set(serials).size !== serialQty) {
+    throw new DomainError(`Select ${serialQty} distinct serial number(s) for ${item.sku}`, 400);
+  }
+  if (!serialQty) return [];
+  const units = await tx.serialUnit.findMany({
+    where: { warehouseId, itemId, serial: { in: serials }, state: State.serialUnit.IN_STOCK, lotId: { not: null } },
+  });
+  if (units.length !== serialQty) throw new DomainError(`Choose serial numbers in stock at the source warehouse for ${item.sku}`, 400);
+  return units;
+}
+
+async function moveTransferSerials(tx: Tx, ids: number[], from: SerialState, to: SerialState, warehouseId: number, lotId?: number) {
+  if (!ids.length) return;
+  await transition({
+    machine: "serialUnit", from: [from], to, label: "Selected serial numbers",
+    message: "Some selected serial numbers changed. Reload the transfer and check the stock.",
+    apply: async (sources, state) => (await tx.serialUnit.updateMany({
+      where: { id: { in: ids }, state: { in: sources } },
+      data: { state, warehouseId, ...(lotId === undefined ? {} : { lotId }) },
+    })).count === ids.length ? 1 : 0,
+    current: async () => null,
+  });
+}
+
+/** Ship owned stock to a virtual location at the destination, keeping the AVCO pool intact. */
+export async function shipTransferLine(ctx: StockCtx, doc: TransferDoc, line: TransferLine) {
+  const { tx } = ctx;
+  await lockPool(tx, line.itemId);
+  const serialUnits = await checkTransferStock(tx, doc.fromWarehouseId, line);
+  const qtyByLot = new Map<number, number>();
+  for (const unit of serialUnits) qtyByLot.set(unit.lotId!, (qtyByLot.get(unit.lotId!) ?? 0) + 1);
+  const lots = await takePhysicalUnits(ctx, {
+    itemId: line.itemId, warehouseId: doc.fromWarehouseId, qty: line.qty,
+    docNumber: doc.number, counter: { type: "TRANSFER", id: doc.id },
+    lotIds: serialUnits.length ? [...qtyByLot.keys()] : undefined,
+  }, 0, serialUnits.length ? qtyByLot : undefined);
+  await tx.inventoryTransferLot.createMany({ data: lots.map((lot) => ({ lineId: line.id, lotId: lot.lotId, qty: lot.qtyRemaining })) });
+  await changeSystemStock(tx, { itemId: line.itemId, warehouseId: doc.toWarehouseId, kind: "TRANSFER_IN_TRANSIT", qty: line.qty });
+  await moveTransferSerials(tx, serialUnits.map((unit) => unit.id), State.serialUnit.IN_STOCK, State.serialUnit.IN_TRANSIT, doc.fromWarehouseId);
+}
+
+/** Put the shipment on the destination shelf, preserving the original purchase lineage. */
+export async function receiveTransferLine(ctx: StockCtx, doc: TransferDoc, line: TransferLine) {
+  const { tx } = ctx;
+  const { itemId, qty } = line;
+  const warehouseId = doc.toWarehouseId;
+  await lockPool(tx, itemId);
+  const allocations = await tx.inventoryTransferLot.findMany({ where: { lineId: line.id }, include: { lot: true }, orderBy: { lotId: "asc" } });
+  const units = line.serials.length ? await tx.serialUnit.findMany({
+    where: { itemId, warehouseId: doc.fromWarehouseId, serial: { in: line.serials }, state: State.serialUnit.IN_TRANSIT },
+  }) : [];
+  if (allocations.reduce((total, entry) => total + entry.qty, 0) !== qty || units.length !== line.serials.length) {
+    throw new DomainError("The transfer is missing stock or serials. Run the books check.", 409);
+  }
+  await changeSystemStock(tx, { itemId, warehouseId, kind: "TRANSFER_IN_TRANSIT", qty: -qty });
+  await ensureRows(tx, itemId, warehouseId);
+  await bump(tx, itemId, warehouseId, qty, 0);
+  for (const allocation of allocations) {
+    const { poLineId, billLineId, receiptLineId } = allocation.lot;
+    // The bill already counted the original landing. This fragment carries only the remaining units.
+    const lot = await tx.inventoryLot.create({ data: {
+      itemId, warehouseId, poLineId, billLineId, receiptLineId, sourceType: "TRANSFER", sourceId: doc.id,
+      qtyIn: 0, transferInQty: allocation.qty, qtyRemaining: allocation.qty,
+    } });
+    const serialIds = units.filter((unit) => unit.lotId === allocation.lotId).map((unit) => unit.id);
+    if (line.serials.length && serialIds.length !== allocation.qty) throw new DomainError("The transfer's serials do not match its lots", 409);
+    await moveTransferSerials(tx, serialIds, State.serialUnit.IN_TRANSIT, State.serialUnit.IN_STOCK, warehouseId, lot.id);
+  }
+  await record(ctx, { itemId, warehouseId, register: "WH_IN", bucket: "ON_HAND", qtyDelta: qty, docNumber: doc.number,
+    counter: { type: "TRANSFER", id: doc.id }, valueCents: 0 });
 }
 
 type CustodyMovement = Pick<PhysicalIssue, "itemId" | "warehouseId" | "docNumber" | "counter">;
@@ -285,13 +373,20 @@ export async function revaluePool(tx: Tx, itemId: number, deltaCents: number): P
 export async function ownedLandedUnits(tx: Tx, itemId: number, poLineId: number, billLineId?: number): Promise<number> {
   await lockPool(tx, itemId);
   const [result] = await tx.$queryRaw<{ qty: number }[]>`
-    SELECT COALESCE(SUM(lot."qtyRemaining" + COALESCE(pending.qty, 0)), 0)::float8 AS qty
+    SELECT COALESCE(SUM(lot."qtyRemaining" + COALESCE(pending.qty, 0) + COALESCE(transit.qty, 0)), 0)::float8 AS qty
     FROM "InventoryLot" lot
     LEFT JOIN LATERAL (
       SELECT SUM("qtyRemaining") AS qty
       FROM "CustomerInvoiceStock"
       WHERE "lotId" = lot."id" AND "salesOrderLineId" IS NOT NULL
     ) pending ON true
+    LEFT JOIN LATERAL (
+      SELECT SUM(allocation."qty") AS qty
+      FROM "InventoryTransferLot" allocation
+      JOIN "InventoryTransferLine" line ON line."id" = allocation."lineId"
+      JOIN "InventoryTransfer" transfer ON transfer."id" = line."transferId"
+      WHERE allocation."lotId" = lot."id" AND transfer."status" = ${State.inventoryTransfer.SHIPPED}
+    ) transit ON true
     WHERE lot."poLineId" = ${poLineId}
       AND (${billLineId ?? null}::integer IS NULL OR lot."billLineId" = ${billLineId ?? null}::integer)`;
   return result!.qty;

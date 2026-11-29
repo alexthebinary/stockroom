@@ -119,7 +119,7 @@ Receiving against an order that is not OPEN is refused with `{number} is {lifecy
 
 ## Serial unit
 
-States: HELD (initial, and the state written when units are received before a bill), IN_STOCK, RETURNED. RETURNED is final. A receipt can also insert IN_STOCK directly when the units are already billed. That is a create, not a move from HELD.
+States: HELD (initial, and the state written when units are received before a bill), IN_STOCK, RETURNED, IN_TRANSIT. RETURNED is final. A receipt can also insert IN_STOCK directly when the units are already billed. That is a create, not a move from HELD.
 
 `HELD` on the stock register (`ON_HAND` / `HELD` buckets) is a different word. It is not this machine.
 
@@ -130,6 +130,8 @@ stateDiagram-v2
   HELD --> IN_STOCK: bill posts and lands held units
   IN_STOCK --> HELD: inventory bill voided
   IN_STOCK --> RETURNED: vendor credit return
+  IN_STOCK --> IN_TRANSIT: ship a warehouse transfer
+  IN_TRANSIT --> IN_STOCK: receive at the destination
 ```
 
 | Edge | What triggers it | Illegal move |
@@ -137,6 +139,21 @@ stateDiagram-v2
 | HELD → IN_STOCK | Posting an inventory bill lands the held serials on that receipt line. | The serials were just read as HELD in the same transaction. A miss rolls the post back. |
 | IN_STOCK → HELD | Voiding an inventory bill puts those serials back on hold and clears the lot. | Same: they were just read as IN_STOCK. |
 | IN_STOCK → RETURNED | A vendor credit that returns named serials which are in stock on that bill. | `{name}: one of those serials is not in stock on this bill` (checked before the write). |
+| IN_STOCK → IN_TRANSIT | Shipping checks and moves the selected serials off the source shelf. | All selected serials must still be in stock at the source. |
+| IN_TRANSIT → IN_STOCK | Receiving attaches the serials to their destination lots. | The recorded serials must still be in transit for the shipment. |
+
+## Inventory transfer
+
+```mermaid
+stateDiagram-v2
+  [*] --> DRAFT
+  DRAFT --> SHIPPED: ship to destination
+  SHIPPED --> RECEIVED: receive at destination
+  DRAFT --> POSTED: receive now
+  DRAFT --> CANCELED: cancel draft
+```
+
+Shipping moves units from available stock into a destination-linked transit balance. Receipt moves them onto the destination shelf. Receive now performs both moves in the same transaction. RECEIVED, POSTED and CANCELED are final.
 
 ## Feedback status
 

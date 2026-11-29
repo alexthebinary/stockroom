@@ -132,8 +132,9 @@ export const MACHINES = {
     initial: "HELD",
     edges: {
       HELD: ["IN_STOCK"],
-      IN_STOCK: ["HELD", "RETURNED"],
+      IN_STOCK: ["HELD", "RETURNED", "IN_TRANSIT"],
       RETURNED: [],
+      IN_TRANSIT: ["IN_STOCK"],
     },
   },
   feedbackStatus: {
@@ -162,6 +163,16 @@ export const MACHINES = {
       SHIPPED: ["QUEUED", "NEEDS_ANSWER", "FAILED", "SHIPPED"],
     },
   },
+  inventoryTransfer: {
+    initial: "DRAFT",
+    edges: {
+      DRAFT: ["SHIPPED", "POSTED", "CANCELED"],
+      SHIPPED: ["RECEIVED"],
+      RECEIVED: [],
+      POSTED: [],
+      CANCELED: [],
+    },
+  },
 } as const satisfies Record<string, { initial: string; edges: Record<string, readonly string[]> }>;
 
 export type Machine = keyof typeof MACHINES;
@@ -183,10 +194,12 @@ export const SCAN_STATES = ["OPEN", "SUBMITTED", "ABANDONED"] as const satisfies
 export const PO_LIFECYCLE_STATES = ["OPEN", "CANCELED"] as const satisfies readonly PoLifecycleState[];
 export const SO_LIFECYCLE_STATES = ["OPEN", "CANCELED"] as const satisfies readonly SoLifecycleState[];
 export const CUSTOMER_INVOICE_STATES = ["DRAFT", "POSTED", "VOID"] as const satisfies readonly CustomerInvoiceState[];
-export const SERIAL_STATES = ["HELD", "IN_STOCK", "RETURNED"] as const satisfies readonly SerialState[];
+export const SERIAL_STATES = ["HELD", "IN_STOCK", "RETURNED", "IN_TRANSIT"] as const satisfies readonly SerialState[];
 export const FEEDBACK_STATUSES = ["OPEN", "DONE", "WONTFIX"] as const satisfies readonly FeedbackStatus[];
 export const FEEDBACK_SPEC_STATES = ["NONE", "PROPOSED", "CONFIRMED"] as const satisfies readonly FeedbackSpecState[];
 export const FEEDBACK_AUTO_STATES = ["NONE", "QUEUED", "NEEDS_ANSWER", "FAILED", "SHIPPED"] as const satisfies readonly FeedbackAutoState[];
+export type InventoryTransferState = MachineState<"inventoryTransfer">;
+export const INVENTORY_TRANSFER_STATES = ["DRAFT", "SHIPPED", "RECEIVED", "POSTED", "CANCELED"] as const satisfies readonly InventoryTransferState[];
 
 /** POST /api/feedback/:id/auto/outcome may set the job to one of these. */
 export const FEEDBACK_AUTO_OUTCOMES = ["FAILED", "SHIPPED", "QUEUED"] as const satisfies readonly FeedbackAutoState[];
@@ -212,6 +225,7 @@ export const State = {
   feedbackStatus: lookup(FEEDBACK_STATUSES),
   feedbackSpec: lookup(FEEDBACK_SPEC_STATES),
   feedbackAuto: lookup(FEEDBACK_AUTO_STATES),
+  inventoryTransfer: lookup(INVENTORY_TRANSFER_STATES),
 } as const;
 
 export function sourcesFor<M extends Machine>(machine: M, to: MachineState<M>): MachineState<M>[] {

@@ -180,6 +180,9 @@ model Warehouse {
   name     String
   isActive Boolean @default(true)
   isSample Boolean @default(false)
+
+  outgoingTransfers InventoryTransfer[] @relation("TransferSource")
+  incomingTransfers InventoryTransfer[] @relation("TransferDestination")
 }
 
 /// kind: SUPPLIER | CARRIER (a carrier bills freight-in / freight-out)
@@ -234,6 +237,7 @@ model Item {
   vendorItems VendorItem[]
   components  BundleComponent[] @relation("Bundle")
   usedIn      BundleComponent[] @relation("Component")
+  transferLines InventoryTransferLine[]
 }
 
 /// A bundle is an Item (isBundle) with one fixed recipe; it owns no stock, pool or lots.
@@ -289,8 +293,7 @@ model StockBalance {
   @@unique([itemId, warehouseId])
 }
 
-/// System locations: Customer Custodial (not owned) and Vendor-Held (owned,
-/// not physically available), separate so no existing StockBalance row is rewritten.
+/// System locations: Customer Custodial, Vendor-Held, and owned transfers in transit.
 model SystemStockBalance {
   id          Int    @id @default(autoincrement())
   itemId      Int
@@ -327,6 +330,8 @@ model InventoryLot {
   sourceType    String
   sourceId      Int
   qtyIn         Int
+  /// Internal arrivals preserve lineage without counting as a new vendor landing.
+  transferInQty Int      @default(0)
   qtyRemaining  Int
   /// What the units cost when they landed (so a voided bill can take back exactly that).
   valueCents    Int      @default(0)
@@ -335,6 +340,7 @@ model InventoryLot {
   createdAt     DateTime @default(now())
 
   customerCustody CustomerInvoiceStock[]
+  transferAllocations InventoryTransferLot[]
 
   @@index([itemId, qtyRemaining])
   @@index([poLineId])
@@ -343,7 +349,7 @@ model InventoryLot {
 
 /// The unit registers of the WMS doc (WH-IN, WH-OUT, ADJ), append-only.
 /// bucket: ON_HAND | HELD | CUSTODIAL. counterType names the document that justifies the
-/// movement: BILL for landed stock, PO for held stock, VENDOR_CREDIT, OPENING.
+/// movement: BILL for landed stock, PO for held stock, VENDOR_CREDIT, OPENING, TRANSFER.
 model StockMovement {
   id          Int      @id @default(autoincrement())
   register    String
@@ -373,6 +379,51 @@ model SerialUnit {
   createdAt     DateTime @default(now())
 
   @@unique([itemId, serial])
+  @@index([lotId])
+}
+
+model InventoryTransfer {
+  id              Int       @id @default(autoincrement())
+  number          String    @unique
+  fromWarehouseId Int
+  toWarehouseId   Int
+  status          String    @default("DRAFT")
+  date            DateTime  @db.Date
+  notes           String?
+  createdBy       String
+  createdAt       DateTime  @default(now())
+  shippedAt       DateTime?
+  receivedAt      DateTime?
+
+  fromWarehouse Warehouse @relation("TransferSource", fields: [fromWarehouseId], references: [id])
+  toWarehouse   Warehouse @relation("TransferDestination", fields: [toWarehouseId], references: [id])
+  lines         InventoryTransferLine[]
+}
+
+model InventoryTransferLine {
+  id         Int      @id @default(autoincrement())
+  transferId Int
+  itemId     Int
+  qty        Int
+  serials    String[] @default([])
+
+  transfer InventoryTransfer @relation(fields: [transferId], references: [id])
+  item     Item              @relation(fields: [itemId], references: [id])
+  lots     InventoryTransferLot[]
+
+  @@unique([transferId, itemId])
+}
+
+/// The original lots drawn at shipment, retained for receipt and lot costing.
+model InventoryTransferLot {
+  lineId Int
+  lotId  Int
+  qty    Int
+
+  line InventoryTransferLine @relation(fields: [lineId], references: [id])
+  lot  InventoryLot          @relation(fields: [lotId], references: [id])
+
+  @@id([lineId, lotId])
   @@index([lotId])
 }
 
