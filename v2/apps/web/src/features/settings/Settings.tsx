@@ -1,16 +1,22 @@
-import { Alert, Button, Card, Group, Select, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
+import { Button, Group, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { IconArrowRight } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AlertBanner, Card } from "../../components/Card";
+import { DataTable, type Column } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { PageTabPanel, PageTabs } from "../../components/PageTabs";
-import { PageHeader, toastErr, toastOk } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { Loading, PageHeader, Problem, toastErr, toastOk } from "../../components/ui";
 import { del, get, post, type Profile, put } from "../../lib/api";
 import { JOB_LABEL } from "../../lib/profile";
 import type { Setup, Vendor, Warehouse } from "../../lib/types";
-import { formatAccount, postingAccountOptions, useAccountAssignments } from "./accountAssignments";
-import { CompaniesPanel, TestCompanyNotice } from "./Companies";
+import { formatAccount, postingAccountOptions, type PostingAccount, useAccountAssignments } from "./accountAssignments";
+import { CompaniesPanel, TestCompanyNotice, useCompanies } from "./Companies";
 import { TransactionMap } from "./TransactionMap";
+
+type ChartAccount = PostingAccount & { parentId: number | null };
 
 const SETTINGS_TABS = [
   { value: "team", label: "Team" },
@@ -20,36 +26,44 @@ const SETTINGS_TABS = [
   { value: "company", label: "Company" },
 ];
 
+const JOB_STATUS: Record<Profile["job"], string> = {
+  ADMIN: "OPEN",
+  ACCOUNTING: "PAID",
+  CLERK: "NONE",
+};
+
+const accountTypeLabel = (type: string) => type.charAt(0) + type.slice(1).toLowerCase();
+
 export function Settings() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "";
   const active = ["places", "accounts", "txmap", "company"].includes(tab) ? tab : "team";
   return (
-    <>
-      <PageHeader title="Settings" />
+    <div className="pi-pilot">
+      <PageHeader title="Settings" subtitle="Team, places, accounts, posting rules and company." />
       <PageTabs tabs={SETTINGS_TABS} value={active} label="Settings views" keepMounted onChange={(value) => setParams((previous) => {
         const next = new URLSearchParams(previous);
         if (value && value !== "team") next.set("tab", value);
         else next.delete("tab");
         return next;
       }, { replace: true })}>
-        <PageTabPanel value="team">
+        <PageTabPanel value="team" className="tab-fade">
           <Team />
         </PageTabPanel>
-        <PageTabPanel value="places">
+        <PageTabPanel value="places" className="tab-fade">
           <Places />
         </PageTabPanel>
-        <PageTabPanel value="accounts">
+        <PageTabPanel value="accounts" className="tab-fade">
           <Accounts />
         </PageTabPanel>
-        <PageTabPanel value="txmap">
+        <PageTabPanel value="txmap" className="tab-fade">
           <TransactionMap />
         </PageTabPanel>
-        <PageTabPanel value="company">
+        <PageTabPanel value="company" className="tab-fade">
           <Company />
         </PageTabPanel>
       </PageTabs>
-    </>
+    </div>
   );
 }
 
@@ -58,25 +72,53 @@ function Team() {
   const remove = async (p: Profile) => {
     try {
       await put(`/profiles/${p.id}`, { isActive: false });
-      profiles.refetch();
+      toastOk(`${p.name} removed`);
+      await profiles.refetch();
     } catch (error) {
       toastErr(error);
     }
   };
+  const columns: Column<Profile>[] = [
+    { key: "name", label: "Name", primary: true, strong: true, render: (p) => p.name },
+    { key: "role", label: "Role", width: 160, render: (p) => <StatusPill status={JOB_STATUS[p.job]} label={JOB_LABEL[p.job]} /> },
+    {
+      key: "actions",
+      label: "Actions",
+      srOnly: true,
+      action: true,
+      width: 110,
+      render: (p) => (
+        <Button size="xs" variant="subtle" color="red" onClick={() => remove(p)}>
+          Remove
+        </Button>
+      ),
+    },
+  ];
   return (
-    <Stack>
-      <Text c="dimmed">No passwords: each person taps their name on their device. People add themselves from the "Who's working?" screen.</Text>
-      {(profiles.data ?? []).map((p) => (
-        <Group key={p.id} justify="space-between">
-          <Text>
-            {p.name} · {JOB_LABEL[p.job]}
-          </Text>
-          <Button size="xs" variant="subtle" color="red" onClick={() => remove(p)}>
-            Remove
-          </Button>
-        </Group>
-      ))}
-    </Stack>
+    <Card title="Team" subtitle='No passwords: each person taps their name on their device. People add themselves from the "Who&#39;s working?" screen.'>
+      {profiles.error ? (
+        <Problem error={profiles.error} retry={profiles.refetch} />
+      ) : profiles.isLoading ? (
+        <Loading />
+      ) : (
+        <DataTable
+          label="Team members"
+          rows={profiles.data ?? []}
+          rowKey={(p) => p.id}
+          empty="No team members yet."
+          columns={columns}
+          phone={(p) => ({
+            title: p.name,
+            meta: JOB_LABEL[p.job],
+            aside: (
+              <Button size="xs" variant="subtle" color="red" onClick={() => remove(p)}>
+                Remove
+              </Button>
+            ),
+          })}
+        />
+      )}
+    </Card>
   );
 }
 
@@ -105,44 +147,114 @@ function Places() {
   };
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors") });
+
+  const warehouseColumns: Column<Warehouse>[] = [
+    { key: "code", label: "Code", mono: true, strong: true, width: 120, render: (w) => w.code },
+    { key: "name", label: "Warehouse", primary: true, render: (w) => w.name },
+    {
+      key: "status",
+      label: "Status",
+      width: 110,
+      render: (w) => <StatusPill status={w.isSample ? "DRAFT" : "PAID"} label={w.isSample ? "Sample" : "Active"} />,
+    },
+  ];
+  const vendorColumns: Column<Vendor>[] = [
+    { key: "name", label: "Vendor", primary: true, strong: true, render: (v) => v.name },
+    {
+      key: "kind",
+      label: "Kind",
+      width: 130,
+      render: (v) => <StatusPill status={v.kind === "CARRIER" ? "OPEN" : "NONE"} label={v.kind === "CARRIER" ? "Carrier" : "Supplier"} />,
+    },
+    { key: "terms", label: "Terms", align: "right", width: 110, render: (v) => `${v.paymentTermsDays} days` },
+  ];
+
   return (
-    <Stack>
-      <Card withBorder className="section">
-        <Text fw={600} mb="xs">
-          Warehouses
-        </Text>
-        {(warehouses.data ?? []).map((w) => (
-          <Text key={w.id}>
-            {w.code} · {w.name}
-          </Text>
-        ))}
-        <form noValidate onSubmit={(e) => { e.preventDefault(); void addWarehouse(); }}>
-          {failed ? (
-            <Alert role="alert" color="orange" title="The warehouse was not added" mt="sm" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-              {failed} Nothing was saved; fix it and press Add warehouse again.
-            </Alert>
-          ) : null}
-          <Group align="flex-end" mt="sm" wrap="wrap">
-            <TextInput label="Code" withAsterisk placeholder="e.g. EAST" value={warehouse.code} maxLength={12} onChange={(e) => setWarehouse({ ...warehouse, code: e.currentTarget.value })} onBlur={errors.blur("code")} error={errors.show("code", warehouse.code.trim() ? null : "Type a short code, like EAST.")} w={120} />
-            <TextInput label="Name" withAsterisk placeholder="e.g. East warehouse" value={warehouse.name} onChange={(e) => setWarehouse({ ...warehouse, name: e.currentTarget.value })} onBlur={errors.blur("name")} error={errors.show("name", warehouse.name.trim() ? null : "Type the warehouse name.")} style={{ flex: 1, minWidth: 180 }} />
-            <Button type="submit" loading={busy}>
-              Add warehouse
-            </Button>
-          </Group>
-        </form>
+    <Stack gap="md">
+      <Card title="Warehouses" subtitle="Stock locations for receiving, counts and transfers.">
+        <Stack gap="md">
+          {warehouses.error ? (
+            <Problem error={warehouses.error} retry={warehouses.refetch} />
+          ) : warehouses.isLoading ? (
+            <Loading />
+          ) : (
+            <DataTable
+              label="Warehouses"
+              rows={warehouses.data ?? []}
+              rowKey={(w) => w.id}
+              empty="No warehouses yet. Add one below."
+              columns={warehouseColumns}
+              phone={(w) => ({
+                title: w.name,
+                meta: w.code,
+                aside: <StatusPill status={w.isSample ? "DRAFT" : "PAID"} label={w.isSample ? "Sample" : "Active"} />,
+              })}
+            />
+          )}
+          <form noValidate onSubmit={(e) => { e.preventDefault(); void addWarehouse(); }}>
+            <Stack gap="sm">
+              {failed ? (
+                <AlertBanner tone="error" action={null}>
+                  <strong>The warehouse was not added.</strong> {failed} Nothing was saved; fix it and press Add warehouse again.
+                </AlertBanner>
+              ) : null}
+              <Group align="flex-end" wrap="wrap" gap="sm">
+                <TextInput
+                  label="Code"
+                  withAsterisk
+                  placeholder="e.g. EAST"
+                  value={warehouse.code}
+                  maxLength={12}
+                  onChange={(e) => setWarehouse({ ...warehouse, code: e.currentTarget.value })}
+                  onBlur={errors.blur("code")}
+                  error={errors.show("code", warehouse.code.trim() ? null : "Type a short code, like EAST.")}
+                  w={{ base: "100%", xs: 120 }}
+                />
+                <TextInput
+                  label="Name"
+                  withAsterisk
+                  placeholder="e.g. East warehouse"
+                  value={warehouse.name}
+                  onChange={(e) => setWarehouse({ ...warehouse, name: e.currentTarget.value })}
+                  onBlur={errors.blur("name")}
+                  error={errors.show("name", warehouse.name.trim() ? null : "Type the warehouse name.")}
+                  style={{ flex: "1 1 200px" }}
+                />
+                <Button type="submit" loading={busy}>
+                  Add warehouse
+                </Button>
+              </Group>
+            </Stack>
+          </form>
+        </Stack>
       </Card>
-      <Card withBorder className="section">
-        <Text fw={600} mb="xs">
-          Vendors
-        </Text>
-        {(vendors.data ?? []).map((v) => (
-          <Text key={v.id}>
-            {v.name} · {v.kind === "CARRIER" ? "carrier" : "supplier"} · {v.paymentTermsDays} days
-          </Text>
-        ))}
-        <Text size="sm" c="dimmed" mt="xs">
-          Add more from <Link to="/setup">setup</Link>.
-        </Text>
+      <Card
+        title="Vendors"
+        subtitle="Suppliers and freight carriers."
+        action={
+          <Link className="pi-card-link" to="/setup">
+            Add in setup <IconArrowRight size={15} aria-hidden="true" />
+          </Link>
+        }
+      >
+        {vendors.error ? (
+          <Problem error={vendors.error} retry={vendors.refetch} />
+        ) : vendors.isLoading ? (
+          <Loading />
+        ) : (
+          <DataTable
+            label="Vendors"
+            rows={vendors.data ?? []}
+            rowKey={(v) => v.id}
+            empty="No vendors yet. Add them from setup."
+            columns={vendorColumns}
+            phone={(v) => ({
+              title: v.name,
+              meta: `${v.paymentTermsDays} days`,
+              aside: <StatusPill status={v.kind === "CARRIER" ? "OPEN" : "NONE"} label={v.kind === "CARRIER" ? "Carrier" : "Supplier"} />,
+            })}
+          />
+        )}
       </Card>
     </Stack>
   );
@@ -164,6 +276,7 @@ function Accounts() {
       await post("/accounts", { ...form, normalSide });
       setForm({ code: "", name: "", type: "ASSET" });
       errors.reset();
+      toastOk("Account added");
       await Promise.all([accounts.refetch(), queryClient.invalidateQueries({ queryKey: ["transaction-map"] })]);
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error));
@@ -172,53 +285,126 @@ function Accounts() {
       setBusy(false);
     }
   };
+  const accountColumns: Column<ChartAccount>[] = [
+    { key: "code", label: "Code", mono: true, strong: true, width: 96, render: (a) => a.code },
+    {
+      key: "name",
+      label: "Account",
+      primary: true,
+      render: (a) => (
+        <span style={{ paddingLeft: a.parentId ? "var(--space-4)" : 0, fontWeight: a.isHeader ? 600 : undefined }}>
+          {a.name}
+        </span>
+      ),
+    },
+    {
+      key: "type",
+      label: "Type",
+      width: 130,
+      render: (a) => <StatusPill status={a.isHeader ? "OPEN" : "NONE"} label={accountTypeLabel(a.type)} />,
+    },
+  ];
   return (
-    <Stack>
-      <Card withBorder className="section">
-        <Text fw={600}>Account assignment</Text>
-        <Text size="sm" c="dimmed" mb="sm">
-          Choose the default account for each posting role. Changes affect new entries only.
-        </Text>
-        <Stack gap="xs">
-          {(rules.data ?? []).map((r) => (
-            <Group key={r.role} justify="space-between" wrap="nowrap">
-              <Text>{r.label}</Text>
-              <Select aria-label={r.label} placeholder={accounts.isLoading ? "Loading…" : formatAccount(r.account)} disabled={accounts.isLoading || saving} data={postingAccountOptions(accounts.data ?? [], r.role)} value={String(r.account.id)} onChange={(v) => repoint(r.role, v)} allowDeselect={false} w={260} />
-            </Group>
-          ))}
-        </Stack>
-      </Card>
-      <Card withBorder className="section">
-        <Text fw={600} mb="xs">
-          Chart of accounts
-        </Text>
-        <Table>
-          <Table.Tbody>
-            {(accounts.data ?? []).map((a) => (
-              <Table.Tr key={a.id}>
-                <Table.Td pl={a.parentId ? 28 : undefined} fw={a.isHeader ? 600 : undefined}>
-                  {a.code} {a.name}
-                </Table.Td>
-                <Table.Td c="dimmed">{a.type.toLowerCase()}</Table.Td>
-              </Table.Tr>
+    <Stack gap="md">
+      <Card title="Account assignment" subtitle="Choose the default account for each posting role. Changes affect new entries only.">
+        {rules.error || accounts.error ? (
+          <Problem error={rules.error ?? accounts.error} retry={() => { void rules.refetch(); void accounts.refetch(); }} />
+        ) : rules.isLoading ? (
+          <Loading />
+        ) : (
+          <Stack gap={0} role="list" aria-label="Account assignment">
+            {(rules.data ?? []).map((r, index, list) => (
+              <Group
+                key={r.role}
+                role="listitem"
+                justify="space-between"
+                align="center"
+                gap="sm"
+                wrap="wrap"
+                py="xs"
+                style={{ borderBottom: index === list.length - 1 ? "0" : "1px solid var(--line)" }}
+              >
+                <Text size="sm" fw={500} style={{ flex: "1 1 200px" }}>{r.label}</Text>
+                <Select
+                  aria-label={r.label}
+                  placeholder={accounts.isLoading ? "Loading…" : formatAccount(r.account)}
+                  disabled={accounts.isLoading || saving}
+                  data={postingAccountOptions(accounts.data ?? [], r.role)}
+                  value={String(r.account.id)}
+                  onChange={(v) => repoint(r.role, v)}
+                  allowDeselect={false}
+                  w={{ base: "100%", sm: 280 }}
+                />
+              </Group>
             ))}
-          </Table.Tbody>
-        </Table>
-        <form noValidate onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          {failed ? (
-            <Alert role="alert" color="orange" title="The account was not added" mt="sm" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-              {failed} Nothing was saved; fix it and press Add again.
-            </Alert>
-          ) : null}
-          <Group mt="sm" align="flex-end">
-            <TextInput label="Code" withAsterisk value={form.code} onChange={(e) => setForm({ ...form, code: e.currentTarget.value })} onBlur={errors.blur("code")} error={errors.show("code", form.code ? null : "Type the account code.")} w={90} />
-            <TextInput label="Name" withAsterisk value={form.name} onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} onBlur={errors.blur("name")} error={errors.show("name", form.name ? null : "Type the account name.")} style={{ flex: 1 }} />
-            <Select label="Type" data={["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"]} value={form.type} onChange={(v) => setForm({ ...form, type: v ?? "ASSET" })} allowDeselect={false} w={140} />
-            <Button variant="light" type="submit" loading={busy}>
-              Add
-            </Button>
-          </Group>
-        </form>
+          </Stack>
+        )}
+      </Card>
+      <Card title="Chart of accounts" subtitle="Standard and custom general ledger accounts.">
+        <Stack gap="md">
+          {accounts.error ? (
+            <Problem error={accounts.error} retry={accounts.refetch} />
+          ) : accounts.isLoading ? (
+            <Loading />
+          ) : (
+            <DataTable
+              label="Chart of accounts"
+              rows={(accounts.data ?? []) as ChartAccount[]}
+              rowKey={(a) => a.id}
+              empty="No accounts yet."
+              columns={accountColumns}
+              phone={(a) => ({
+                title: (
+                  <span style={{ paddingLeft: a.parentId ? "var(--space-3)" : 0, fontWeight: a.isHeader ? 600 : undefined }}>
+                    {a.code} {a.name}
+                  </span>
+                ),
+                meta: a.isHeader ? "Header account" : undefined,
+                aside: <StatusPill status={a.isHeader ? "OPEN" : "NONE"} label={accountTypeLabel(a.type)} />,
+              })}
+            />
+          )}
+          <form noValidate onSubmit={(e) => { e.preventDefault(); void add(); }}>
+            <Stack gap="sm">
+              {failed ? (
+                <AlertBanner tone="error" action={null}>
+                  <strong>The account was not added.</strong> {failed} Nothing was saved; fix it and press Add again.
+                </AlertBanner>
+              ) : null}
+              <Group align="flex-end" wrap="wrap" gap="sm">
+                <TextInput
+                  label="Code"
+                  withAsterisk
+                  value={form.code}
+                  onChange={(e) => setForm({ ...form, code: e.currentTarget.value })}
+                  onBlur={errors.blur("code")}
+                  error={errors.show("code", form.code ? null : "Type the account code.")}
+                  w={{ base: "100%", xs: 100 }}
+                />
+                <TextInput
+                  label="Name"
+                  withAsterisk
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.currentTarget.value })}
+                  onBlur={errors.blur("name")}
+                  error={errors.show("name", form.name ? null : "Type the account name.")}
+                  style={{ flex: "1 1 200px" }}
+                />
+                <Select
+                  label="Type"
+                  data={["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"]}
+                  value={form.type}
+                  onChange={(v) => setForm({ ...form, type: v ?? "ASSET" })}
+                  allowDeselect={false}
+                  w={{ base: "100%", xs: 150 }}
+                />
+                <Button variant="light" type="submit" loading={busy}>
+                  Add
+                </Button>
+              </Group>
+            </Stack>
+          </form>
+        </Stack>
       </Card>
     </Stack>
   );
@@ -227,6 +413,7 @@ function Accounts() {
 function Company() {
   const queryClient = useQueryClient();
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
+  const companies = useCompanies();
   const [failed, setFailed] = useState("");
   const clear = async () => {
     setFailed("");
@@ -240,51 +427,75 @@ function Company() {
     }
   };
   return (
-    <Stack>
+    <Stack gap="md">
       <TestCompanyNotice />
-      <Text>{setup.data?.company.name}</Text>
-      <Button component={Link} to="/setup" variant="light" w="fit-content">
-        Open setup
-      </Button>
-      {setup.data ? (
-        <Switch
-          label="Beta feedback tab"
-          description="The Feedback tab on the right edge of every screen, for testers to pin notes."
-          checked={setup.data.company.feedbackEnabled}
-          onChange={async (event) => {
-            const c = setup.data!.company;
-            setFailed("");
-            try {
-              await put("/setup/company", { name: c.name, address: c.address ?? undefined, homeState: c.homeState ?? undefined, fiscalYearStartMonth: c.fiscalYearStartMonth, feedbackEnabled: event.currentTarget.checked });
-              await queryClient.invalidateQueries({ queryKey: ["setup"] });
-            } catch (error) {
-              setFailed(error instanceof Error ? error.message : String(error));
-              toastErr(error);
-            }
-          }}
-        />
-      ) : null}
-      {failed ? (
-        <Alert role="alert" color="orange" title="That change was not saved" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved.
-        </Alert>
-      ) : null}
-      {setup.data?.sample.loaded ? (
-        <Alert color="blue" title="Sample data">
-          <Text size="sm" mb="xs">
-            {setup.data.sample.canClear ? "Remove the sample warehouse, vendors and items before going live." : "Sample data can't be cleared once orders, scans or entries exist. For a clean company, reset this install (see the README: npm run fresh)."}
-          </Text>
-          <Button size="xs" color="red" variant="light" onClick={clear} disabled={!setup.data.sample.canClear}>
-            Clear sample data
+      <Card
+        title="Company"
+        subtitle="Business details and workspace options."
+        action={
+          <Button component={Link} to="/setup" variant="light" style={{ flex: "none" }}>
+            Open setup
           </Button>
-        </Alert>
-      ) : null}
-      <Card withBorder className="section">
-        <Text fw={600} mb="xs">
-          Test companies
-        </Text>
-        <CompaniesPanel />
+        }
+      >
+        {setup.error ? (
+          <Problem error={setup.error} retry={setup.refetch} />
+        ) : setup.isLoading ? (
+          <Loading />
+        ) : setup.data?.company ? (
+          <Stack gap="md">
+            <div>
+              <Text fw={600} size="lg">{setup.data.company.name}</Text>
+              {setup.data.company.address || setup.data.company.homeState ? (
+                <Text size="sm" c="dimmed">
+                  {[setup.data.company.address, setup.data.company.homeState].filter(Boolean).join(" · ")}
+                </Text>
+              ) : null}
+            </div>
+            <Switch
+              label="Beta feedback tab"
+              description="The Feedback tab on the right edge of every screen, for testers to pin notes."
+              checked={setup.data.company.feedbackEnabled}
+              onChange={async (event) => {
+                const c = setup.data!.company;
+                setFailed("");
+                try {
+                  await put("/setup/company", { name: c.name, address: c.address ?? undefined, homeState: c.homeState ?? undefined, fiscalYearStartMonth: c.fiscalYearStartMonth, feedbackEnabled: event.currentTarget.checked });
+                  await queryClient.invalidateQueries({ queryKey: ["setup"] });
+                } catch (error) {
+                  setFailed(error instanceof Error ? error.message : String(error));
+                  toastErr(error);
+                }
+              }}
+            />
+            {failed ? (
+              <AlertBanner tone="error" action={null}>
+                <strong>That change was not saved.</strong> {failed} Nothing was saved.
+              </AlertBanner>
+            ) : null}
+          </Stack>
+        ) : null}
       </Card>
+      {setup.data?.sample.loaded ? (
+        <AlertBanner
+          tone="warn"
+          action={
+            <Button size="xs" color="red" variant="light" style={{ flex: "none" }} onClick={clear} disabled={!setup.data.sample.canClear}>
+              Clear sample data
+            </Button>
+          }
+        >
+          <strong>Sample data loaded.</strong>{" "}
+          {setup.data.sample.canClear
+            ? "Remove the sample warehouse, vendors and items before going live."
+            : "Sample data can't be cleared once orders, scans or entries exist. For a clean company, reset this install (see the README: npm run fresh)."}
+        </AlertBanner>
+      ) : null}
+      {companies.data?.enabled ? (
+        <Card title="Test companies" subtitle="Try ProfitIndex from the first screen without affecting your main books.">
+          <CompaniesPanel />
+        </Card>
+      ) : null}
     </Stack>
   );
 }
