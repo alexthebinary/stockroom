@@ -89,7 +89,8 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const queryClient = useQueryClient();
   const { profile } = useProfile();
   const phone = useMediaQuery("(max-width: 640px)");
-  const inHeader = useMediaQuery("(max-width: 899px)") && inShell;
+  const narrow = useMediaQuery("(max-width: 899px)");
+  const inHeader = narrow && !phone && inShell;
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
   const ai = useQuery({ queryKey: ["ai-clarify"], queryFn: () => get<{ clarify: boolean }>("/ai/status") });
   const notes = useQuery({ queryKey: ["feedback", pathname], queryFn: () => get<Note[]>(`/feedback?path=${encodeURIComponent(pathname)}&status=OPEN`) });
@@ -225,7 +226,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
 
   return (
     <div className="fb-ui no-print">
-      <Menu position={inHeader ? "bottom-end" : "left"} offset={8} width={250} zIndex={1001}>
+      <Menu position={inHeader ? "bottom-end" : phone ? "top-end" : "left"} offset={8} width={250} zIndex={1001}>
         {inHeader ? <Portal target="#shell-feedback">{trigger}</Portal> : trigger}
         <Menu.Dropdown>
           <Menu.Item leftSection={<IconMapPin size={18} />} onClick={() => setPicking(true)}>

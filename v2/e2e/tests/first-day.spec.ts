@@ -150,6 +150,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await page.getByRole("menuitem", { name: "Mark something on this page" }).click();
   const heading = (await page.getByRole("heading", { level: 1 }).first().boundingBox())!;
   await page.mouse.click(heading.x + 12, heading.y + heading.height / 2);
+  await expect(page.getByRole("dialog", { name: "Leave a note" }).getByText("On “Reports”")).toBeVisible();
   await page.getByRole("radio", { name: "Idea" }).click();
   await page.getByLabel("What happened, and what did you expect?").fill("Show the trial balance as a chart too");
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
