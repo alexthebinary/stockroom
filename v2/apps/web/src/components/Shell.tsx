@@ -94,6 +94,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <AppShell header={{ height: 56 }} navbar={{ width: 232, breakpoint: "sm", collapsed: { mobile: true } }} padding="md">
       <AppShell.Header className="no-print">
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+          <div className="shell-identity">
           <Link to="/" className="brand-link" aria-label="ProfitIndex, home">
             <Group gap={8} wrap="nowrap">
               <img src="/icon.svg" width={28} height={28} alt="" style={{ borderRadius: 7 }} />
@@ -102,6 +103,8 @@ export function Shell({ children }: { children: ReactNode }) {
               </Text>
             </Group>
           </Link>
+          <div id="shell-page-title" aria-hidden="true" />
+          </div>
           <Group gap={4} wrap="nowrap">
             <GlobalSearch />
             <HelpPanel />

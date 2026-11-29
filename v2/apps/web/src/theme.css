@@ -352,7 +352,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .data-table .mono { font-size: var(--text-xs); }
 .tabbar a, .tabbar button { font-size: var(--text-xs); }
 
-/* Sidebar: only the current page is marked, with the lime tick; groups just open and close. */
+/* Sidebar: mark the current page with a lime tick. */
 .mantine-AppShell-navbar .mantine-NavLink-root[data-active="true"] { box-shadow: inset 2px 0 0 var(--signal); }
 
 /* Review pass: feedback tab sits under overlays; back link; 12px floor for badges; chips and status cells never wrap. */
@@ -472,3 +472,22 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 .page-segments .mantine-SegmentedControl-root { background: var(--surface-sunken); }
 .page-segments[data-scroll] .mantine-SegmentedControl-root { min-width: max-content; }
 .page-segments .mantine-SegmentedControl-label { padding-inline: var(--space-2); }
+
+
+#shell-page-title:empty { display: none; }
+@media (max-width: 640px) {
+  .page-header { position: relative; }
+  .page-title-marker { position: absolute; top: var(--space-6); width: 1px; height: 1px; pointer-events: none; }
+  .shell-identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .shell-identity:has(.shell-page-title) .brand-link .mantine-Text-root { display: none; }
+  #shell-page-title { min-width: 0; }
+  .shell-page-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-strong);
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+}
