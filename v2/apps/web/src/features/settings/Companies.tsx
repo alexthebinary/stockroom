@@ -1,6 +1,10 @@
-import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Button, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
+import { IconX } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
+import { AlertBanner } from "../../components/Card";
+import { Ruled, RuledRow } from "../../components/Ruled";
+import { StatusPill } from "../../components/StatusPill";
 import { toastErr } from "../../components/ui";
 import { companyId, del, get, post, switchCompany } from "../../lib/api";
 
@@ -45,35 +49,49 @@ export function CompaniesPanel() {
   };
 
   return (
-    <Stack gap="sm">
+    <Stack gap="md">
       <Text c="dimmed" size="sm">
         A test company starts completely empty and opens setup from the first screen. The main company is not touched. Feedback notes from any company go to the same Feedback list.
       </Text>
-      {companies.map((c) => (
-        <Group key={c.id} justify="space-between" wrap="nowrap">
-          <Group gap="xs" wrap="nowrap">
-            <Text fw={c.id === current ? 600 : undefined}>{c.name}</Text>
-            {c.test ? <Badge size="sm" variant="light" color="orange">Test</Badge> : <Badge size="sm" variant="light">Main</Badge>}
-            {c.test ? <Text size="xs" c="dimmed">{new Date(c.createdAt).toLocaleDateString()}</Text> : null}
-            {c.id === current ? <Badge size="sm" variant="outline">You're here</Badge> : null}
-          </Group>
-          <Group gap={4} wrap="nowrap">
-            {c.id !== current ? (
-              <Button size="xs" variant="light" onClick={() => switchCompany(c.id)}>
-                Switch
-              </Button>
-            ) : null}
-            {c.test ? (
-              <Button size="xs" variant="subtle" color="red" onClick={() => remove(c)}>
-                Delete
-              </Button>
-            ) : null}
-          </Group>
-        </Group>
-      ))}
+      <Ruled label="Companies" empty="No companies yet.">
+        {companies.map((c) => (
+          <RuledRow
+            key={c.id}
+            title={
+              <Group gap="xs" wrap="wrap">
+                <Text span fw={c.id === current ? 600 : 500}>{c.name}</Text>
+                {c.test ? <StatusPill status="DRAFT" label="Test" /> : <StatusPill status="NONE" label="Main" />}
+                {c.id === current ? <StatusPill status="PAID" label="You're here" /> : null}
+              </Group>
+            }
+            meta={c.test ? `Created ${new Date(c.createdAt).toLocaleDateString()}` : "Primary workspace"}
+            aside={
+              <Group gap="xs" wrap="nowrap">
+                {c.id !== current ? (
+                  <Button size="xs" variant="light" onClick={() => switchCompany(c.id)}>
+                    Switch
+                  </Button>
+                ) : null}
+                {c.test ? (
+                  <Button size="xs" variant="subtle" color="red" onClick={() => remove(c)}>
+                    Delete
+                  </Button>
+                ) : null}
+              </Group>
+            }
+          />
+        ))}
+      </Ruled>
       <form onSubmit={create}>
-        <Group align="flex-end" wrap="nowrap">
-          <TextInput label="New test company" placeholder="e.g. Acme Test" value={name} onChange={(e) => setName(e.currentTarget.value)} style={{ flex: 1 }} maxLength={120} />
+        <Group align="flex-end" wrap="wrap" gap="sm">
+          <TextInput
+            label="New test company"
+            placeholder="e.g. Acme Test"
+            value={name}
+            onChange={(e) => setName(e.currentTarget.value)}
+            style={{ flex: "1 1 200px" }}
+            maxLength={120}
+          />
           <Button type="submit" disabled={!name.trim()} loading={busy}>
             Create and open
           </Button>
@@ -111,13 +129,23 @@ export function TestCompanyPill() {
     }
   }, [gone]);
   const here = list.data?.companies.find((c) => c.id === list.data?.current);
+  const dismissNotice = () => {
+    setNotice(false);
+    try { sessionStorage.removeItem("pi.company-recovery"); } catch { /* Storage may be blocked. */ }
+  };
   const recovery = notice && companyId === "main" ? (
-    <Alert color="orange" title="Company changed" withCloseButton onClose={() => {
-      setNotice(false);
-      try { sessionStorage.removeItem("pi.company-recovery"); } catch { /* Storage may be blocked. */ }
-    }} style={{ position: "fixed", top: 12, left: 12, right: 12, zIndex: 500 }}>
-      That test company no longer exists. You're back in the main company.
-    </Alert>
+    <div style={{ position: "fixed", top: 12, left: 12, right: 12, zIndex: 500 }}>
+      <AlertBanner
+        tone="warn"
+        action={
+          <ActionIcon variant="subtle" size={32} style={{ flex: "none" }} aria-label="Dismiss company changed notice" onClick={dismissNotice}>
+            <IconX size={16} aria-hidden="true" />
+          </ActionIcon>
+        }
+      >
+        <strong>Company changed.</strong> That test company no longer exists. You're back in the main company.
+      </AlertBanner>
+    </div>
   ) : null;
   if (!stored || !here?.test) return recovery;
   return (
@@ -133,11 +161,22 @@ export function TestCompanyPill() {
 
 export function TestCompanyNotice() {
   const list = useCompanies();
+  const [open, setOpen] = useState(false);
   const here = list.data?.companies.find((c) => c.id === list.data?.current);
   if (!here?.test) return null;
   return (
-    <Alert color="orange" title={`You're in the test company "${here.name}"`}>
-      Everything here is separate from the main company.
-    </Alert>
+    <>
+      <AlertBanner
+        tone="warn"
+        action={
+          <Button size="compact-md" variant="subtle" style={{ flex: "none" }} onClick={() => setOpen(true)}>
+            Switch
+          </Button>
+        }
+      >
+        You're in the test company <strong>{here.name}</strong>. Everything here is separate from the main company.
+      </AlertBanner>
+      <CompaniesModal opened={open} onClose={() => setOpen(false)} />
+    </>
   );
 }

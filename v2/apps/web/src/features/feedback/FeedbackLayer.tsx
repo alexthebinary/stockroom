@@ -1,10 +1,12 @@
 import { Button, CloseButton, Drawer, FileButton, Group, Menu, Popover, Portal, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconBug, IconBulb, IconCamera, IconCheck, IconCircleCheckFilled, IconEyeOff, IconHelp, IconList, IconMapPin, IconMessageReport, IconPhoto } from "@tabler/icons-react";
+import { IconBug, IconBulb, IconCamera, IconCheck, IconEyeOff, IconHelp, IconList, IconMapPin, IconMessageReport, IconPhoto } from "@tabler/icons-react";
 import { type PointerEvent, useEffect, useState } from "react";
 import { Link, parsePath, useLocation, useNavigate } from "react-router-dom";
+import { AlertBanner, Card } from "../../components/Card";
 import { Chips } from "../../components/onboarding/Onboarding";
+import { StatusPill } from "../../components/StatusPill";
 import { toastErr, toastOk } from "../../components/ui";
 import { get, patch, post } from "../../lib/api";
 import { deviceContext } from "../../lib/diagnostics";
@@ -30,6 +32,9 @@ export function feedbackNoteLink(note: Pick<Note, "id" | "path">) {
 }
 
 export const KIND_LABEL: Record<Kind, string> = { BUG: "Bug", IDEA: "Idea", QUESTION: "Question", DESIGN: "Operations & logic" };
+export function kindPill(kind: Kind) {
+  return <StatusPill status={kind === "BUG" ? "FAILED" : kind} label={KIND_LABEL[kind]} />;
+}
 const KIND_OPTIONS = [
   { value: "BUG" as Kind, label: "Bug", icon: <IconBug size={20} /> },
   { value: "IDEA" as Kind, label: "Idea", icon: <IconBulb size={20} /> },
@@ -235,7 +240,10 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
             Mark something on this page
           </Menu.Item>
           <Menu.Item leftSection={<IconMessageReport size={18} />} onClick={() => setShowPins(!showPins)}>
-            {showPins ? "Hide notes on this page" : `Show notes on this page (${open.length})`}
+            <Group gap="xs" wrap="nowrap">
+              {showPins ? "Hide notes on this page" : "Show notes on this page"}
+              {open.length ? <StatusPill status="OPEN" label={String(open.length)} /> : null}
+            </Group>
           </Menu.Item>
           <Menu.Item leftSection={<IconList size={18} />} component={Link} to="/feedback">
             All feedback
@@ -279,9 +287,12 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
                   </button>
                 </Popover.Target>
                 <Popover.Dropdown>
-                  <Text size="xs" c="dimmed">
-                    {KIND_LABEL[note.kind]} · {note.author} · {new Date(note.createdAt).toLocaleString()}
-                  </Text>
+                  <Group gap="xs">
+                    {kindPill(note.kind)}
+                    <Text size="xs" c="dimmed">
+                      {note.author} · {new Date(note.createdAt).toLocaleString()}
+                    </Text>
+                  </Group>
                   <Text size="sm" mt={4} style={{ whiteSpace: "pre-wrap" }}>
                     {note.note}
                   </Text>
@@ -301,35 +312,40 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
       {draftAt ? <span className="fb-pin" data-draft="true" style={{ left: draftAt.x, top: draftAt.y }} /> : null}
 
       {fixed.length ? (
-        <div className="fb-fixed" role="status">
-          <div className="fb-fixed-head">
-            <IconCircleCheckFilled size={22} className="fb-fixed-icon" />
-            <span>
-              Updated: {fixed.length === 1 ? "1 of your notes is fixed" : `${fixed.length} of your notes are fixed`}
-            </span>
-            <Button size="xs" variant="subtle" color="gray" onClick={() => setShowFixed(!showFixed)}>
-              {showFixed ? "Hide" : "Show"}
-            </Button>
-            <Button
-              size="xs"
-              variant="white"
-              onClick={() => {
-                addIds(SEEN_KEY, fixed.map((note) => note.id));
-                setSeen(readIds(SEEN_KEY));
-                setShowFixed(false);
-              }}
-            >
-              Got it
-            </Button>
-          </div>
+        <div className="fb-fixed">
+          <AlertBanner
+            tone="ok"
+            action={
+              <Group gap="xs">
+                <Button size="xs" variant="subtle" onClick={() => setShowFixed(!showFixed)}>
+                  {showFixed ? "Hide" : "Show"}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="default"
+                  onClick={() => {
+                    addIds(SEEN_KEY, fixed.map((note) => note.id));
+                    setSeen(readIds(SEEN_KEY));
+                    setShowFixed(false);
+                  }}
+                >
+                  Got it
+                </Button>
+              </Group>
+            }
+          >
+            Updated: {fixed.length === 1 ? "1 of your notes is fixed" : `${fixed.length} of your notes are fixed`}
+          </AlertBanner>
           {showFixed ? (
-            <ul className="fb-fixed-list">
-              {fixed.map((note) => (
-                <li key={note.id}>
-                  <b>{KIND_LABEL[note.kind]}</b> {note.note}
-                </li>
-              ))}
-            </ul>
+            <Card title="Fixed notes">
+              <ul className="fb-fixed-list">
+                {fixed.map((note) => (
+                  <li key={note.id}>
+                    {kindPill(note.kind)} {note.note}
+                  </li>
+                ))}
+              </ul>
+            </Card>
           ) : null}
         </div>
       ) : null}
@@ -347,12 +363,15 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
       >
         {savedNote ? (
           <Stack gap="md">
-            <Text size="sm" c="dimmed" lineClamp={3} style={{ whiteSpace: "pre-wrap" }}>
-              “{savedNote.note}”
-            </Text>
+            <Card title="Your note">
+              <Text size="sm" c="dimmed" lineClamp={3} style={{ whiteSpace: "pre-wrap" }}>
+                “{savedNote.note}”
+              </Text>
+            </Card>
             <ClarifyChat noteId={savedNote.id} mode="compose" onDone={close} />
           </Stack>
         ) : (
+          <Card title="Note">
           <Stack gap="md">
             {draft?.label ? (
               <Text size="sm" c="dimmed" lineClamp={2}>
@@ -390,6 +409,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
               {ai.data?.clarify ? "Next" : "Send"}
             </Button>
           </Stack>
+          </Card>
         )}
       </Drawer>
     </div>

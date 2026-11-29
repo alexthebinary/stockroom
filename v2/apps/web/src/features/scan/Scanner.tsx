@@ -182,7 +182,7 @@ export function Scanner({ onScan, onClose, children, prompt, onPhoto }: Props) {
           </Group>
         </Group>
         {prompt ? (
-          <Text pos="absolute" top="20%" left={0} right={0} ta="center" c="white" fw={600} size="lg" style={{ textShadow: "0 1px 4px #000" }}>
+          <Text pos="absolute" top="20%" left={0} right={0} ta="center" fw={600} size="lg" style={{ color: "var(--hero-text)", textShadow: "0 1px 4px #000" }}>
             {prompt}
           </Text>
         ) : null}
@@ -190,7 +190,7 @@ export function Scanner({ onScan, onClose, children, prompt, onPhoto }: Props) {
       <div className="scanner-bar">
         <Stack gap="sm">
           {error ? (
-            <Text size="sm" c="orange.3">
+            <Text size="sm" style={{ color: "var(--hero-warning)" }}>
               {error}
             </Text>
           ) : null}
@@ -206,7 +206,7 @@ export function Scanner({ onScan, onClose, children, prompt, onPhoto }: Props) {
                 size="md"
                 autoFocus
               />
-              <Button size="md" onClick={submitTyped}>
+              <Button size="md" variant="default" onClick={submitTyped}>
                 Add
               </Button>
             </Group>
@@ -218,7 +218,7 @@ export function Scanner({ onScan, onClose, children, prompt, onPhoto }: Props) {
                 Photo
               </Button>
             ) : null}
-            <Button size="lg" color="lime.4" onClick={onClose}>
+            <Button size="lg" color="lime.4" style={{ color: "var(--signal-ink)" }} onClick={onClose}>
               Done scanning
             </Button>
           </Group>

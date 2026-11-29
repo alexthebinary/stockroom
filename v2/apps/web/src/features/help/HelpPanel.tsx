@@ -1,9 +1,11 @@
-import { ActionIcon, Alert, Anchor, Button, Drawer, Group, Loader, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Drawer, Group, Loader, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
 import { IconHelp, IconSend } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { AlertBanner, Card } from "../../components/Card";
 import { get } from "../../lib/api";
+import "../feedback/feedback.css";
 import { streamHelp, type HelpMessage, type HelpResult } from "./stream";
 
 type Turn = HelpMessage & { navigate?: HelpResult["navigate"] };
@@ -82,17 +84,24 @@ export function HelpPanel() {
               {turns.length === 0 ? <Stack gap="xs">
                 {["What should I do on this screen?", "How do I receive a delivery?", "Why is stock awaiting a bill?"].map((text) => <Button key={text} variant="default" h="auto" py="xs" styles={{ label: { whiteSpace: "normal", textAlign: "left" } }} onClick={() => void send(text)} disabled={busy}>{text}</Button>)}
               </Stack> : null}
-              {turns.map((turn, i) => <Stack key={i} gap="xs" p="sm" style={{ borderTop: "1px solid var(--ink)", background: turn.role === "user" ? "var(--surface-sunken)" : undefined }}>
-                <Text size="xs" fw={600} c="dimmed">{turn.role === "user" ? "You" : "Help"}</Text>
-                <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{turn.content}</Text>
-                {turn.navigate ? <Button component={Link} to={turn.navigate.to} variant="default" onClick={() => setOpened(false)}>Take me there · {turn.navigate.label}</Button> : null}
-              </Stack>)}
+              {turns.map((turn, i) => (
+                <Card key={i} className={turn.role === "user" ? "pi-help-user" : "pi-help-assistant"}>
+                  <Text size="xs" fw={600} c="dimmed">{turn.role === "user" ? "You" : "Help"}</Text>
+                  <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{turn.content}</Text>
+                  {turn.navigate ? <Button component={Link} to={turn.navigate.to} variant="default" mt="xs" onClick={() => setOpened(false)}>Take me there · {turn.navigate.label}</Button> : null}
+                </Card>
+              ))}
               {busy ? <Stack gap="xs" role="status" aria-live="polite">
-                {draft ? <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{draft.replace(/\*\*/g, "").replace(/^#{1,6}\s*/gm, "")}</Text> : <Group gap="xs"><Loader size="xs" color="ink" /><Text size="sm" c="dimmed">{stage}</Text></Group>}
+                {draft ? (
+                  <Card className="pi-help-assistant">
+                    <Text size="xs" fw={600} c="dimmed">Help</Text>
+                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{draft.replace(/\*\*/g, "").replace(/^#{1,6}\s*/gm, "")}</Text>
+                  </Card>
+                ) : <Group gap="xs"><Loader size="xs" color="ink" /><Text size="sm" c="dimmed">{stage}</Text></Group>}
               </Stack> : null}
             </Stack>
           </ScrollArea>
-          {error ? <Alert color="red" role="alert">{error}</Alert> : null}
+          {error ? <AlertBanner tone="error" action={<Button size="compact-sm" variant="default" onClick={() => void send()}>Try again</Button>}>{error}</AlertBanner> : null}
           <Stack gap="xs" pt="sm" style={{ borderTop: "1px solid var(--ink)" }}>
             <Group align="flex-end" wrap="nowrap" gap="xs">
               <Textarea aria-label="Your help question" placeholder="How do I…?" value={input} onChange={(e) => setInput(e.currentTarget.value)} autosize minRows={2} maxRows={4} maxLength={2000} disabled={busy} style={{ flex: 1 }}

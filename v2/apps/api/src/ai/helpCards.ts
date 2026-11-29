@@ -14,12 +14,16 @@ export type HelpCard = {
 };
 
 export const HELP_CARDS: HelpCard[] = [
+  { id: "admin_home", when: "What net position means, how to compare money in and out by period, or how to use the Admin Home dashboard.",
+    answer: "On Admin Home, Net position is receivables less payables. Choose a period on Money in vs out to update the chart and comparisons. Work waiting links to draft bills, unknown items and units awaiting a bill.", screen: "home" },
+  { id: "clerk_home", when: "How to find the Clerk Home quick actions or work waiting.",
+    answer: "On Clerk Home, Quick actions opens Receive, Stock count, Print label and Returns. Print label opens an item picker and a printable preview. Work waiting shows deliveries in progress and orders the dock expects.", screen: "home" },
   { id: "purchase_flow", when: "How the buying process works: purchase order, vendor bill, warehouse receipt, and what order things happen in.",
     answer: "The flow is purchase order, then vendor bill, then warehouse receipt. An order commits to buy and posts no money. The bill posts the cost. The receipt records the boxes arriving.", screen: "guide" },
   { id: "new_order", when: "How to create or place a new purchase order.",
     answer: "Open Purchase orders and tap New. Pick the Vendor and Deliver to, add each Item with Qty and Unit $, then tap Create order. An order posts nothing until its bill is posted.", screen: "new_order" },
   { id: "who_working", when: "How to change the person or job (clerk, accounting, admin), switch profile, or log out.",
-    answer: "Open the avatar menu at the top right and choose Switch person. Your job picks your Home screen and the main navigation. There are no passwords, only a profile choice.", screen: "home" },
+    answer: "Open the avatar menu at the top right and choose Switch person. On a wide screen the top bar is Home, Sales, Purchases, Warehouse and Reports, with that section's pages on the row below. A clerk's top bar is Home, Receive, Stock count, Stock, Sales orders and Purchase orders. Settings, About and Feedback sit in the avatar menu for admin and accounting.", screen: "home" },
   { id: "add_item", when: "How to add a new item or product.",
     answer: "Open Stock and choose + Add item on the Inventory tab. Enter the SKU and Name, add optional measurements, brand, category, default vendor, reorder minimum and reorder quantity, then Save. The SKU can't be changed later.", screen: "items" },
   { id: "edit_item", when: "How to edit or change an existing item's name, brand, category, measurements, vendor or reorder quantities.",
@@ -67,7 +71,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "pay_bill", when: "How to pay a vendor bill or record a full or partial payment.",
     answer: "On Bills, choose Unpaid and open the bill number. Tap Record payment and enter Amount, Method and Date. The bill's Open figure is the total less paid and credited.", screen: "bills_unpaid" },
   { id: "overdue_payables", when: "Where to find payables: what we owe, past due, due dates and vendors.",
-    answer: "Unpaid on Bills lists posted, unsettled bills grouped by vendor and due date. Bills opens on To review when drafts are waiting, otherwise on Unpaid. We owe, Past due and Vendors stay above all tabs. Open a bill number to record a payment.", screen: "bills_unpaid" },
+    answer: "Unpaid on Bills lists posted, unsettled bills grouped by vendor and due date. Bills opens on To review when drafts are waiting, otherwise on Unpaid. We owe, Past due and Vendors stay above all tabs. View on the past-due notice filters Unpaid to overdue bills. Show all unpaid clears that filter. Open a bill number to record a payment.", screen: "bills_unpaid" },
   { id: "void_bill", when: "How to void or undo a posted bill, and why a bill can't be voided.",
     answer: "On a posted bill choose Void and hold to confirm. It reverses the entry and moves the stock back to awaiting bill with a new draft. Paid, credited or already-used stock blocks it. Use a vendor credit instead.", screen: "bills" },
   { id: "vendor_credit", when: "How to return units to a vendor or record a vendor credit or price discount.",

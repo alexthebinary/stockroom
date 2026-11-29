@@ -15,9 +15,11 @@ import {
 } from "@tabler/icons-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Card } from "../../components/Card";
 import { Avatar, Choice, Chips, OnboardingFrame, StepTitle } from "../../components/onboarding/Onboarding";
 import { plural, toastErr, toastOk, usd } from "../../components/ui";
 import { get, type Job, post, type Profile, put } from "../../lib/api";
+import { usePhone } from "../../lib/phone";
 import { JOB_LABEL, useProfile } from "../../lib/profile";
 import type { Item, Setup, Vendor, Warehouse } from "../../lib/types";
 import { CsvImport } from "./CsvImport";
@@ -122,6 +124,30 @@ function Cta({ children, form, onClick, disabled, loading }: { children: ReactNo
   );
 }
 
+/** Added records: a card on a laptop, a grouped inset list on a phone. */
+function SetupList({ title, children }: { title: string; children: ReactNode }) {
+  const phone = usePhone();
+  if (phone) {
+    return (
+      <div className="phone-inset-groups">
+        <section className="phone-inset">
+          <h3 className="phone-group-title">{title}</h3>
+          {children}
+        </section>
+      </div>
+    );
+  }
+  return <Card title={title}>{children}</Card>;
+}
+
+function SetupAdd({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card title={title} className="ob-add-card">
+      {children}
+    </Card>
+  );
+}
+
 function WelcomeStep({ frame, next }: Nav) {
   const features: [ReactNode, string, string][] = [
     [<IconScan key="scan" size={22} />, "Scan at the dock", "Your team counts deliveries with a phone camera. No scanners to buy."],
@@ -142,6 +168,7 @@ function WelcomeStep({ frame, next }: Nav) {
     >
       <img className="ob-hero-mark" src="/icon.svg" alt="" />
       <StepTitle title="Your stock and your books, in sync." lede="ProfitIndex takes a delivery from the dock to a paid bill, with every figure proved against the ledger." />
+      <Card title="What it does">
       <div className="ob-features">
         {features.map(([icon, title, text]) => (
           <div key={title} className="ob-feature">
@@ -153,6 +180,7 @@ function WelcomeStep({ frame, next }: Nav) {
           </div>
         ))}
       </div>
+      </Card>
     </OnboardingFrame>
   );
 }
@@ -247,32 +275,36 @@ function YouStep({ frame, next }: Nav) {
       {me ? (
         <>
           <StepTitle title={`You're set, ${me.name.split(/\s+/)[0]}.`} lede="Your name goes on everything you do here." />
-          <form id="you-form" onSubmit={save} className="ob-list">
-            <div className="ob-row">
-              <Avatar name={me.name} size={44} you />
-              <div>
-                <div className="ob-row-title">{me.name}</div>
-                <div className="ob-row-meta">{JOB_LABEL[me.job]}</div>
+          <SetupList title="You">
+            <form id="you-form" onSubmit={save} className="ob-list">
+              <div className="ob-row">
+                <Avatar name={me.name} size={44} you />
+                <div>
+                  <div className="ob-row-title">{me.name}</div>
+                  <div className="ob-row-meta">{JOB_LABEL[me.job]}</div>
+                </div>
+                <span className="ob-pill">You</span>
               </div>
-              <span className="ob-pill">You</span>
-            </div>
-          </form>
+            </form>
+          </SetupList>
         </>
       ) : pick ? (
         <>
           <StepTitle title="Which one is you?" lede="Setup was started on another device. Tap your name to carry on here." />
-          <div className="ob-list">
-            {list.map((p) => (
-              <button key={p.id} type="button" className="ob-row" style={{ border: 0, borderBottom: "1px solid var(--line)", background: "none", font: "inherit", textAlign: "left", cursor: "pointer" }} onClick={() => choose(p)}>
-                <Avatar name={p.name} size={44} />
-                <div>
-                  <div className="ob-row-title">{p.name}</div>
-                  <div className="ob-row-meta">{JOB_LABEL[p.job]}</div>
-                </div>
-                <span />
-              </button>
-            ))}
-          </div>
+          <SetupList title="People">
+            <div className="ob-list">
+              {list.map((p) => (
+                <button key={p.id} type="button" className="ob-row" onClick={() => choose(p)}>
+                  <Avatar name={p.name} size={44} />
+                  <div>
+                    <div className="ob-row-title">{p.name}</div>
+                    <div className="ob-row-meta">{JOB_LABEL[p.job]}</div>
+                  </div>
+                  <span />
+                </button>
+              ))}
+            </div>
+          </SetupList>
         </>
       ) : (
         <>
@@ -317,26 +349,30 @@ function TeamStep({ frame, next }: Nav) {
     <OnboardingFrame {...frame} stage={<TeamStage people={people} />} stageCaption="Everyone taps their name on their own device. No passwords." footer={<Cta onClick={next}>{others.length ? "Continue" : "Skip for now"}</Cta>}>
       <StepTitle title="Who else works here?" lede="Add the people at the dock and in accounting. You can add more later." />
       {others.length ? (
-        <div className="ob-list" role="list" aria-label="Team">
-          {others.map((p) => (
-            <div key={p.id} className="ob-row" role="listitem">
-              <Avatar name={p.name} size={40} />
-              <div>
-                <div className="ob-row-title">{p.name}</div>
-                <div className="ob-row-meta">{JOB_LABEL[p.job]}</div>
+        <SetupList title="Team">
+          <div className="ob-list" role="list" aria-label="Team">
+            {others.map((p) => (
+              <div key={p.id} className="ob-row" role="listitem">
+                <Avatar name={p.name} size={44} />
+                <div>
+                  <div className="ob-row-title">{p.name}</div>
+                  <div className="ob-row-meta">{JOB_LABEL[p.job]}</div>
+                </div>
+                <span />
               </div>
-              <span />
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </SetupList>
       ) : null}
-      <form className="ob-add" onSubmit={add}>
-        <TextInput label="Name" size="md" placeholder="Full name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
-        <Chips label="Role" value={job} onChange={setJob} options={ROLE_OPTIONS} />
-        <Button type="submit" variant="default" size="md" leftSection={<IconPlus size={18} />} disabled={!name.trim()} loading={busy}>
-          Add {name.trim() || "a person"}
-        </Button>
-      </form>
+      <SetupAdd title="Add a person">
+        <form className="ob-add" onSubmit={add}>
+          <TextInput label="Name" size="md" placeholder="Full name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
+          <Chips label="Role" value={job} onChange={setJob} options={ROLE_OPTIONS} />
+          <Button type="submit" variant="default" size="md" leftSection={<IconPlus size={18} />} disabled={!name.trim()} loading={busy}>
+            Add {name.trim() || "a person"}
+          </Button>
+        </form>
+      </SetupAdd>
     </OnboardingFrame>
   );
 }
@@ -455,32 +491,36 @@ function WarehouseStep({ frame, next }: Nav) {
     >
       <StepTitle title="Where do you keep stock?" lede={first ? "We've suggested your main warehouse. Rename it if you like; you can add more later." : "Add another place you keep stock, or carry on."} />
       {list.length ? (
-        <div className="ob-list">
-          {list.map((w) => (
-            <div key={w.id} className="ob-row">
-              <span className="ob-feature-icon">
-                <IconBuildingWarehouse size={20} />
-              </span>
-              <div>
-                <div className="ob-row-title">{w.name}</div>
-                <div className="ob-row-meta">{w.code}</div>
+        <SetupList title="Warehouses">
+          <div className="ob-list">
+            {list.map((w) => (
+              <div key={w.id} className="ob-row">
+                <span className="ob-feature-icon">
+                  <IconBuildingWarehouse size={20} />
+                </span>
+                <div>
+                  <div className="ob-row-title">{w.name}</div>
+                  <div className="ob-row-meta">{w.code}</div>
+                </div>
+                {w.isSample ? <span className="ob-pill">Sample</span> : <span />}
               </div>
-              {w.isSample ? <span className="ob-pill">Sample</span> : <span />}
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </SetupList>
       ) : null}
       {first ? (
         <form id="warehouse-form" className="ob-fields" onSubmit={save}>
           {fields}
         </form>
       ) : adding ? (
-        <form className="ob-add" onSubmit={save}>
-          {fields}
-          <Button type="submit" variant="default" size="md" leftSection={<IconPlus size={18} />} disabled={!form.code || !form.name} loading={busy}>
-            Add warehouse
-          </Button>
-        </form>
+        <SetupAdd title="Add a warehouse">
+          <form className="ob-add" onSubmit={save}>
+            {fields}
+            <Button type="submit" variant="default" size="md" leftSection={<IconPlus size={18} />} disabled={!form.code || !form.name} loading={busy}>
+              Add warehouse
+            </Button>
+          </form>
+        </SetupAdd>
       ) : (
         <Button variant="subtle" mt="md" leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>
           Add another warehouse
@@ -520,41 +560,49 @@ function VendorsStep({ frame, next }: Nav) {
     }
   };
   const shown = form.name.trim() ? [...list, { name: form.name.trim(), kind: form.kind, paymentTermsDays: form.paymentTermsDays }] : list;
+  const groups = [
+    { title: "Suppliers", rows: list.filter((vendor) => vendor.kind !== "CARRIER") },
+    { title: "Carriers", rows: list.filter((vendor) => vendor.kind === "CARRIER") },
+  ];
   return (
     <OnboardingFrame {...frame} stage={<VendorsStage vendors={shown} />} stageCaption="Payment terms set each bill's due date." footer={<Cta onClick={next}>{list.length ? "Continue" : "Skip for now"}</Cta>}>
       <StepTitle title="Who do you buy from?" lede="Suppliers you buy stock from, and carriers who bill you for freight." />
-      {list.length ? (
-        <div className="ob-list">
-          {list.map((v) => (
-            <div key={v.id} className="ob-row">
-              <span className="ob-feature-icon">{v.kind === "CARRIER" ? <IconTruck size={20} /> : <IconBuildingWarehouse size={20} />}</span>
-              <div>
-                <div className="ob-row-title">{v.name}</div>
-                <div className="ob-row-meta">
-                  {v.kind === "CARRIER" ? "Carrier" : "Supplier"} · Net {v.paymentTermsDays}
+      {groups.map((group) => group.rows.length ? (
+        <SetupList key={group.title} title={group.title}>
+          <div className="ob-list">
+            {group.rows.map((v) => (
+              <div key={v.id} className="ob-row">
+                <span className="ob-feature-icon">{v.kind === "CARRIER" ? <IconTruck size={20} /> : <IconBuildingWarehouse size={20} />}</span>
+                <div>
+                  <div className="ob-row-title">{v.name}</div>
+                  <div className="ob-row-meta">
+                    {v.kind === "CARRIER" ? "Carrier" : "Supplier"} · Net {v.paymentTermsDays}
+                  </div>
                 </div>
+                {v.isSample ? <span className="ob-pill">Sample</span> : <span />}
               </div>
-              {v.isSample ? <span className="ob-pill">Sample</span> : <span />}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {importing ? (
-        <div className="ob-add">
-          <CsvImport kind="vendors" columns="name, kind, email, phone, terms_days" example={"name,kind,email,terms_days\nAcme Robotics,SUPPLIER,ap@acme.example,30\nFastFreight,CARRIER,billing@fastfreight.example,15"} onDone={() => vendors.refetch()} />
-        </div>
-      ) : (
-        <form className="ob-add" onSubmit={add}>
-          <TextInput label="Vendor name" size="md" placeholder="Acme Robotics" value={form.name} onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} />
-          <Chips label="Kind of vendor" row value={form.kind} onChange={(kind) => setForm({ ...form, kind })} options={[{ value: "SUPPLIER", label: "Supplier" }, { value: "CARRIER", label: "Freight carrier" }]} />
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.7fr) minmax(0, 1.3fr)", gap: 12 }}>
-            <NumberInput label="Pays in (days)" size="md" min={0} max={365} value={form.paymentTermsDays} onChange={(v) => setForm({ ...form, paymentTermsDays: Number(v) || 0 })} />
-            <TextInput label="Email" size="md" placeholder="Optional" value={form.email} onChange={(e) => setForm({ ...form, email: e.currentTarget.value })} />
+            ))}
           </div>
-          <Button type="submit" variant="default" size="md" leftSection={<IconPlus size={18} />} disabled={!form.name.trim()} loading={busy}>
-            Add {form.name.trim() || "vendor"}
-          </Button>
-        </form>
+        </SetupList>
+      ) : null)}
+      {importing ? (
+        <SetupAdd title="Import vendors">
+          <CsvImport kind="vendors" columns="name, kind, email, phone, terms_days" example={"name,kind,email,terms_days\nAcme Robotics,SUPPLIER,ap@acme.example,30\nFastFreight,CARRIER,billing@fastfreight.example,15"} onDone={() => vendors.refetch()} />
+        </SetupAdd>
+      ) : (
+        <SetupAdd title="Add a vendor">
+          <form className="ob-add" onSubmit={add}>
+            <TextInput label="Vendor name" size="md" placeholder="Acme Robotics" value={form.name} onChange={(e) => setForm({ ...form, name: e.currentTarget.value })} />
+            <Chips label="Kind of vendor" row value={form.kind} onChange={(kind) => setForm({ ...form, kind })} options={[{ value: "SUPPLIER", label: "Supplier" }, { value: "CARRIER", label: "Freight carrier" }]} />
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.7fr) minmax(0, 1.3fr)", gap: 12 }}>
+              <NumberInput label="Pays in (days)" size="md" min={0} max={365} value={form.paymentTermsDays} onChange={(v) => setForm({ ...form, paymentTermsDays: Number(v) || 0 })} />
+              <TextInput label="Email" size="md" placeholder="Optional" value={form.email} onChange={(e) => setForm({ ...form, email: e.currentTarget.value })} />
+            </div>
+            <Button type="submit" variant="default" size="md" leftSection={<IconPlus size={18} />} disabled={!form.name.trim()} loading={busy}>
+              Add {form.name.trim() || "vendor"}
+            </Button>
+          </form>
+        </SetupAdd>
       )}
       <ImportToggle open={importing} onToggle={() => setImporting(!importing)} />
     </OnboardingFrame>
@@ -594,24 +642,30 @@ function ItemsStep({ frame, next }: Nav) {
       footer={<Cta onClick={next}>{list.length ? "Continue" : "Skip for now"}</Cta>}
     >
       <StepTitle title="What do you stock?" lede="Add the items you buy. Serial-tracked items ask for a serial on each unit at the dock." />
-      {list.length ? (
-        <div className="ob-list">
-          {list.map((i) => (
-            <div key={i.id} className="ob-row">
-              <span className="ob-code" style={{ fontWeight: 600, color: "var(--text-strong)" }}>
-                {i.sku}
-              </span>
-              <div className="ob-row-meta">{i.name}</div>
-              {i.trackingMode === "SERIAL" ? <span className="ob-pill">Serial</span> : <span />}
-            </div>
-          ))}
-        </div>
-      ) : null}
+      {[
+        { title: "Counted by quantity", rows: list.filter((item) => item.trackingMode !== "SERIAL") },
+        { title: "Serial per unit", rows: list.filter((item) => item.trackingMode === "SERIAL") },
+      ].map((group) => group.rows.length ? (
+        <SetupList key={group.title} title={group.title}>
+          <div className="ob-list">
+            {group.rows.map((i) => (
+              <div key={i.id} className="ob-row">
+                <span className="ob-code" style={{ fontWeight: 600, color: "var(--text-strong)" }}>
+                  {i.sku}
+                </span>
+                <div className="ob-row-meta">{i.name}</div>
+                {i.trackingMode === "SERIAL" ? <span className="ob-pill">Serial</span> : <span />}
+              </div>
+            ))}
+          </div>
+        </SetupList>
+      ) : null)}
       {importing ? (
-        <div className="ob-add">
+        <SetupAdd title="Import items">
           <CsvImport kind="items" columns="sku, name, brand, category, barcode, pack_qty, tracking (SERIAL), vendor, vendor_sku, cost" example={`sku,name,barcode,tracking,vendor,vendor_sku,cost\nGRIP-01,Gripper arm,036000291452,,${vendorName},GA-1,129.00`} onDone={() => items.refetch()} />
-        </div>
+        </SetupAdd>
       ) : (
+        <SetupAdd title="Add an item">
         <form className="ob-add" onSubmit={add}>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
             <TextInput label="SKU" size="md" placeholder="GRIP-01" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.currentTarget.value })} />
@@ -624,6 +678,7 @@ function ItemsStep({ frame, next }: Nav) {
             Add {form.sku || "item"}
           </Button>
         </form>
+        </SetupAdd>
       )}
       <ImportToggle open={importing} onToggle={() => setImporting(!importing)} />
     </OnboardingFrame>
@@ -677,14 +732,16 @@ function OpeningStep({ frame, next, setup, refresh }: Nav) {
     >
       <StepTitle title="Anything already on the shelves?" lede={posted ? `Opening stock is posted for ${plural(setup.counts.stocked, "item location")}.` : "Enter what you have now and what it cost. Brand new with nothing in stock? Skip this."} />
       {lines.map((line, i) => (
-        <div key={i} className="ob-add">
-          <Select label="Item" size="md" searchable data={counted.map((it) => ({ value: String(it.id), label: `${it.sku} · ${it.name}` }))} value={line.itemId} onChange={(v) => update(i, { itemId: v })} />
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr)", gap: 12 }}>
-            <Select label="Warehouse" size="md" data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.code }))} value={line.warehouseId} onChange={(v) => update(i, { warehouseId: v })} />
-            <NumberInput label="Units" size="md" min={1} value={line.qty} onChange={(v) => update(i, { qty: Number(v) || 1 })} />
-            <NumberInput label="Unit cost" size="md" prefix="$" min={0} decimalScale={2} value={line.cost} onChange={(v) => update(i, { cost: Number(v) || 0 })} />
+        <SetupAdd key={i} title={`Line ${i + 1}`}>
+          <div className="ob-add">
+            <Select label="Item" size="md" searchable data={counted.map((it) => ({ value: String(it.id), label: `${it.sku} · ${it.name}` }))} value={line.itemId} onChange={(v) => update(i, { itemId: v })} />
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr)", gap: 12 }}>
+              <Select label="Warehouse" size="md" data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.code }))} value={line.warehouseId} onChange={(v) => update(i, { warehouseId: v })} />
+              <NumberInput label="Units" size="md" min={1} value={line.qty} onChange={(v) => update(i, { qty: Number(v) || 1 })} />
+              <NumberInput label="Unit cost" size="md" prefix="$" min={0} decimalScale={2} value={line.cost} onChange={(v) => update(i, { cost: Number(v) || 0 })} />
+            </div>
           </div>
-        </div>
+        </SetupAdd>
       ))}
       {counted.length ? (
         <Button variant="subtle" mt="md" leftSection={<IconPlus size={18} />} onClick={addLine}>
@@ -751,11 +808,13 @@ function DoneStep({ frame, setup, refresh }: Nav) {
         {receipt}
       </div>
       <StepTitle title={me ? `You're all set, ${me.name.split(/\s+/)[0]}.` : "You're all set."} lede={sample ? "Try your first delivery, start to finish:" : "Here's your first delivery:"} />
-      <ol className="ob-steps">
-        {steps.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
+      <Card title="Next">
+        <ol className="ob-steps">
+          {steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      </Card>
     </OnboardingFrame>
   );
 }

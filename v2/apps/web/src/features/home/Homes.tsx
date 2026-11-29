@@ -1,22 +1,35 @@
-import { Button, Group, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Button, Stack, Text } from "@mantine/core";
+import type { AgingBucket, Overview, OverviewPeriod, OverviewWindow } from "@pi/domain";
 import { useQuery } from "@tanstack/react-query";
-import { IconAlertTriangle, IconBarcode, IconCircleCheck, IconFileInvoice, IconPlus, IconTruckDelivery } from "@tabler/icons-react";
-import type { ReactNode } from "react";
+import {
+  IconAlertTriangle, IconArrowBackUp, IconArrowRight, IconBarcode, IconCalendarDue,
+  IconCircleCheck, IconClipboardList, IconFileInvoice, IconPlus, IconPrinter, IconTruckDelivery,
+} from "@tabler/icons-react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { GuidedPath } from "./GuidedPath";
-import { AskHelp } from "./AskHelp";
-import { TactileButton } from "../../components/kitchen/TactileButton";
+import { AlertBanner, Card, HeroCard, KpiCard } from "../../components/Card";
+import { LineChart, Sparkline } from "../../components/Charts";
+import { useFormLink } from "../../components/FormSheet";
+import { COMPARISON, PeriodSelect } from "../../components/PeriodSelect";
 import { Ruled, RuledRow } from "../../components/Ruled";
-import { Loading, Money, PageHeader, plural, Problem, Stat, usd } from "../../components/ui";
+import { SegmentBar, type Segment } from "../../components/SegmentBar";
+import { StatusPill } from "../../components/StatusPill";
+import { formatDate, Loading, PageHeader, plural, Problem, usd } from "../../components/ui";
 import { get } from "../../lib/api";
 import { useProfile } from "../../lib/profile";
 import type { Bill, Home, PurchaseOrder, Setup } from "../../lib/types";
+import { AskHelp } from "./AskHelp";
+import { GuidedPath } from "./GuidedPath";
 
 const practiced = () => { try { return localStorage.getItem("pi.practiced") === "1"; } catch { return false; } };
 const useHome = () => useQuery({ queryKey: ["home"], queryFn: () => get<Home>("/home"), refetchInterval: 30_000 });
 const useOrders = () => useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
 const useBills = () => useQuery({ queryKey: ["bills"], queryFn: () => get<Bill[]>("/bills"), refetchInterval: 30_000 });
+const useOverview = (period: OverviewPeriod) => useQuery({ queryKey: ["overview", period], queryFn: () => get<Overview>(`/overview?period=${period}`), refetchInterval: 30_000 });
 const unpaidBills = "/bills?tab=unpaid";
+const unpaidInvoices = "/sales/invoices?tab=unpaid";
+const journal = "/reports?tab=journal";
+const booksReport = "/reports?tab=books";
 
 const SUBTITLE = { CLERK: "Receive deliveries and count stock.", ACCOUNTING: "Review bills and keep payables current.", ADMIN: "Where the business stands today." } as const;
 function Greeting({ action }: { action?: ReactNode }) {
@@ -32,166 +45,242 @@ export function HomePage() {
   return <ClerkHome />;
 }
 
+const CLERK_ACTIONS = [
+  { label: "Receive", to: "/receive", icon: IconBarcode },
+  { label: "Stock count", to: "/stocktake", icon: IconClipboardList },
+  { label: "Print label", to: "/labels", icon: IconPrinter },
+  { label: "Returns", to: "/sales/returns", icon: IconArrowBackUp },
+];
+
 function ClerkHome() {
   const { profile } = useProfile();
-  const name = profile?.name.split(" ")[0] ?? "";
   const home = useHome();
   const sessions = useQuery({ queryKey: ["sessions", "SUBMITTED"], queryFn: () => get<unknown[]>("/scan-sessions?status=SUBMITTED") });
   const expected = useQuery({ queryKey: ["expected", "all"], queryFn: () => get<{ id: number; number: string; vendor: { name: string } | null; lines: { outstanding: number; item: { name: string } }[] }[]>("/receiving/expected") });
+  const open = home.data?.clerk.openDeliveries ?? 0;
+  const orders = expected.data ?? [];
   return (
-    <Stack gap="lg">
+    <div className="pi-pilot">
       <Greeting />
-      <GuidedPath name={name} intro="Your job is short: when a truck arrives, scan every box and finish. Accounting handles prices and bills from what you scanned." steps={[
-        { label: "Try a practice scan", why: "Point the camera at any barcode. Nothing is saved.", to: "/receive/practice", done: practiced(), cta: "Practice" },
-        { label: "Receive your first delivery", why: "Choose the warehouse and the order, scan each box, check the count, finish.", to: "/receive", done: (sessions.data?.length ?? 0) > 0, cta: "Receive a delivery" },
-      ]} />
-      <TactileButton to="/receive" size="xl" fullWidth>
-        <IconBarcode size={30} aria-hidden="true" />
-        Receive a delivery
-      </TactileButton>
-      {home.data?.clerk.openDeliveries ? (
-        <Group gap="xs" wrap="nowrap" role="status">
-          <IconTruckDelivery size={18} aria-hidden="true" />
-          <Text size="sm">A delivery is still open on {home.data.clerk.openDeliveries === 1 ? "a phone" : `${home.data.clerk.openDeliveries} phones`}. Tap Receive to carry on.</Text>
-        </Group>
-      ) : null}
-      <Stack gap="xs">
-        <Text fw={600}>Expected deliveries</Text>
-        {expected.error ? <Problem error={expected.error} retry={() => expected.refetch()} /> : null}
-        <Ruled label="Expected deliveries" empty={expected.error ? "" : "Nothing on order right now. Surprise deliveries are fine — just scan them."}>
-          {(expected.data ?? []).slice(0, 8).map((po) => (
-            <RuledRow key={po.id} to={`/receive?po=${po.id}`} title={po.vendor?.name ?? "Vendor not set"} meta={`${po.number} · ${po.lines.map((l) => `${l.outstanding} × ${l.item.name}`).join(", ")}`} />
-          ))}
-          {(expected.data?.length ?? 0) > 8 ? <RuledRow key="more" to="/reports?tab=toReceive" title={`and ${expected.data!.length - 8} more`} /> : null}
-        </Ruled>
+      <Stack gap="md">
+        <Card title="Quick actions">
+          <div className="pi-quick-actions">
+            {CLERK_ACTIONS.map(({ label, to, icon: Icon }) => (
+              <Link key={to} to={to} aria-label={to === "/receive" ? "Receive a delivery" : undefined}>
+                <span><Icon size={23} stroke={1.75} aria-hidden="true" /></span>
+                <b>{label}</b>
+                <IconArrowRight size={17} aria-hidden="true" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+        <Card title="Work waiting" action={<Link className="pi-card-link" to="/reports?tab=toReceive">View orders <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+          {home.error ? <Problem error={home.error} retry={() => home.refetch()} /> : null}
+          {open > 0 ? (
+            <AlertBanner action={<Link className="pi-card-link" to="/receive">Resume</Link>}>
+              {plural(open, "delivery", "deliveries")} in progress
+            </AlertBanner>
+          ) : null}
+          <h3 className="pi-subheading">Expected deliveries</h3>
+          {expected.error ? <Problem error={expected.error} retry={() => expected.refetch()} /> : expected.data ? (
+            <Ruled label="Expected deliveries" empty="Nothing on order right now. Surprise deliveries are fine — just scan them.">
+              {orders.slice(0, 8).map((po) => (
+                <RuledRow key={po.id} to={`/receive?po=${po.id}`} title={po.vendor?.name ?? "Vendor not set"}
+                  meta={`${po.number} · ${po.lines.map((line) => `${line.outstanding} × ${line.item.name}`).join(", ")}`}
+                  aside={<IconArrowRight size={16} aria-hidden="true" />} />
+              ))}
+            </Ruled>
+          ) : <Loading />}
+        </Card>
+        <GuidedPath name={profile?.name.split(" ")[0] ?? ""} intro="When a truck arrives, scan every box and finish. Accounting handles prices and bills from what you scanned." steps={[
+          { label: "Try a practice scan", why: "Point the camera at any barcode. Nothing is saved.", to: "/receive/practice", done: practiced(), cta: "Practice" },
+          { label: "Receive your first delivery", why: "Choose the warehouse and the order, scan each box, check the count, finish.", to: "/receive", done: (sessions.data?.length ?? 0) > 0, cta: "Receive a delivery" },
+        ]} />
+        <AskHelp />
       </Stack>
-      <AskHelp />
-    </Stack>
+    </div>
+  );
+}
+
+const BUCKETS: [AgingBucket, Omit<Segment, "value">][] = [
+  ["current", { label: "Current", tone: "lime" }],
+  ["1-30", { label: "1–30 days", tone: "ink", tint: true }],
+  ["31-60", { label: "31–60 days", tone: "ink" }],
+  ["61-90", { label: "61–90 days", tone: "orange", tint: true }],
+  ["90+", { label: "90+ days", tone: "orange" }],
+];
+const agingSegments = (values: OverviewWindow["apAging"]) => BUCKETS.map(([key, style]) => ({ ...style, value: values[key] }));
+
+function AgingCard({ current, receivables = false }: { current: OverviewWindow; receivables?: boolean }) {
+  return (
+    <Card title="Aging" subtitle="Open balances by days past due" className="pi-aging">
+      <div>
+        <SegmentBar label={`Payables · ${usd(current.overduePayableCents)} overdue`} segments={agingSegments(current.apAging)} />
+        {receivables ? <SegmentBar label={`Receivables · ${usd(current.overdueReceivableCents)} overdue`} segments={agingSegments(current.arAging)} /> : null}
+      </div>
+    </Card>
+  );
+}
+
+function DueCard({ bills }: { bills: Overview["dueThisWeek"] }) {
+  return (
+    <Card title="Due this week" action={<Link className="pi-card-link" to={unpaidBills}>View unpaid <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+      {bills.length ? (
+        <div className="pi-due">
+          {bills.map((bill) => (
+            <Link key={bill.id} to={`/bills/${bill.id}?tab=unpaid`}>
+              <IconCalendarDue size={19} aria-hidden="true" />
+              <span><b>{bill.vendor ?? bill.number}</b><small>{bill.vendor ? `${bill.number} · ` : ""}{formatDate(bill.dueDate)}</small></span>
+              <b>{usd(bill.openCents)}</b>
+            </Link>
+          ))}
+        </div>
+      ) : <Text size="sm" c="dimmed">No open bills due in the next 7 days.</Text>}
+    </Card>
+  );
+}
+
+function WorkCard({ accounting, trailing }: { accounting: Home["accounting"]; trailing?: ReactNode }) {
+  return (
+    <Card title="Work waiting">
+      <Ruled label="Work waiting">
+        <RuledRow title="Bills to review" to="/bills?tab=review" aside={accounting.draftBills} />
+        <RuledRow title="Unknown items" to="/bills?tab=unknown" aside={accounting.unknownItems} />
+        <RuledRow title="Units awaiting a bill" to="/reports?tab=held" aside={accounting.heldUnits} />
+        {trailing}
+      </Ruled>
+    </Card>
   );
 }
 
 function AccountingHome() {
   const { profile } = useProfile();
-  const name = profile?.name.split(" ")[0] ?? "";
   const home = useHome();
   const bills = useBills();
-  if (home.error) return <Problem error={home.error} retry={() => home.refetch()} />;
-  if (!home.data) return <Loading />;
-  const a = home.data.accounting;
-  const drafts = (bills.data ?? []).filter((b) => b.status === "DRAFT");
-  const posted = (bills.data ?? []).filter((b) => b.status === "POSTED");
+  const overview = useOverview("30d");
+  const drafts = (bills.data ?? []).filter((bill) => bill.status === "DRAFT");
+  const posted = (bills.data ?? []).filter((bill) => bill.status === "POSTED");
+  const a = home.data?.accounting;
   return (
-    <Stack gap="lg">
-      <Greeting />
-      <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="lg">
-        <Stat label="Bills to review" value={a.draftBills} />
-        <Stat label="Units awaiting a bill" value={a.heldUnits} hint={a.heldUnits ? "Counted at the dock, not yet sellable" : undefined} />
-        <Stat label="Unknown items" value={a.unknownItems} />
-        <Link className="stat-link" to={unpaidBills}><Stat label={a.payableCents < 0 ? "Vendors owe us" : "We owe"} value={usd(Math.abs(a.payableCents))} /></Link>
-        <Link className="stat-link" to={unpaidBills}><Stat label="Due in 7 days" value={usd(a.dueThisWeekCents)} /></Link>
-        <Link className="stat-link" to={unpaidBills}><Stat label="Overdue" value={usd(a.overdueCents)} /></Link>
-      </SimpleGrid>
-      {drafts.length > 0 ? (
-        <Button component={Link} to={`/bills/${drafts[0]!.id}`} size="lg" leftSection={<IconFileInvoice />}>
-          Review the next bill ({drafts[0]!.number})
-        </Button>
-      ) : (
-        <Group gap="xs">
-          <IconCircleCheck color="var(--ok-fg)" aria-hidden="true" />
-          <Text>Nothing needs you right now.{a.dueThisWeekCents > 0 ? " Bills are due this week." : ""}</Text>
-          {a.dueThisWeekCents > 0 ? <Button component={Link} to={unpaidBills} variant="light" size="compact-md">Open unpaid bills</Button> : null}
-        </Group>
-      )}
-      <GuidedPath name={name} intro="You turn what the dock counted into stock and money: review each draft bill, post it, then pay it when it is due." steps={[
-        { label: "Review and post your first bill", why: "A draft bill appears when the dock scans a delivery. Check the invoice number, prices and freight, then hold to post. The waiting units become stock at landed cost.", to: drafts[0] ? `/bills/${drafts[0].id}` : "/bills", done: posted.some((b) => b.kind === "INVENTORY"), cta: drafts[0] ? "Open the draft" : "Open bills" },
-        { label: "Add a freight bill", why: "A carrier's invoice spreads its cost over the units it carried.", to: "/bills/freight/new", done: posted.some((b) => b.kind !== "INVENTORY"), cta: "New freight bill" },
-        { label: "Pay a bill", why: "Open a posted bill and record a full or part payment.", to: unpaidBills, done: posted.some((b) => b.paidCents > 0), cta: "Open unpaid bills" },
-      ]} />
-      <AskHelp />
-    </Stack>
+    <div className="pi-pilot">
+      <Greeting action={drafts[0] ? <Button component={Link} to={`/bills/${drafts[0].id}`} leftSection={<IconFileInvoice size={18} aria-hidden="true" />}>Review next bill</Button> : null} />
+      <Stack gap="md">
+        {home.error ? <Problem error={home.error} retry={() => home.refetch()} /> : null}
+        {overview.error ? <Problem error={overview.error} retry={() => overview.refetch()} /> : !overview.data ? <Loading /> : (
+          <>
+            <div className="pi-kpis">
+              <KpiCard label={overview.data.current.payableCents < 0 ? "Vendors owe us" : "We owe"} value={usd(Math.abs(overview.data.current.payableCents))} to={unpaidBills}
+                delta={{ current: overview.data.current.payableCents, previous: overview.data.previous.payableCents, comparison: COMPARISON["30d"], lowerIsBetter: true }} />
+              <KpiCard label="Overdue" value={usd(overview.data.current.overduePayableCents)} to={unpaidBills}
+                tone={overview.data.current.overduePayableCents ? "warn" : undefined}
+                delta={{ current: overview.data.current.overduePayableCents, previous: overview.data.previous.overduePayableCents, comparison: COMPARISON["30d"], lowerIsBetter: true }} />
+              <KpiCard label="Due in 7 days" value={usd(overview.data.dueThisWeek.reduce((total, bill) => total + bill.openCents, 0))} to={unpaidBills} />
+            </div>
+            <DueCard bills={overview.data.dueThisWeek} />
+            <AgingCard current={overview.data.current} />
+          </>
+        )}
+        {a ? <WorkCard accounting={a} /> : null}
+        <GuidedPath name={profile?.name.split(" ")[0] ?? ""} intro="You turn what the dock counted into stock and money: review each draft bill, post it, then pay it when it is due." steps={[
+          { label: "Review and post your first bill", why: "A draft bill appears when the dock scans a delivery. Check the invoice number, prices and freight, then hold to post. The waiting units become stock at landed cost.", to: drafts[0] ? `/bills/${drafts[0].id}` : "/bills", done: posted.some((b) => b.kind === "INVENTORY"), cta: drafts[0] ? "Open the draft" : "Open bills" },
+          { label: "Add a freight bill", why: "A carrier's invoice spreads its cost over the units it carried.", to: "/bills/freight/new", done: posted.some((b) => b.kind !== "INVENTORY"), cta: "New freight bill" },
+          { label: "Pay a bill", why: "Open a posted bill and record a full or part payment.", to: unpaidBills, done: posted.some((b) => b.paidCents > 0), cta: "Open unpaid bills" },
+        ]} />
+        <AskHelp />
+      </Stack>
+    </div>
   );
 }
 
 function AdminHome() {
   const { profile } = useProfile();
-  const name = profile?.name.split(" ")[0] ?? "";
-  const reorder = useQuery({ queryKey: ["reorder-count"], queryFn: () => get<{ rows: unknown[] }>("/reports/reorder"), retry: false });
+  const formLink = useFormLink();
+  const [period, setPeriod] = useState<OverviewPeriod>("30d");
+  const overview = useOverview(period);
   const home = useHome();
   const orders = useOrders();
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
   const bills = useBills();
-  if (home.error) return <Problem error={home.error} retry={() => home.refetch()} />;
-  if (!home.data) return <Loading />;
-  const books = home.data.admin;
-  const acct = home.data.accounting;
-  const openOrders = (orders.data ?? []).filter((o) => o.lifecycle === "OPEN" && o.receivingStatus !== "RECEIVED").length;
+  const reorder = useQuery({ queryKey: ["reorder-count"], queryFn: () => get<{ rows: unknown[] }>("/reports/reorder"), retry: false });
+  const data = overview.data;
+  const currentNet = data ? data.current.receivableCents - data.current.payableCents : 0;
+  const previousNet = data ? data.previous.receivableCents - data.previous.payableCents : 0;
+  const delta = (current: number, previous: number, lowerIsBetter?: boolean) => ({ current, previous, comparison: COMPARISON[period], lowerIsBetter });
   const reorderCount = reorder.data?.rows.length ?? 0;
-  // What needs a person comes first, worst first: broken books, late money, then work waiting.
-  const attention = [
-    !books.booksSound ? <RuledRow key="b" to="/reports?tab=books" title={<Flag>The books need a look</Flag>} meta={books.problems[0]} /> : null,
-    acct.overdueCents > 0 ? <RuledRow key="o" to={unpaidBills} title={<Flag>Bills are overdue</Flag>} meta="Open unpaid bills to review and record payments" aside={<span className="fig fig-warn"><Money cents={acct.overdueCents} /></span>} /> : null,
-    acct.draftBills > 0 ? <RuledRow key="d" to="/bills" title={`${plural(acct.draftBills, "bill")} to review`} meta="Drafts from the dock are waiting for accounting" /> : null,
-    acct.heldUnits > 0 ? <RuledRow key="h" to="/reports?tab=held" title={`${plural(acct.heldUnits, "unit")} awaiting a bill`} meta="Counted at the dock, not yet sellable" /> : null,
-    reorderCount > 0 ? <RuledRow key="r" to="/reports?tab=reorder" title={`${plural(reorderCount, "item")} at or under the reorder minimum`} meta="Open the Reorder report" /> : null,
-  ];
   return (
-    <Stack gap="xl">
-      <Greeting action={<Button component={Link} to="/orders/new" leftSection={<IconPlus size={18} aria-hidden="true" />}>New purchase order</Button>} />
-      <div className="home-grid">
-        <div className="home-main">
-          <section aria-labelledby="home-attention">
-            <h2 className="section-label" id="home-attention">Needs attention</h2>
-            <Ruled label="Needs attention" empty="Nothing needs you right now.">{attention}</Ruled>
-          </section>
-          <section aria-labelledby="home-money">
-            <h2 className="section-label" id="home-money">Money</h2>
-            <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="lg" verticalSpacing="lg">
-              <Link className="stat-link" to={unpaidBills}><Stat label={acct.payableCents < 0 ? "Vendors owe us" : "We owe"} value={<Money cents={Math.abs(acct.payableCents)} />} /></Link>
-              <Link className="stat-link" to={unpaidBills}><Stat label="Overdue" value={<Money cents={acct.overdueCents} />} tone={acct.overdueCents > 0 ? "warn" : undefined} /></Link>
-              <Link className="stat-link" to={unpaidBills}><Stat label="Due in 7 days" value={<Money cents={acct.dueThisWeekCents} />} /></Link>
-            </SimpleGrid>
-          </section>
-          <section aria-labelledby="home-work">
-            <h2 className="section-label" id="home-work">Work in hand</h2>
-            <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="lg" verticalSpacing="lg">
-              <Stat label="Open orders" value={openOrders} />
-              <Stat label="Bills to review" value={acct.draftBills} />
-              <Stat label="Units awaiting a bill" value={acct.heldUnits} />
-            </SimpleGrid>
-          </section>
-        </div>
-        <aside className="home-aside" aria-label="Books and help">
-          {books.booksSound ? (
-            <section aria-labelledby="home-books">
-              <h2 className="section-label" id="home-books">Books</h2>
-              <Link to="/reports?tab=books" className="books-ok">
-                <IconCircleCheck size={20} color="var(--ok-fg)" aria-hidden="true" />
-                <span>
-                  <b>The books are sound</b>
-                  <span>Trial balance balances; stock value, inbound and payables agree with the ledger.</span>
-                </span>
-              </Link>
-            </section>
+    <div className="pi-pilot">
+      <Greeting action={<Button component={Link} to="/orders/new" variant="default" leftSection={<IconPlus size={18} aria-hidden="true" />}>New purchase order</Button>} />
+      <div className="pi-dashboard">
+        <Stack gap="md" className="pi-dashboard-main">
+          {data ? (
+            <>
+              <HeroCard label="Net position" subtitle="Receivables less payables" value={usd(currentNet)}
+                delta={delta(currentNet, previousNet)}
+                sparkline={<Sparkline values={data.current.series.map(({ netPositionCents }) => netPositionCents)} />}
+                actions={[
+                  <Button component={Link} to="/receive" className="pi-hero-primary" leftSection={<IconBarcode size={17} aria-hidden="true" />}>Receive</Button>,
+                  <Button component={Link} {...formLink("/bills/freight/new")} variant="default" className="pi-hero-secondary"
+                    leftSection={<IconTruckDelivery size={17} aria-hidden="true" />}>Freight bill</Button>,
+                ]} />
+              <div className="pi-kpis">
+                <KpiCard label="We owe" value={usd(data.current.payableCents)} to={unpaidBills} delta={delta(data.current.payableCents, data.previous.payableCents, true)} />
+                <KpiCard label="Customers owe" value={usd(data.current.receivableCents)} to={unpaidInvoices} delta={delta(data.current.receivableCents, data.previous.receivableCents)} />
+                <KpiCard label="Inventory value" value={usd(data.current.inventoryCents)} to="/reports?tab=stock" delta={delta(data.current.inventoryCents, data.previous.inventoryCents)} />
+              </div>
+            </>
           ) : null}
-          <AskHelp />
-        </aside>
+          <Card title="Money in vs out" subtitle={data ? `${formatDate(data.current.from)} – ${formatDate(data.current.through)}` : undefined}
+            action={<PeriodSelect value={period} onChange={setPeriod} />}>
+            {overview.error ? <Problem error={overview.error} retry={() => overview.refetch()} /> : data
+              ? <LineChart current={data.current.series} previous={data.previous.series} />
+              : <Loading />}
+          </Card>
+          {data ? <><AgingCard current={data.current} receivables /><DueCard bills={data.dueThisWeek} /></> : null}
+          {home.error ? <Problem error={home.error} retry={() => home.refetch()} /> : home.data ? (
+            <WorkCard accounting={home.data.accounting} trailing={reorderCount > 0
+              ? <RuledRow title="Items at reorder minimum" to="/reports?tab=reorder" aside={reorderCount} />
+              : null} />
+          ) : null}
+        </Stack>
+        <Stack component="aside" aria-label="Activity and books" gap="md" className="pi-dashboard-aside">
+          <Card title="Recent activity" action={<Link className="pi-card-link" to={journal}>View journal <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+            {data ? (
+              <Ruled label="Recent activity" empty="No journal entries yet.">
+                {data.recent.map((entry) => (
+                  <RuledRow key={entry.number} to={`${journal}&journal_q=${encodeURIComponent(entry.number)}`} title={entry.label}
+                    meta={`${entry.memo ?? entry.number} · ${formatDate(entry.date)}`}
+                    aside={<><b>{entry.amountCents > 0 ? "+" : ""}{usd(entry.amountCents)}</b><StatusPill status="POSTED" /></>} />
+                ))}
+              </Ruled>
+            ) : !overview.error ? <Loading /> : null}
+          </Card>
+          {home.data ? <BooksCard books={home.data.admin} /> : null}
+        </Stack>
       </div>
-      <GuidedPath name={name} intro="You set the business up and watch it run. Four steps take you from an empty company to a posted bill." steps={[
-        { label: "Finish setup", why: "Company details, people, warehouses, vendors and items.", to: "/setup", done: setup.data?.company.setupCompletedAt != null, cta: "Continue setup" },
-        { label: "Place a purchase order", why: "An order commits to buy and posts no money. The dock can also create one by scanning a surprise delivery.", to: "/orders/new", done: (orders.data ?? []).some((o) => o.source === "MANUAL"), cta: "New purchase order" },
-        { label: "See a delivery received", why: "On a phone, open Receive, scan the boxes and finish.", to: "/receive", done: (orders.data ?? []).some((o) => o.receivingStatus !== "NOT_RECEIVED"), cta: "Open receiving" },
-        { label: "See a bill posted", why: "Accounting posts the draft bill and the units land in stock at landed cost.", to: "/bills", done: (bills.data ?? []).some((b) => b.status === "POSTED"), cta: "Open bills" },
-      ]} />
-    </Stack>
+      <Stack gap="md" mt="md">
+        <GuidedPath name={profile?.name.split(" ")[0] ?? ""} intro="You set the business up and watch it run. Four steps take you from an empty company to a posted bill." steps={[
+          { label: "Finish setup", why: "Company details, people, warehouses, vendors and items.", to: "/setup", done: setup.data?.company.setupCompletedAt != null, cta: "Continue setup" },
+          { label: "Place a purchase order", why: "An order commits to buy and posts no money. The dock can also create one by scanning a surprise delivery.", to: "/orders/new", done: (orders.data ?? []).some((o) => o.source === "MANUAL"), cta: "New purchase order" },
+          { label: "See a delivery received", why: "On a phone, open Receive, scan the boxes and finish.", to: "/receive", done: (orders.data ?? []).some((o) => o.receivingStatus !== "NOT_RECEIVED"), cta: "Open receiving" },
+          { label: "See a bill posted", why: "Accounting posts the draft bill and the units land in stock at landed cost.", to: "/bills", done: (bills.data ?? []).some((b) => b.status === "POSTED"), cta: "Open bills" },
+        ]} />
+        <AskHelp />
+      </Stack>
+    </div>
   );
 }
 
-/** A row title that is a warning: the icon says so without relying on colour. */
-function Flag({ children }: { children: ReactNode }) {
+function BooksCard({ books }: { books: Home["admin"] }) {
+  const Icon = books.booksSound ? IconCircleCheck : IconAlertTriangle;
   return (
-    <Group gap="xs" wrap="nowrap">
-      <IconAlertTriangle size={20} color="var(--warn-fg)" aria-hidden="true" />
-      <span>{children}</span>
-    </Group>
+    <Card title="Books check" action={<Link className="pi-card-link" to={booksReport}>View report <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+      <div className="pi-books" data-tone={books.booksSound ? "ok" : "warn"}>
+        <Icon size={24} aria-hidden="true" />
+        <div>
+          <b>{books.booksSound ? "The books are sound" : "The books need a look"}</b>
+          <p>{books.booksSound ? "Trial balance, inventory and payables reconcile." : books.problems[0]}</p>
+        </div>
+      </div>
+    </Card>
   );
 }

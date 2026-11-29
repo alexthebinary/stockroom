@@ -1,12 +1,14 @@
 import { formatUsd } from "@pi/domain";
 import { Alert, Button, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertTriangle, IconBan, IconCheck, IconCircleDashed, IconClockHour4 } from "@tabler/icons-react";
+import { IconAlertTriangle } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { usePhone } from "../lib/phone";
 import { isCalendarDay, toInputDate } from "../lib/dates";
+import { usePageActions } from "./nav/pageActions";
+import { StatusPill } from "./StatusPill";
 
 export { toInputDate };
 
@@ -60,6 +62,8 @@ export function Stat({ label, value, signal, hint, tone }: { label: string; valu
 
 export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: ReactNode; action?: ReactNode; back?: { to: string; label: string } }) {
   const phone = usePhone();
+  const pageActions = usePageActions();
+  const docked = pageActions.dock && pageActions.host != null && action != null;
   const marker = useRef<HTMLSpanElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
@@ -87,49 +91,13 @@ export function PageHeader({ title, subtitle, action, back }: { title: string; s
           </Text>
         ) : null}
       </Stack>
-      {action}
+      {docked ? createPortal(action, pageActions.host!) : action}
     </Group>
   );
 }
 
-/**
- * Status means one of four things, whatever the document: nothing yet
- * (gray), in flight (blue), done (lime), needs a person (orange).
- */
-/** The four states a status can mean. Every chip shows an icon and words, never colour alone. */
-type Tone = "none" | "progress" | "done" | "attention" | "void";
-const TONE_ICON: Record<Tone, typeof IconCheck> = { void: IconBan, none: IconCircleDashed, progress: IconClockHour4, done: IconCheck, attention: IconAlertTriangle };
-const MEANING: Record<string, { tone: Tone; label: string }> = {
-  NOT_BILLED: { tone: "none", label: "Not billed" },
-  NOT_INVOICED: { tone: "none", label: "Not invoiced" },
-  INVOICED: { tone: "done", label: "Invoiced" },
-  NOT_SHIPPED: { tone: "none", label: "Not shipped" },
-  SHIPPED: { tone: "done", label: "Shipped" },
-  DRAFT: { tone: "attention", label: "Draft" },
-  BILLED: { tone: "done", label: "Billed" },
-  UNPAID: { tone: "none", label: "Unpaid" },
-  PARTIAL: { tone: "progress", label: "Part paid" },
-  PAID: { tone: "done", label: "Paid" },
-  REFUND_DUE: { tone: "attention", label: "Refund due" },
-  NOT_RECEIVED: { tone: "none", label: "Not received" },
-  RECEIVED: { tone: "done", label: "Received" },
-  PENDING_BILL: { tone: "attention", label: "Awaiting bill" },
-  POSTED: { tone: "done", label: "Posted" },
-  VOID: { tone: "void", label: "Void" },
-  OPEN: { tone: "progress", label: "Open" },
-  SUBMITTED: { tone: "done", label: "Done" },
-  CANCELED: { tone: "none", label: "Cancelled" },
-};
-
-export function StatusBadge({ status, label }: { status: string; label?: string }) {
-  const meaning = MEANING[status] ?? { tone: "none" as Tone, label: status };
-  const Icon = TONE_ICON[meaning.tone];
-  return (
-    <span className="chip" data-tone={meaning.tone}>
-      <Icon size={13} aria-hidden="true" />
-      {label ?? meaning.label}
-    </span>
-  );
+export function StatusBadge(props: { status: string; label?: string }) {
+  return <StatusPill {...props} legacy />;
 }
 
 export function ReceivingBadge({ status, held }: { status: string; held?: number }) {

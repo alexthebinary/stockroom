@@ -28,6 +28,11 @@ const ACTIONS: { title: string; subtitle: string; url: string; words: string }[]
   { title: "Settings", subtitle: "Team, warehouses, accounts", url: "/settings", words: "settings team warehouses accounts" },
   { title: "About", subtitle: "How the purchase to stock flow works", url: "/guide", words: "guide help how works" },
 ];
+function searchShortcut() {
+  if (typeof navigator === "undefined") return "Ctrl K";
+  return /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
+}
+
 const LABELS = {
   actions: "Go to",
   purchaseOrders: "Purchase orders",
@@ -104,11 +109,10 @@ export function GlobalSearch() {
 
   return (
     <>
-      <Button variant="subtle" onClick={open} aria-label="Search" style={{ height: 44, minWidth: 44, paddingInline: 12 }}>
-        <Group gap={8} wrap="nowrap">
-          <IconSearch size={20} />
-          <Text component="span" size="sm" visibleFrom="sm">Search</Text>
-        </Group>
+      <Button className="shell-search" variant="subtle" onClick={open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
+        <IconSearch size={20} />
+        <span className="shell-search-label">Search</span>
+        <kbd className="shell-search-kbd">{searchShortcut()}</kbd>
       </Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="Search or go to" size="lg" yOffset="8dvh" padding="md"
         onEnterTransitionEnd={() => input.current?.focus()}>

@@ -1,14 +1,16 @@
-import { Button, Card, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Button, Card as MantineCard, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { Link, useSearchParams } from "react-router-dom";
+import { AgingList, type AgingEntry, type AgingParty } from "../../components/AgingList";
 import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
+import { StatusPill } from "../../components/StatusPill";
 import { DataTable } from "../../components/DataTable";
-import { plural, formatDate, Loading, Money, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
+import { plural, formatDate, Loading, Money, PageHeader, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { downloadCsv, toCsv } from "../../lib/csv";
 import type { Bill, Item } from "../../lib/types";
@@ -19,6 +21,13 @@ const days = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) 
 const dueOrAge = (b: Bill) => (b.status === "DRAFT" ? `${plural(days(b.createdAt), "day")} old` : formatDate(b.dueDate));
 
 const money = (cents: number) => (cents / 100).toFixed(2);
+
+function billStatus(bill: Bill) {
+  if (bill.status !== "POSTED") return bill.status;
+  if ((bill.openCents ?? 0) > 0) return days(bill.dueDate) > 0 ? "OVERDUE" : "OPEN";
+  if (bill.totalCents > 0 && bill.paidCents >= bill.totalCents) return "PAID";
+  return "POSTED";
+}
 
 /** One row per bill line (stock and service/freight lines), with the documents each bill relates to. */
 export function billDetailCsv(bills: Bill[], items: Pick<Item, "id" | "sku" | "name">[] = []) {
@@ -42,12 +51,19 @@ export function billDetailCsv(bills: Bill[], items: Pick<Item, "id" | "sku" | "n
 /** The accounting inbox: what the dock received that needs a bill, then what's posted and unpaid. */
 export function BillDesk() {
   const formLink = useFormLink();
+  const [params] = useSearchParams();
   const bills = useQuery({ queryKey: ["bills"], queryFn: () => get<Bill[]>("/bills"), refetchInterval: 30_000 });
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const unknown = useQuery({ queryKey: ["unknown"], queryFn: () => get<{ sessionId: number; code: string | null; name: string | null; qty: number; startedBy: string; submittedAt: string }[]>("/receiving/unknown") });
   const drafts = bills.data?.filter((b) => b.status === "DRAFT") ?? [];
   const aging = useQuery({ queryKey: ["ap-aging"], queryFn: () => get<PayablesAging>("/reports/ap-aging"), refetchInterval: 30_000 });
   const groups = aging.data?.vendors.map(({ vendor, totalCents, bills }) => ({ party: vendor, totalCents, entries: bills }));
+  const overdueGroups = groups?.flatMap((group) => {
+    const entries = group.entries.filter((entry) => entry.bucket !== "current" && entry.openCents > 0);
+    return entries.length ? [{ ...group, entries, totalCents: entries.reduce((sum, entry) => sum + entry.openCents, 0) }] : [];
+  });
+  const overdueCount = overdueGroups?.reduce((sum, group) => sum + group.entries.length, 0) ?? 0;
+  const onlyOverdue = params.get("due") === "overdue";
   const tabs = [
     { value: "review", label: "To review", count: bills.data && drafts.length },
     { value: "unpaid", label: "Unpaid", count: groups?.reduce((sum, group) => sum + group.entries.length, 0) },
@@ -60,31 +76,50 @@ export function BillDesk() {
     ? <BillList rows={tab === "review" ? drafts : bills.data} review={tab === "review"} items={items.data} />
     : <Loading />;
   return (
-    <PullToRefresh onRefresh={() => Promise.all([bills.refetch(), aging.refetch(), unknown.refetch()])}>
-      <PageHeader
-        title="Bills"
-        subtitle="Bills from vendors. Review, then post."
-        action={
-          <Button component={Link} {...formLink("/bills/freight/new")} leftSection={<IconTruck size={18} />} variant="light">
-            Freight bill
-          </Button>
-        }
-      />
-      <AgingSummary kind="bill" groups={groups} />
-      <PageTabs tabs={tabs} {...selection} label="Bill views">
-        <PageTabPanel value="unknown" className="tab-fade">
-          {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
-        </PageTabPanel>
-        <PageTabPanel value="unpaid" className="tab-fade">
-          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={groups} phoneActions={(entry) => {
-            const bill = bills.data?.find((row) => row.id === entry.id);
-            return bill ? billActions(bill, "unpaid") : null;
-          }} /> : <Loading />}
-        </PageTabPanel>
-        <PageTabPanel value="review" className="tab-fade">{billList}</PageTabPanel>
-        <PageTabPanel value="all" className="tab-fade">{billList}</PageTabPanel>
-      </PageTabs>
-    </PullToRefresh>
+    <div className="pi-pilot">
+      <PullToRefresh onRefresh={() => Promise.all([bills.refetch(), aging.refetch(), unknown.refetch()])}>
+        <PageHeader
+          title="Bills"
+          subtitle="Bills from vendors. Review, then post."
+          action={
+            <Button component={Link} {...formLink("/bills/freight/new")} leftSection={<IconTruck size={18} />} variant="light">
+              Freight bill
+            </Button>
+          }
+        />
+        <Stack gap="md">
+          <div className="pi-kpis pi-bills-kpis">
+            <KpiCard label="We owe" value={usd(groups?.reduce((sum, group) => sum + group.totalCents, 0))} />
+            <KpiCard label="Past due" value={usd(overdueGroups?.reduce((sum, group) => sum + group.totalCents, 0))} tone={overdueCount ? "warn" : undefined} />
+            <KpiCard label="Vendors" value={groups?.length ?? "—"} />
+          </div>
+          {overdueCount > 0 ? (
+            <AlertBanner action={<Link className="pi-card-link" to={tab === "unpaid" && onlyOverdue ? "/bills?tab=unpaid" : "/bills?tab=unpaid&due=overdue"}>
+              {tab === "unpaid" && onlyOverdue ? "Show all unpaid" : "View"}
+            </Link>}>
+              {overdueCount === 1 ? "1 bill is past due" : `${overdueCount} bills are past due`}
+            </AlertBanner>
+          ) : null}
+          <Card title="Vendor bills" className="pi-bills-list">
+            <PageTabs tabs={tabs} {...selection} label="Bill views">
+              <PageTabPanel value="unknown" className="tab-fade">
+                {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
+              </PageTabPanel>
+              <PageTabPanel value="unpaid" className="tab-fade">
+                {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={onlyOverdue ? overdueGroups ?? [] : groups}
+                  status={(entry) => entry.bucket !== "current" && entry.openCents > 0 ? "OVERDUE" : "OPEN"}
+                  phoneActions={(entry) => {
+                    const bill = bills.data?.find((row) => row.id === entry.id);
+                    return bill ? billActions(bill, "unpaid") : null;
+                  }} /> : <Loading />}
+              </PageTabPanel>
+              <PageTabPanel value="review" className="tab-fade">{billList}</PageTabPanel>
+              <PageTabPanel value="all" className="tab-fade">{billList}</PageTabPanel>
+            </PageTabs>
+          </Card>
+        </Stack>
+      </PullToRefresh>
+    </div>
   );
 }
 
@@ -125,15 +160,15 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
       )}
       empty={review ? "Nothing to review. When the dock receives a delivery that isn't billed yet, its draft bill appears here." : "Nothing here."}
       columns={[
-        { key: "number", label: "Bill", width: 130, primary: true, strong: true, render: (b) => b.number },
-        { key: "billDate", label: "Bill date", width: 130, render: (b) => formatDate(b.billDate) },
-        { key: "vendor", label: "Vendor", render: (b) => b.vendor?.name ?? "Vendor not set" },
-        { key: "kind", label: "Type", width: 130, render: (b) => KIND[b.kind] },
-        { key: "invoice", label: "Vendor invoice", width: 150, render: (b) => b.vendorInvoiceNumber ?? "—" },
-        { key: "when", label: "Due / age", width: 150, render: dueOrAge },
-        { key: "units", label: "Waiting", width: 100, align: "right", render: (b) => (b.heldUnits ? plural(b.heldUnits, "unit") : "—") },
-        { key: "status", label: "Status", width: 120, render: (b) => <StatusBadge status={b.status} /> },
-        { key: "amount", label: "Amount", width: 120, align: "right", strong: true, render: (b) => <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} /> },
+        { key: "number", label: "Bill", width: 104, primary: true, strong: true, render: (b) => b.number },
+        { key: "billDate", label: "Bill date", width: 120, render: (b) => formatDate(b.billDate) },
+        { key: "vendor", label: "Vendor", minWidth: 148, render: (b) => b.vendor?.name ?? "Vendor not set" },
+        { key: "kind", label: "Type", width: 106, render: (b) => KIND[b.kind] },
+        { key: "invoice", label: "Vendor invoice", width: 146, render: (b) => b.vendorInvoiceNumber ?? "—" },
+        { key: "when", label: "Due / age", width: 120, render: dueOrAge },
+        { key: "units", label: "Waiting", width: 86, align: "right", render: (b) => (b.heldUnits ? plural(b.heldUnits, "unit") : "—") },
+        { key: "status", label: "Status", width: 94, render: billStatus },
+        { key: "amount", label: "Amount", width: 110, align: "right", strong: true, render: (b) => <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} /> },
       ]}
       phoneActions={(b) => billActions(b, review ? "review" : "all")}
       phoneGroup={(b) => ({ key: b.vendor?.id ?? "unassigned", label: b.vendor?.name ?? "Vendor not set" })}
@@ -160,7 +195,7 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
             <Text fw={600}>
               <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} />
             </Text>
-            <StatusBadge status={b.status} />
+            <StatusPill status={billStatus(b)} />
           </>
         ),
       })}
@@ -254,7 +289,7 @@ function UnknownCard({ row, busy, onSuggest, onChoose }: { row: UnknownRow; busy
   const body = suggestions.data ?? null;
   const list = body?.suggestions ?? [];
   return (
-    <Card withBorder className="section">
+    <MantineCard withBorder className="section">
       <Text fw={600}>{row.name ?? "No description"}</Text>
       <Text size="sm" c="dimmed">
         Code {row.code ?? "—"} · {plural(row.qty, "unit")} · scanned by {row.startedBy} {formatDate(row.submittedAt)}
@@ -274,6 +309,6 @@ function UnknownCard({ row, busy, onSuggest, onChoose }: { row: UnknownRow; busy
           Match to an item
         </Button>
       </Stack>
-    </Card>
+    </MantineCard>
   );
 }

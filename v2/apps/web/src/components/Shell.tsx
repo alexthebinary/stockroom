@@ -1,110 +1,139 @@
-import { ActionIcon, AppShell, Avatar, Box, Drawer, Group, Menu, NavLink, ScrollArea, Stack, Text, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, AppShell, Avatar, Box, Drawer, Menu, NavLink, Stack, Text, Tooltip, useMantineColorScheme } from "@mantine/core";
 import {
+  IconArrowBackUp,
   IconBarcode,
   IconBook2,
-  IconBuilding,
   IconBox,
-  IconMenu2,
-  IconClipboardList,
+  IconBuilding,
   IconChartBar,
+  IconClipboardList,
   IconFileInvoice,
   IconHome,
+  IconMenu2,
   IconMessageReport,
   IconMoon,
   IconReceipt2,
-  IconArrowBackUp,
   IconSettings,
   IconSun,
   IconSunMoon,
   IconUserCircle,
 } from "@tabler/icons-react";
-import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useState, type ReactNode } from "react";
 import { Link, NavLink as RouterNavLink } from "react-router-dom";
 import { CompaniesModal } from "../features/settings/Companies";
-import type { Job } from "../lib/api";
-import { JOB_LABEL, useProfile } from "../lib/profile";
 import { HelpPanel } from "../features/help/HelpPanel";
+import { get, type Job } from "../lib/api";
+import { JOB_LABEL, useProfile } from "../lib/profile";
 import { GlobalSearch } from "./GlobalSearch";
+import {
+  NAV,
+  SHELL_BAR_HEIGHT,
+  SHELL_SUB_HEIGHT,
+  TABS,
+  activePage,
+  activePrimary,
+  avatarLinks,
+  phoneMore,
+  primaryNav,
+  type NavKey,
+} from "./nav/model";
+import { PageActionsProvider } from "./nav/pageActions";
+import { useShellMode } from "./nav/viewport";
 
-type Section = { to: string; label: string; icon: typeof IconHome };
-
-const SECTIONS: Record<string, Section> = {
-  home: { to: "/", label: "Home", icon: IconHome },
-  receive: { to: "/receive", label: "Receive", icon: IconBarcode },
-  salesOrders: { to: "/sales/orders", label: "Sales orders", icon: IconReceipt2 },
-  invoices: { to: "/sales/invoices", label: "Invoices", icon: IconFileInvoice },
-  salesReturns: { to: "/sales/returns", label: "Returns", icon: IconArrowBackUp },
-  orders: { to: "/orders", label: "Purchase orders", icon: IconReceipt2 },
-  bills: { to: "/bills", label: "Bills", icon: IconFileInvoice },
-  items: { to: "/items", label: "Stock", icon: IconBox },
-  stocktake: { to: "/stocktake", label: "Stock count", icon: IconClipboardList },
-  reports: { to: "/reports", label: "Reports", icon: IconChartBar },
-  settings: { to: "/settings", label: "Settings", icon: IconSettings },
-  guide: { to: "/guide", label: "About", icon: IconBook2 },
-  feedback: { to: "/feedback", label: "Feedback", icon: IconMessageReport },
+const ICONS: Record<NavKey, typeof IconHome> = {
+  home: IconHome,
+  receive: IconBarcode,
+  salesOrders: IconReceipt2,
+  invoices: IconFileInvoice,
+  salesReturns: IconArrowBackUp,
+  orders: IconReceipt2,
+  bills: IconFileInvoice,
+  items: IconBox,
+  stocktake: IconClipboardList,
+  reports: IconChartBar,
+  settings: IconSettings,
+  guide: IconBook2,
+  feedback: IconMessageReport,
 };
 
-/** The phone's bottom tabs: the three or four things this job does all day. */
-const TABS: Record<Job, (keyof typeof SECTIONS)[]> = {
-  CLERK: ["home", "receive", "items", "stocktake"],
-  ACCOUNTING: ["home", "bills", "reports"],
-  ADMIN: ["home", "orders", "bills", "reports"],
-};
-
-/** The desktop rail: everything, grouped, the job's own work first. */
-const RAIL: Record<Job, (keyof typeof SECTIONS)[]> = {
-  CLERK: ["home", "receive", "stocktake", "items", "salesOrders", "orders"],
-  ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "items", "reports", "receive", "settings", "guide", "feedback"],
-  ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
-};
-
-const SALES = ["salesOrders", "invoices", "salesReturns"];
-const PURCHASES = ["orders", "bills"];
-const STOCK = ["items", "receive", "stocktake"];
-
-const isActive = (pathname: string, to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));
+/** Draft bills already loaded for the desk. The same query key as the Bills page, so the pill reuses that cache. */
+function useReviewCount(job: Job) {
+  const bills = useQuery({
+    queryKey: ["bills"],
+    queryFn: () => get<{ status: string }[]>("/bills"),
+    enabled: job !== "CLERK",
+    refetchInterval: import.meta.env.MODE === "test" ? false : 30_000,
+  });
+  if (!bills.data) return undefined;
+  return bills.data.filter((bill) => bill.status === "DRAFT").length;
+}
 
 export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
   const { profile, choose } = useProfile();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const job = profile?.job ?? "CLERK";
+  const mode = useShellMode();
+  const phone = mode === "phone";
   const [companiesOpen, setCompaniesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const more = RAIL[job].filter((key) => !TABS[job].includes(key));
-  const sales = SALES.filter((key) => RAIL[job].includes(key));
-  const purchases = PURCHASES.filter((key) => RAIL[job].includes(key));
+  const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
+  const actionsRef = useCallback((node: HTMLDivElement | null) => {
+    if (typeof window === "undefined") return;
+    setActionsHost((current) => (current === node ? current : node));
+  }, []);
 
-  const sectionLink = (key: keyof typeof SECTIONS) => {
-    const s = SECTIONS[key]!;
-    return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: 8 }} />;
-  };
-  const sectionGroup = (heading: string, keys: string[]) => keys.length > 0 && (
-    <Stack component="section" aria-label={heading} gap={2} mt="xs">
-      <Text component="h2" size="xs" fw={600} c="dimmed" px="xs">{heading}</Text>
-      {keys.map(sectionLink)}
-    </Stack>
-  );
-  const stockKeys = STOCK.filter((key) => RAIL[job].includes(key));
-  const stockGrouped = stockKeys.length > 1;
+  const sections = primaryNav(job);
+  const current = activePrimary(pathname, job);
+  const section = sections.find((item) => item.id === current);
+  const pages = section?.pages ?? [];
+  const showSub = !phone && pages.length > 0;
+  const pageTo = activePage(pathname, pages);
+  const reviewCount = useReviewCount(job);
+  const more = phoneMore(job);
+  const menu = avatarLinks(job);
+  const headerHeight = showSub ? SHELL_BAR_HEIGHT + SHELL_SUB_HEIGHT : SHELL_BAR_HEIGHT;
+  const rail = mode === "rail";
+
+  const sectionLinks = (kind: "top" | "rail") => sections.map((item) => {
+    const Icon = ICONS[item.icon];
+    const currentPage = item.id === current;
+    if (kind === "rail") {
+      return (
+        <Tooltip key={item.id} label={item.label} position="right" openDelay={400}>
+          <Link to={item.to} className="shell-rail-link" aria-label={item.label} aria-current={currentPage ? "page" : undefined}>
+            <Icon size={22} stroke={1.75} />
+            <span className="visually-hidden">{item.label}</span>
+          </Link>
+        </Tooltip>
+      );
+    }
+    return (
+      <Link key={item.id} to={item.to} className="shell-section" aria-current={currentPage ? "page" : undefined}>
+        {item.label}
+      </Link>
+    );
+  });
 
   return (
-    <>
+    <PageActionsProvider value={{ dock: showSub, host: actionsHost }}>
     <a href="#main" className="skip-link">Skip to content</a>
-    <AppShell header={{ height: 56 }} navbar={{ width: 232, breakpoint: "sm", collapsed: { mobile: true } }} padding="md">
-      <AppShell.Header className="no-print">
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+    <AppShell header={{ height: headerHeight }} padding="md">
+      <AppShell.Header className="shell-topbar no-print" style={{ height: headerHeight, left: rail ? 64 : 0, right: 0, width: "auto" }}>
+        <div className="shell-bar">
           <div className="shell-identity">
-          <Link to="/" className="brand-link" aria-label="ProfitIndex, home">
-            <Group gap={8} wrap="nowrap">
-              <img src="/icon.svg" width={28} height={28} alt="" style={{ borderRadius: 7 }} />
-              <Text fw={700} size="lg">
-                ProfitIndex
-              </Text>
-            </Group>
-          </Link>
-          <div id="shell-page-title" aria-hidden="true" />
+            <Link to="/" className="brand-link" aria-label="ProfitIndex, home">
+              <span className="brand-mark">
+                <img src="/icon.svg" width={28} height={28} alt="" />
+                <Text fw={700} size="lg">ProfitIndex</Text>
+              </span>
+            </Link>
+            <div id="shell-page-title" aria-hidden="true" />
           </div>
-          <Group gap={4} wrap="nowrap">
+          <nav className="shell-sections" aria-label="Sections" hidden={mode !== "top"}>
+            {sectionLinks("top")}
+          </nav>
+          <div className="shell-tools">
             <GlobalSearch />
             <HelpPanel />
             <div id="shell-feedback" />
@@ -128,6 +157,14 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
                     Switch company…
                   </Menu.Item>
                 ) : null}
+                {menu.map((item) => {
+                  const Icon = ICONS[item.key];
+                  return (
+                    <Menu.Item key={item.key} component={Link} to={item.to} leftSection={<Icon size={16} />}>
+                      {item.label}
+                    </Menu.Item>
+                  );
+                })}
                 <Menu.Divider />
                 <Menu.Label>Appearance</Menu.Label>
                 {(
@@ -143,46 +180,66 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
                 ))}
               </Menu.Dropdown>
             </Menu>
-          </Group>
-        </Group>
-        <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />
+          </div>
+        </div>
+        <div className="shell-subnav" hidden={!showSub}>
+          <span className="shell-subnav-label">{section?.label}</span>
+          <nav className="shell-pills" aria-label={section ? `${section.label} pages` : "Pages"}>
+            {pages.map((item) => {
+              const count = item.key === "bills" && reviewCount ? reviewCount : undefined;
+              return (
+                <Link key={item.key} to={item.to} className="shell-pill" aria-current={pageTo === item.to ? "page" : undefined} aria-label={count != null ? `${item.label}, ${count} to review` : undefined}>
+                  {item.label}
+                  {count != null ? <span className="shell-count">{count}</span> : null}
+                </Link>
+              );
+            })}
+          </nav>
+          <div id="shell-page-actions" ref={actionsRef} />
+        </div>
       </AppShell.Header>
 
-      <AppShell.Navbar visibleFrom="sm" p="xs" className="no-print" aria-label="Sections">
-        <AppShell.Section grow component={ScrollArea} type="auto" scrollbarSize={8} offsetScrollbars="y">
-        <Stack gap={2}>
-          {job === "CLERK" ? RAIL.CLERK.map(sectionLink) : <>
-          {sectionLink("home")}
-          {sectionGroup("Sales", sales)}
-          {sectionGroup("Purchases", purchases)}
-          {stockGrouped ? sectionGroup("Warehouse", stockKeys) : null}
-          {RAIL[job].filter((key) => key !== "home" && !SALES.includes(key) && !PURCHASES.includes(key) && !(stockGrouped && STOCK.includes(key))).map((key) => sectionLink(key))}
-          </>}
-        </Stack>
-        </AppShell.Section>
-      </AppShell.Navbar>
+      <nav className="shell-rail no-print" aria-label="Sections" hidden={!rail}>
+        <Link to="/" className="shell-rail-logo" aria-label="ProfitIndex, home">
+          <img src="/icon.svg" width={28} height={28} alt="" />
+        </Link>
+        {sectionLinks("rail")}
+      </nav>
 
-      <AppShell.Main id="main" tabIndex={-1}>
-        <Box maw={1280} mx="auto" pb={{ base: 136, sm: 32 }} key={pathname} className="route-fade">
+      <AppShell.Main id="main" tabIndex={-1} className="shell-canvas" style={rail ? { paddingLeft: "calc(var(--app-shell-padding) + 64px)" } : undefined}>
+        <Box maw={1440} mx="auto" key={pathname} className="shell-content route-fade">
           {children}
         </Box>
       </AppShell.Main>
 
-      <Drawer opened={moreOpen} onClose={() => setMoreOpen(false)} position="bottom" size="min(70dvh, 460px)" title="More sections" closeButtonProps={{ "aria-label": "Close more sections" }} hiddenFrom="sm" zIndex={1100} radius="lg">
-        <Stack gap={2} pb="md">
-          {more.map((key) => {
-            const s = SECTIONS[key]!;
-            return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={20} />} active={isActive(pathname, s.to)} onClick={() => setMoreOpen(false)} style={{ borderRadius: 8, minHeight: 48 }} />;
+      <Drawer opened={moreOpen && phone} onClose={() => setMoreOpen(false)} position="bottom" size="min(70dvh, 460px)" title="More sections" closeButtonProps={{ "aria-label": "Close more sections" }} zIndex={1100} radius="lg">
+        <Stack className="shell-more" gap={2} pb="md">
+          {more.map((item) => {
+            const Icon = ICONS[item.key];
+            return (
+              <NavLink
+                key={item.key}
+                component={RouterNavLink}
+                to={item.to}
+                label={item.label}
+                leftSection={<Icon size={20} />}
+                active={item.to === "/" ? pathname === "/" : pathname === item.to || pathname.startsWith(`${item.to}/`)}
+                onClick={() => setMoreOpen(false)}
+                style={{ borderRadius: "var(--radius-control)", minHeight: 48 }}
+              />
+            );
           })}
         </Stack>
       </Drawer>
-      <Box component="nav" className="tabbar no-print" hiddenFrom="sm" aria-label="Main">
+      <Box component="nav" className="tabbar no-print" hidden={!phone} aria-label="Main">
         {TABS[job].map((key) => {
-          const s = SECTIONS[key]!;
+          const item = NAV[key];
+          const Icon = ICONS[key];
+          const currentTab = item.to === "/" ? pathname === "/" : pathname === item.to || pathname.startsWith(`${item.to}/`);
           return (
-            <Link key={key} to={s.to} aria-current={isActive(pathname, s.to) ? "page" : undefined}>
-              <s.icon size={24} stroke={1.75} />
-              {s.label}
+            <Link key={key} to={item.to} aria-current={currentTab ? "page" : undefined}>
+              <Icon size={24} stroke={1.75} />
+              {item.label}
             </Link>
           );
         })}
@@ -195,6 +252,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         <div id="shell-phone-feedback" />
       </Box>
     </AppShell>
-    </>
+    <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />
+    </PageActionsProvider>
   );
 }

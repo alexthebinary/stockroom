@@ -1,10 +1,11 @@
-import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
@@ -12,7 +13,8 @@ import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { SavedViews } from "../../components/SavedViews";
-import { formatDate, Loading, Money, PageHeader, plural, Problem, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
 import { returnableUnits, useReturnableInvoice } from "./Returns";
@@ -126,9 +128,9 @@ function filterOrders(orders: SalesOrder[], filters: Record<FilterKey, string>) 
 function Axes({ order }: { order: SalesOrder }) {
   return (
     <Group gap={6}>
-      <StatusBadge status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} />
-      <StatusBadge status={order.paymentStatus} label={order.paymentStatus === "REFUND_DUE" ? "Credit due" : undefined} />
-      <StatusBadge status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} />
+      <StatusPill status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} />
+      <StatusPill status={order.paymentStatus} label={order.paymentStatus === "REFUND_DUE" ? "Credit due" : undefined} />
+      <StatusPill status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} />
     </Group>
   );
 }
@@ -161,18 +163,21 @@ export function SalesOrders() {
   const customers = [...new Map(orders.data.flatMap((order) => order.customer ? [[String(order.customer.id), order.customer.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
+    <div className="pi-pilot">
     <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
         title="Sales orders"
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
-      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
-      <Stack gap="sm" mb="lg">
+      <Stack gap="md">
+      <Card title="Find orders">
+      <Stack gap="sm">
         <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
-        <Group>
+        <Group justify="space-between">
           <Button variant="default" size="compact-md" leftSection={<IconAdjustmentsHorizontal size={16} />} onClick={() => setFiltersOpen(!showFilters)} aria-expanded={showFilters} aria-controls="sales-order-filters">
             Filters{activeCount ? ` (${activeCount})` : ""}
           </Button>
+          {activeCount > 0 || filters.search ? <Button variant="subtle" onClick={clearFilters}>Clear filters</Button> : null}
         </Group>
         <Collapse expanded={showFilters} id="sales-order-filters">
           <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} style={{ minWidth: 0 }}>
@@ -189,12 +194,13 @@ export function SalesOrders() {
           current={Object.fromEntries(filterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
           apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); filterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
         />
-        <Group justify="space-between">
-          <Text size="sm" c="dimmed" role="status">{filtered.length} of {orders.data.length} orders</Text>
-          {activeCount > 0 || filters.search ? <Button variant="subtle" onClick={clearFilters}>Clear filters</Button> : null}
-        </Group>
+        <Text size="sm" c="dimmed" role="status">{filtered.length} of {orders.data.length} orders</Text>
       </Stack>
+      </Card>
+      <Card title="Sales orders" className="pi-bills-list">
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
       <DataTable
+        variant="card"
         id="sales-orders"
         prefetch={(order) => void queryClient.prefetchQuery({ queryKey: ["sales-order", String(order.id)], queryFn: () => get(`/sales-orders/${order.id}`), staleTime: 30_000 })}
         label="Sales orders"
@@ -208,9 +214,9 @@ export function SalesOrders() {
           { key: "customer", label: "Customer", render: (order) => order.customer?.name ?? "Customer not set" },
           { key: "date", label: "Created", width: 120, render: (order) => formatDate(order.createdAt) },
           { key: "by", label: "By", width: 110, render: (order) => order.createdBy },
-          { key: "invoicing", label: "Invoicing", width: 140, render: (order) => <StatusBadge status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} /> },
-          { key: "payment", label: "Payment", width: 110, render: (order) => <StatusBadge status={order.paymentStatus} /> },
-          { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusBadge status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
+          { key: "invoicing", label: "Invoicing", width: 140, render: (order) => <StatusPill status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} /> },
+          { key: "payment", label: "Payment", width: 110, render: (order) => <StatusPill status={order.paymentStatus} /> },
+          { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusPill status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
           { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (order) => <Money cents={order.totalCents} /> },
         ]}
         phoneGroup={(order) => ({ key: order.customerId ?? "unassigned", label: order.customer?.name ?? "Customer not set" })}
@@ -220,7 +226,10 @@ export function SalesOrders() {
           aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
         })}
       />
+      </Card>
+      </Stack>
     </PullToRefresh>
+    </div>
   );
 }
 
@@ -281,54 +290,66 @@ export function NewSalesOrder() {
   };
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <Stack gap="lg" maw={880}>
+      <div className="pi-pilot">
+      <Stack gap="md" maw={880}>
         <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title="New sales order" />
         {loadError ? <Problem error={loadError} retry={() => { void customers.refetch(); void warehouses.refetch(); void items.refetch(); }} /> : null}
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <Select
-            label="Customer" placeholder={customers.isLoading ? "Loading customers…" : "Choose a customer"} disabled={customers.isLoading}
-            data={(customers.data ?? []).map((c) => ({ value: String(c.id), label: c.name }))} value={customerId} onChange={(value) => { setCustomerId(value); if (value) setCustomerName(""); }} searchable clearable
-            nothingFoundMessage="No customer by that name. Type a new name below."
-            onBlur={form.blur("customer")} error={form.show("customer", named ? null : "Choose a customer, or type a new name.")}
-          />
-          <TextInput label="Or a new customer" placeholder="Name" value={customerName} disabled={Boolean(customerId)} onChange={(e) => setCustomerName(e.currentTarget.value)} onBlur={form.blur("customer")} />
-          <Select label="Ship from" disabled={warehouses.isLoading} data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.name }))} value={warehouseId ?? (warehouses.data?.[0] ? String(warehouses.data[0].id) : null)} onChange={setWarehouseId} allowDeselect={false} />
-        </SimpleGrid>
-        <Stack gap="sm" role="group" aria-label="Order lines">
-          {lines.map((line, i) => (
-            <div key={i} className="form-line" data-labelled={stacked || i === 0 ? "true" : undefined}>
-              <Select
-                {...label(i, "Item")} withAsterisk={stacked || i === 0} placeholder={items.isLoading ? "Loading items…" : "Search by SKU or name"} disabled={items.isLoading}
-                data={sellable.map((it) => ({ value: String(it.id), label: `${it.sku} · ${it.name}` }))} value={line.itemId}
-                onChange={(value) => {
-                  const item = sellable.find((it) => String(it.id) === value);
-                  setLines(lines.map((l, j) => (j === i ? { ...l, itemId: value, price: item?.priceCents != null ? item.priceCents / 100 : l.price } : l)));
-                }}
-                searchable nothingFoundMessage="No item matches. Add it in Stock first."
-                onBlur={form.blur(`item-${i}`)} error={form.show(`item-${i}`, line.itemId ? null : lines.length > 1 ? "Choose an item, or remove this line." : "Choose the item to sell.")}
-              />
-              <NumberInput {...label(i, "Qty")} value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
-              <NumberInput {...label(i, "Price $")} value={line.price} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, price: Number(v) || 0 } : l)))} />
-              <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={() => setLines(lines.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label={lines.length === 1 ? "Remove line (an order needs at least one)" : `Remove line ${i + 1}`}>
-                <IconTrash size={18} aria-hidden="true" />
-              </ActionIcon>
-            </div>
-          ))}
-          <Group><Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button></Group>
-        </Stack>
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <NumberInput label="Shipping & handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
-          <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
-        </SimpleGrid>
-        <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
-        {failed ? <Alert role="alert" color="orange" title="The order was not created">{failed} Nothing was saved.</Alert> : null}
-        <div aria-live="polite">
-          <SalesTotals subtotalCents={subtotal} shippingCents={shippingCents} taxRatePct={taxRate} taxCents={taxCents} totalCents={subtotal + shippingCents + taxCents} />
-        </div>
-        <Group justify="flex-end">
-          <Button size="md" type="submit" loading={busy}>Create order</Button>
-        </Group>
+        <Card title="Customer and shipping">
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <Select
+              label="Customer" placeholder={customers.isLoading ? "Loading customers…" : "Choose a customer"} disabled={customers.isLoading}
+              data={(customers.data ?? []).map((c) => ({ value: String(c.id), label: c.name }))} value={customerId} onChange={(value) => { setCustomerId(value); if (value) setCustomerName(""); }} searchable clearable
+              nothingFoundMessage="No customer by that name. Type a new name below."
+              onBlur={form.blur("customer")} error={form.show("customer", named ? null : "Choose a customer, or type a new name.")}
+            />
+            <TextInput label="Or a new customer" placeholder="Name" value={customerName} disabled={Boolean(customerId)} onChange={(e) => setCustomerName(e.currentTarget.value)} onBlur={form.blur("customer")} />
+            <Select label="Ship from" disabled={warehouses.isLoading} data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.name }))} value={warehouseId ?? (warehouses.data?.[0] ? String(warehouses.data[0].id) : null)} onChange={setWarehouseId} allowDeselect={false} />
+          </SimpleGrid>
+        </Card>
+        <Card title="Line items">
+          <Stack gap="sm" role="group" aria-label="Order lines">
+            {lines.map((line, i) => (
+              <div key={i} className="form-line" data-labelled={stacked || i === 0 ? "true" : undefined}>
+                <Select
+                  {...label(i, "Item")} withAsterisk={stacked || i === 0} placeholder={items.isLoading ? "Loading items…" : "Search by SKU or name"} disabled={items.isLoading}
+                  data={sellable.map((it) => ({ value: String(it.id), label: `${it.sku} · ${it.name}` }))} value={line.itemId}
+                  onChange={(value) => {
+                    const item = sellable.find((it) => String(it.id) === value);
+                    setLines(lines.map((l, j) => (j === i ? { ...l, itemId: value, price: item?.priceCents != null ? item.priceCents / 100 : l.price } : l)));
+                  }}
+                  searchable nothingFoundMessage="No item matches. Add it in Stock first."
+                  onBlur={form.blur(`item-${i}`)} error={form.show(`item-${i}`, line.itemId ? null : lines.length > 1 ? "Choose an item, or remove this line." : "Choose the item to sell.")}
+                />
+                <NumberInput {...label(i, "Qty")} value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
+                <NumberInput {...label(i, "Price $")} value={line.price} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, price: Number(v) || 0 } : l)))} />
+                <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={() => setLines(lines.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label={lines.length === 1 ? "Remove line (an order needs at least one)" : `Remove line ${i + 1}`}>
+                  <IconTrash size={18} aria-hidden="true" />
+                </ActionIcon>
+              </div>
+            ))}
+            <Group><Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button></Group>
+          </Stack>
+        </Card>
+        <Card title="Shipping and notes">
+          <Stack gap="sm">
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <NumberInput label="Shipping & handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
+              <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
+            </SimpleGrid>
+            <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
+          </Stack>
+        </Card>
+        {failed ? <AlertBanner tone="error" action={null}>The order was not created. {failed} Nothing was saved.</AlertBanner> : null}
+        <Card title="Order total">
+          <div aria-live="polite">
+            <SalesTotals subtotalCents={subtotal} shippingCents={shippingCents} taxRatePct={taxRate} taxCents={taxCents} totalCents={subtotal + shippingCents + taxCents} />
+          </div>
+          <Group justify="flex-end" mt="md">
+            <Button size="md" type="submit" loading={busy}>Create order</Button>
+          </Group>
+        </Card>
       </Stack>
+      </div>
     </form>
   );
 }
@@ -396,10 +417,11 @@ export function SalesOrderDetail() {
     });
   }, `${current.number} saved`);
   return (
-    <Stack gap="lg">
+    <div className="pi-pilot">
+    <Stack gap="md">
       <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={current.customer?.name ?? "Customer not set"} action={<Axes order={current} />} />
       <Text size="sm" c="dimmed">From {current.warehouse?.name ?? "warehouse"} · by {current.createdBy}</Text>
-      <Card withBorder className="section">
+      <Card title="Lines">
         <Table.ScrollContainer minWidth={640}>
           <Table>
             <Table.Thead>
@@ -430,7 +452,7 @@ export function SalesOrderDetail() {
                   </Table.Td>
                   <Table.Td>
                     {open && line.qtyShipped === 0 && line.qtyInvoiced === 0 && lines.length > 1 ? (
-                      <ActionIcon variant="subtle" color="ink" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
+                      <ActionIcon variant="subtle" color="ink" size={44} aria-label={`Remove line ${i + 1}`} onClick={() => setLines(lines.filter((_, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
                     ) : null}
                   </Table.Td>
                 </Table.Tr>
@@ -452,15 +474,17 @@ export function SalesOrderDetail() {
         ) : null}
         <Group mt="md" justify="flex-end"><SalesTotals {...current} /></Group>
       </Card>
-      <Textarea label="Notes" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} disabled={!open} autosize minRows={2} />
+      <Card title="Notes">
+        <Textarea label="Notes" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} disabled={!open} autosize minRows={2} />
+      </Card>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">Invoices</Title>
+        <Card title="Invoices">
+          <Stack gap="sm">
           {(current.invoices ?? []).length === 0 ? <Text c="dimmed">Nothing invoiced yet.</Text> : null}
           {(current.invoices ?? []).map((invoice) => (
             <Group key={invoice.id} justify="space-between">
               <Anchor component={Link} to={`/sales/invoices/${invoice.id}`}>{invoice.number}</Anchor>
-              <Group gap="xs"><Money cents={invoice.totalCents} /><StatusBadge status={invoice.status} /></Group>
+              <Group gap="xs"><Money cents={invoice.totalCents} /><StatusPill status={invoice.status} /></Group>
             </Group>
           ))}
           {open && current.invoicingStatus !== "INVOICED" ? (
@@ -468,21 +492,24 @@ export function SalesOrderDetail() {
               Hold to create invoice
             </HoldToConfirmButton>
           ) : null}
+          </Stack>
         </Card>
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">Shipment</Title>
-          <Text c="dimmed" size="sm" mb="sm">Ship releases invoiced units from customer custody.</Text>
+        <Card title="Shipment">
+          <Stack gap="sm">
+          <Text c="dimmed" size="sm">Ship releases invoiced units from customer custody.</Text>
           {open && remainingToShip ? (
             <HoldToConfirmButton onConfirm={() => act(() => post(`/sales-orders/${current.id}/ship`), `${current.number} shipped`)} busy={busy} confirmed="Shipping…">
               Hold to ship remaining
             </HoldToConfirmButton>
           ) : <Text>{open ? "Nothing left to ship." : "This order is cancelled."}</Text>}
           {open && current.shippingStatus === "NOT_SHIPPED" && current.invoicingStatus === "NOT_INVOICED" ? (
-            <Button mt="sm" variant="default" color="red" loading={busy} onClick={() => void act(() => post(`/sales-orders/${current.id}/cancel`), `${current.number} cancelled`)}>Cancel order</Button>
+            <Button variant="default" color="red" loading={busy} onClick={() => void act(() => post(`/sales-orders/${current.id}/cancel`), `${current.number} cancelled`)}>Cancel order</Button>
           ) : null}
+          </Stack>
         </Card>
       </SimpleGrid>
     </Stack>
+    </div>
   );
 }
 
@@ -496,19 +523,31 @@ export function Invoices() {
     { value: "all", label: "All", count: invoices.data?.length },
   ];
   const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
+  const overdueCount = groups?.flatMap((group) => group.entries).filter((entry) => entry.bucket !== "current" && entry.openCents > 0).length ?? 0;
   return (
+    <div className="pi-pilot">
     <PullToRefresh onRefresh={() => Promise.all([invoices.refetch(), aging.refetch()])}>
       <PageHeader title="Invoices" subtitle="Track what customers owe." />
-      <AgingSummary kind="invoice" groups={groups} />
-      <PageTabs tabs={tabs} {...selection} label="Invoice views">
-        <PageTabPanel value="unpaid" className="tab-fade">
-          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
-        </PageTabPanel>
-        <PageTabPanel value="all" className="tab-fade">
-          {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
-        </PageTabPanel>
-      </PageTabs>
+      <Stack gap="md">
+        <AgingSummary kind="invoice" groups={groups} />
+        {overdueCount > 0 ? (
+          <AlertBanner action={<Link className="pi-card-link" to="/sales/invoices?tab=unpaid">View unpaid</Link>}>
+            {overdueCount === 1 ? "1 invoice is past due" : `${overdueCount} invoices are past due`}
+          </AlertBanner>
+        ) : null}
+        <Card title="Customer invoices" className="pi-bills-list">
+          <PageTabs tabs={tabs} {...selection} label="Invoice views">
+            <PageTabPanel value="unpaid" className="tab-fade">
+              {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
+            </PageTabPanel>
+            <PageTabPanel value="all" className="tab-fade">
+              {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
+            </PageTabPanel>
+          </PageTabs>
+        </Card>
+      </Stack>
     </PullToRefresh>
+    </div>
   );
 }
 
@@ -523,6 +562,7 @@ function invoicePaymentAction(id: number, tab: string) {
 function AllInvoices({ rows }: { rows: Invoice[] }) {
   return (
     <DataTable
+      variant="card"
       id="customer-invoices"
       label="Invoices"
       rows={rows}
@@ -535,15 +575,15 @@ function AllInvoices({ rows }: { rows: Invoice[] }) {
         { key: "customer", label: "Customer", render: (invoice) => invoice.customer?.name ?? "—" },
         { key: "order", label: "Order", width: 130, render: (invoice) => invoice.salesOrder?.number ?? "—" },
         { key: "due", label: "Due", width: 120, render: (invoice) => formatDate(invoice.dueDate) },
-        { key: "status", label: "Status", width: 110, render: (invoice) => <StatusBadge status={invoice.status} /> },
+        { key: "status", label: "Status", width: 110, render: (invoice) => invoice.status },
         { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
       ]}
       phoneActions={(invoice) => invoice.status === "POSTED" && invoice.openCents > 0 ? invoicePaymentAction(invoice.id, "all") : null}
       phoneGroup={(invoice) => ({ key: invoice.customer?.id ?? "unassigned", label: invoice.customer?.name ?? "Customer not set" })}
       phone={(invoice, grouped) => ({
         title: grouped ? invoice.number : `${invoice.number} · ${invoice.customer?.name ?? ""}`,
-        meta: <span>Due {formatDate(invoice.dueDate)} · {invoice.status.toLowerCase()}</span>,
-        aside: <Text fw={600}><Money cents={invoice.openCents} /></Text>,
+        meta: <span>Due {formatDate(invoice.dueDate)}</span>,
+        aside: <><Text fw={600}><Money cents={invoice.openCents} /></Text><StatusPill status={invoice.status} /></>,
       })}
     />
   );
@@ -595,14 +635,16 @@ export function InvoiceDetail() {
       setBusy(false);
     }
   };
+  const overdue = current.status === "POSTED" && current.openCents > 0 && current.dueDate.slice(0, 10) < new Date().toISOString().slice(0, 10);
   return (
-    <Stack gap="lg">
+    <div className="pi-pilot">
+    <Stack gap="md">
       <PageHeader
         back={{ to: listUrl, label: "Invoices" }}
         title={current.number}
         subtitle={`Due ${formatDate(current.dueDate)}`}
         action={<Group>
-          <StatusBadge status={current.status} />
+          <StatusPill status={current.status} />
           {current.status === "POSTED" && eligibility.isSuccess ? <>
             <Text size="sm" c="dimmed">{eligibleQty > 0 ? `${plural(eligibleQty, "unit")} available to return` : "No units available to return"}</Text>
             {eligibleQty > 0 ? <Button component={Link} {...formLink(`/sales/invoices/${current.id}/return`)}>Return items</Button> : null}
@@ -610,11 +652,11 @@ export function InvoiceDetail() {
         </Group>}
       />
       <Text size="sm" c="dimmed">{current.customer?.name ?? "Customer"}{current.salesOrder ? ` · ${current.salesOrder.number}` : ""}</Text>
-      <SimpleGrid cols={{ base: 2, sm: 3 }}>
-        <Card withBorder className="section"><Text size="sm" c="dimmed">Total</Text><Money cents={current.totalCents} /></Card>
-        <Card withBorder className="section"><Text size="sm" c="dimmed">{current.openCents < 0 ? "Customer credit" : "Open"}</Text><Money cents={current.openCents} /></Card>
-      </SimpleGrid>
-      <Card withBorder className="section">
+      <div className="pi-kpis">
+        <KpiCard label="Total" value={usd(current.totalCents)} />
+        <KpiCard label={current.openCents < 0 ? "Customer credit" : "Open"} value={usd(current.openCents)} tone={overdue ? "warn" : undefined} />
+      </div>
+      <Card title="Lines">
         <Table>
           <Table.Thead><Table.Tr><Table.Th>Item</Table.Th><Table.Th ta="right">Qty</Table.Th><Table.Th ta="right">Price</Table.Th><Table.Th ta="right">Amount</Table.Th></Table.Tr></Table.Thead>
           <Table.Tbody>
@@ -631,72 +673,76 @@ export function InvoiceDetail() {
         <Group mt="md" justify="flex-end"><SalesTotals {...current} /></Group>
       </Card>
       {current.salesReturns?.length ? (
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">Returns</Title>
+        <Card title="Returns">
+          <Stack gap="sm">
           {current.salesReturns.map((doc) => (
             <Group key={doc.id} justify="space-between">
               <Anchor component={Link} to={`/sales/returns/${doc.id}`}>{doc.number}</Anchor>
-              <Group gap="xs"><Money cents={doc.totalCents} /><StatusBadge status={doc.status} /></Group>
+              <Group gap="xs"><Money cents={doc.totalCents} /><StatusPill status={doc.status} /></Group>
             </Group>
           ))}
+          </Stack>
         </Card>
       ) : null}
       {current.payments.length > 0 ? (
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">Payments</Title>
+        <Card title="Payments">
+          <Stack gap="sm">
           {current.payments.map((payment) => (
             <Group key={payment.id} justify="space-between">
               <Text>{payment.number} · {formatDate(payment.paidAt)} · {payment.method}</Text>
               <Money cents={payment.amountCents} />
             </Group>
           ))}
+          </Stack>
         </Card>
       ) : null}
       {canPay ? (
-        <Card withBorder className="section record-payment" id="record-payment" ref={paymentForm} tabIndex={-1}>
-          <Title order={3} mb="xs">Record payment</Title>
-          <Group align="flex-end">
-            <NumberInput
-              label="Amount $"
-              value={amount}
-              min={0}
-              decimalScale={2}
-              hideControls
-              handlersRef={amountSteps}
-              onChange={(v) => setAmount(Number(v) || 0)}
-              w={140 + hit * 2}
-              rightSectionWidth={hit * 2}
-              rightSectionPointerEvents="all"
-              rightSection={
-                <Group gap={0} wrap="nowrap">
-                  <ActionIcon type="button" variant="subtle" color="ink" size={hit} aria-label="Decrease amount" onPointerDown={(e) => { e.preventDefault(); amountSteps.current?.decrement(); }}>
-                    <IconChevronDown size={16} aria-hidden />
-                  </ActionIcon>
-                  <ActionIcon type="button" variant="subtle" color="ink" size={hit} aria-label="Increase amount" onPointerDown={(e) => { e.preventDefault(); amountSteps.current?.increment(); }}>
-                    <IconChevronUp size={16} aria-hidden />
-                  </ActionIcon>
-                </Group>
-              }
-            />
-            <HoldToConfirmButton onConfirm={() => act(() => post(`/customer-invoices/${current.id}/payments`, { amountCents: Math.round(amount * 100) }), "Payment recorded")} busy={busy} disabled={Math.round(amount * 100) <= 0} confirmed="Recording…">
-              Hold to record payment
-            </HoldToConfirmButton>
-          </Group>
-        </Card>
+        <div id="record-payment" className="record-payment" ref={paymentForm} tabIndex={-1}>
+          <Card title="Record payment">
+            <Group align="flex-end">
+              <NumberInput
+                label="Amount $"
+                value={amount}
+                min={0}
+                decimalScale={2}
+                hideControls
+                handlersRef={amountSteps}
+                onChange={(v) => setAmount(Number(v) || 0)}
+                w={140 + hit * 2}
+                rightSectionWidth={hit * 2}
+                rightSectionPointerEvents="all"
+                rightSection={
+                  <Group gap={0} wrap="nowrap">
+                    <ActionIcon type="button" variant="subtle" color="ink" size={hit} aria-label="Decrease amount" onPointerDown={(e) => { e.preventDefault(); amountSteps.current?.decrement(); }}>
+                      <IconChevronDown size={16} aria-hidden />
+                    </ActionIcon>
+                    <ActionIcon type="button" variant="subtle" color="ink" size={hit} aria-label="Increase amount" onPointerDown={(e) => { e.preventDefault(); amountSteps.current?.increment(); }}>
+                      <IconChevronUp size={16} aria-hidden />
+                    </ActionIcon>
+                  </Group>
+                }
+              />
+              <HoldToConfirmButton onConfirm={() => act(() => post(`/customer-invoices/${current.id}/payments`, { amountCents: Math.round(amount * 100) }), "Payment recorded")} busy={busy} disabled={Math.round(amount * 100) <= 0} confirmed="Recording…">
+                Hold to record payment
+              </HoldToConfirmButton>
+            </Group>
+          </Card>
+        </div>
       ) : null}
       {current.status === "POSTED" && current.paidCents === 0 && !current.salesReturns?.some((doc) => doc.status === "POSTED") ? (
-        <Card withBorder className="section">
+        <Card title="Void invoice">
           {voiding ? (
-            <>
-              <Text size="sm" mb="sm">Voiding reverses the invoice entry. Stock that already shipped stays shipped.</Text>
+            <Stack gap="sm">
+              <Text size="sm">Voiding reverses the invoice entry. Stock that already shipped stays shipped.</Text>
               <HoldToConfirmButton tone="danger" duration={1400} onConfirm={() => act(() => post(`/customer-invoices/${current.id}/void`), `${current.number} voided`)} busy={busy} confirmed="Voiding…">
                 Hold to void {current.number}
               </HoldToConfirmButton>
-            </>
+            </Stack>
           ) : <Button variant="default" onClick={() => setVoiding(true)}>Void…</Button>}
         </Card>
       ) : null}
     </Stack>
+    </div>
   );
 }
 

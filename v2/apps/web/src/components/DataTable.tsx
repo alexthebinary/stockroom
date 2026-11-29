@@ -7,13 +7,17 @@ import { Link, useNavigate } from "react-router-dom";
 import { usePhone } from "../lib/phone";
 import { SwipeRow } from "./PhoneList";
 import { Ruled, RuledRow } from "./Ruled";
+import { StatusPill } from "./StatusPill";
 
 export type Column<T> = {
   key: string;
   label: string;
+  /** A status column can return its status code to render a pill in card tables. */
   render: (row: T) => ReactNode;
   /** Fixed pixel width; the one column without a width takes the spare room. */
   width?: number;
+  /** Reserve this much room for the flexible column before scrolling the table. */
+  minWidth?: number;
   align?: "right";
   mono?: boolean;
   strong?: boolean;
@@ -49,6 +53,7 @@ function downloadCsv(filename: string, rows: Record<string, string | number | nu
 
 type Props<T> = {
   rows: T[];
+  variant?: "card" | "ruled";
   rowKey: (row: T) => string | number;
   columns: Column<T>[];
   label: string;
@@ -74,8 +79,15 @@ type Props<T> = {
   selectionActions?: (selected: T[]) => ReactNode;
 };
 
+const DOCUMENT_LABEL = /^(bill|order|invoice|receipt|shipment|document|transfer|return|credit|adjustment)$/i;
+
+/** Document numbers stay on one line. A fixed 104px bill column was clipping BILL-00008. */
+function isDocumentColumn(column: { key: string; label: string; primary?: boolean }) {
+  return column.key === "number" || (Boolean(column.primary) && DOCUMENT_LABEL.test(column.label.trim()));
+}
+
 /** One list pattern for every document and item list: a one-line-per-row table on wide screens, ruled rows on phones. */
-export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, phoneActions, selectable, id, prefetch, toolbar, selectionActions }: Props<T>) {
+export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, phoneActions, selectable, id, prefetch, toolbar, selectionActions }: Props<T>) {
   const isPhone = usePhone();
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
   const navigate = useNavigate();
@@ -126,6 +138,10 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
     return isPhone && phoneInset ? <div className="phone-inset">{list}</div> : list;
   }
 
+  const basis = (column: Column<T>) => (isDocumentColumn(column) ? Math.max(column.width ?? 0, column.minWidth ?? 0, 148) : (column.width ?? column.minWidth ?? 0));
+  const minWidth = columns.some((column) => column.minWidth || isDocumentColumn(column))
+    ? columns.reduce((sum, column) => sum + basis(column), selectable ? 44 : 0)
+    : undefined;
   const open = (row: T) => (to ? navigate(to(row)) : onOpen?.(row));
   const clickable = Boolean(to || onOpen);
   return (
@@ -164,12 +180,12 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
         </Group>
       </Group>
     ) : null}
-    <div className="data-table-scroll">
-    <table className="data-table">
+    <div className="data-table-scroll" data-variant={variant}>
+    <table className="data-table" style={{ minWidth }}>
       <caption className="visually-hidden">{label}</caption>
       <colgroup>
         {selectable ? <col style={{ width: 44 }} /> : null}
-        {columns.map((c) => <col key={c.key} style={c.width ? { width: c.width } : undefined} />)}
+        {columns.map((c) => <col key={c.key} className={isDocumentColumn(c) ? "doc" : undefined} style={isDocumentColumn(c) || !c.width ? undefined : { width: c.width }} />)}
       </colgroup>
       <thead>
         <tr>
@@ -179,7 +195,7 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
             </th>
           ) : null}
           {columns.map((c) => (
-            <th key={c.key} scope="col" className={c.align === "right" ? "num" : undefined}>
+            <th key={c.key} scope="col" className={[c.align === "right" ? "num" : "", isDocumentColumn(c) ? "doc" : ""].filter(Boolean).join(" ") || undefined}>
               {c.srOnly ? <span className="visually-hidden">{c.label}</span> : c.label}
             </th>
           ))}
@@ -194,11 +210,12 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
               </td>
             ) : null}
             {columns.map((c) => {
-              const cls = [c.align === "right" ? "num" : "", c.mono ? "mono" : "", c.strong ? "strong" : "", c.primary ? "name" : "", c.action ? "act" : ""].filter(Boolean).join(" ");
-              const content = c.render(row);
+              const cls = [c.align === "right" ? "num" : "", c.mono ? "mono" : "", c.strong ? "strong" : "", c.primary ? "name" : "", c.action ? "act" : "", isDocumentColumn(c) ? "doc" : ""].filter(Boolean).join(" ");
+              const rendered = c.render(row);
+              const content = variant === "card" && c.key === "status" && typeof rendered === "string" ? <StatusPill status={rendered} /> : rendered;
               const title = typeof content === "string" || typeof content === "number" ? String(content) : undefined;
               return (
-                <td key={c.key} className={cls || undefined} title={title} onClick={c.action ? (e) => e.stopPropagation() : undefined}>
+                <td key={c.key} className={cls || undefined} data-status-column={c.key === "status" || undefined} title={title} onClick={c.action ? (e) => e.stopPropagation() : undefined}>
                   {c.primary && clickable ? (
                     to ? (
                       <Link className="row-link" to={to(row)} onClick={(e) => e.stopPropagation()}>{content}</Link>

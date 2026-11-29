@@ -1,11 +1,13 @@
 import { barcodeKey } from "@pi/domain";
-import { ActionIcon, Alert, Button, Group, Loader, NumberInput, Progress, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Button, Group, NumberInput, Progress, Select, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconBarcode, IconCheck, IconMinus, IconPlus } from "@tabler/icons-react";
+import { IconArrowRight, IconBarcode, IconCheck, IconMinus, IconPlus } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { AlertBanner, Card } from "../../components/Card";
 import { TactileButton } from "../../components/kitchen/TactileButton";
 import { Ruled } from "../../components/Ruled";
-import { Problem, toastErr } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { Loading, PageHeader, plural, Problem, toastErr } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
 import { type ScanFeedback, Scanner } from "../scan/Scanner";
@@ -35,12 +37,12 @@ function blockReason(item: Item): string | null {
   return null;
 }
 
-function difference(line: CountLine): { text: string; color: string } | null {
+function difference(line: CountLine): { status: string; label: string } | null {
   if (!line.ready) return null;
   const delta = line.counted - line.expected;
-  if (delta < 0) return { text: `short ${-delta}`, color: "var(--warn-fg)" };
-  if (delta > 0) return { text: `over ${delta}`, color: "var(--mantine-color-blue-7)" };
-  return { text: "ok", color: "var(--ok-fg)" };
+  if (delta < 0) return { status: "OVERDUE", label: `short ${-delta}` };
+  if (delta > 0) return { status: "OPEN", label: `over ${delta}` };
+  return { status: "POSTED", label: "ok" };
 }
 
 /**
@@ -78,68 +80,68 @@ export function Stocktake() {
   const warehouse = warehouses.data?.find((w) => w.id === warehouseId) ?? null;
 
   return (
-    <Stack gap="lg">
-      <Group justify="space-between">
-        <div>
-          <Title order={1}>Stock count</Title>
-          <Text c="dimmed" size="sm">Count what is on the shelf and correct any difference.</Text>
-        </div>
-        <Text c="dimmed" size="sm">
-          Step {visibleStep} of {visibleSteps}
-        </Text>
-      </Group>
-      <Progress aria-label={`Step ${visibleStep} of ${visibleSteps}`} value={(visibleStep / visibleSteps) * 100} color="lime.4" size="sm" />
-      {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
-      {!warehouses.data && !warehouses.error ? <Loader /> : null}
+    <div className="pi-pilot">
+      <PageHeader
+        title="Stock count"
+        subtitle="Count what is on the shelf and correct any difference."
+        action={<StatusPill status="OPEN" label={`Step ${visibleStep} of ${visibleSteps}`} />}
+      />
+      <Stack gap="md">
+        <Progress aria-label={`Step ${visibleStep} of ${visibleSteps}`} value={(visibleStep / visibleSteps) * 100} color="lime.4" size="sm" />
+        {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
+        {!warehouses.data && !warehouses.error ? <Loading /> : null}
 
-      {posted && warehouseId ? (
-        <PostedStep docNumber={posted} onAnother={() => { setPosted(null); setLines([]); setStep(onlyWarehouse == null ? 1 : 2); void queryClient.invalidateQueries(); }} />
-      ) : null}
+        {posted && warehouseId ? (
+          <PostedStep docNumber={posted} onAnother={() => { setPosted(null); setLines([]); setStep(onlyWarehouse == null ? 1 : 2); void queryClient.invalidateQueries(); }} />
+        ) : null}
 
-      {!posted && step === 1 && warehouses.data && onlyWarehouse == null ? (
-        <WhereStep warehouses={warehouses.data} value={warehouseId} onPick={pickWarehouse} />
-      ) : null}
+        {!posted && step === 1 && warehouses.data && onlyWarehouse == null ? (
+          <WhereStep warehouses={warehouses.data} value={warehouseId} onPick={pickWarehouse} />
+        ) : null}
 
-      {!posted && step >= 2 && warehouseId && warehouse ? (
-        <CountStep
-          key={warehouse.id}
-          warehouse={warehouse}
-          step={step === 3 ? 3 : 2}
-          lines={lines}
-          setLines={setLines}
-          onStep={setStep}
-          onBack={onlyWarehouse == null ? () => setStep(1) : undefined}
-          onPosted={(docNumber) => {
-            setPosted(docNumber);
-            void queryClient.invalidateQueries();
-          }}
-        />
-      ) : null}
-    </Stack>
+        {!posted && step >= 2 && warehouseId && warehouse ? (
+          <CountStep
+            key={warehouse.id}
+            warehouse={warehouse}
+            step={step === 3 ? 3 : 2}
+            lines={lines}
+            setLines={setLines}
+            onStep={setStep}
+            onBack={onlyWarehouse == null ? () => setStep(1) : undefined}
+            onPosted={(docNumber) => {
+              setPosted(docNumber);
+              void queryClient.invalidateQueries();
+            }}
+          />
+        ) : null}
+      </Stack>
+    </div>
   );
 }
 
 function WhereStep({ warehouses, value, onPick }: { warehouses: Warehouse[]; value: number | null; onPick: (id: number) => void }) {
   return (
-    <Stack>
-      <Title order={2} size="lg" fw={500}>
-        Which warehouse are you counting?
-      </Title>
-      <Ruled label="Warehouses">
-        {warehouses.map((w) => (
-          <UnstyledButton key={w.id} className="ruled-row" onClick={() => onPick(w.id)} style={{ width: "100%", textAlign: "left" }}>
-            <div>
-              <div className="ruled-row-title">
-                {w.name}
-                {w.id === value ? <Text span inherit c="dimmed"> · Last used</Text> : null}
+    <Card title="Which warehouse are you counting?">
+      {warehouses.length === 0 ? (
+        <AlertBanner tone="warn" action={null}>
+          No warehouses yet. An admin adds them under Settings.
+        </AlertBanner>
+      ) : (
+        <Ruled label="Warehouses">
+          {warehouses.map((w) => (
+            <UnstyledButton key={w.id} className="ruled-row" onClick={() => onPick(w.id)} style={{ width: "100%", textAlign: "left", minHeight: 64 }}>
+              <div style={{ minWidth: 0 }}>
+                <div className="ruled-row-title">{w.name}</div>
+                <div className="ruled-row-meta">{w.code}</div>
               </div>
-              <div className="ruled-row-meta">{w.code}</div>
-            </div>
-          </UnstyledButton>
-        ))}
-      </Ruled>
-      {warehouses.length === 0 ? <Alert color="orange">No warehouses yet. An admin adds them under Settings.</Alert> : null}
-    </Stack>
+              <div className="ruled-row-aside">
+                {w.id === value ? <StatusPill status="RECEIVED" label="Last used" /> : <IconArrowRight size={16} aria-hidden="true" />}
+              </div>
+            </UnstyledButton>
+          ))}
+        </Ruled>
+      )}
+    </Card>
   );
 }
 
@@ -257,15 +259,20 @@ function CountStep({
   if (items.error) return <Problem error={items.error} retry={() => items.refetch()} />;
 
   return (
-    <Stack>
-      <Text c="dimmed">
-        {warehouse.name} ({warehouse.code})
-        {onBack ? (
-          <Button variant="subtle" size="compact-sm" ml="xs" onClick={onBack}>
-            Change
-          </Button>
-        ) : null}
-      </Text>
+    <Stack gap="md">
+      <Card>
+        <Group justify="space-between" align="center" wrap="nowrap">
+          <div>
+            <Text fw={600}>{warehouse.name}</Text>
+            <Text size="sm" c="dimmed">{warehouse.code}</Text>
+          </div>
+          {onBack ? (
+            <Button variant="default" size="compact-md" onClick={onBack}>
+              Change
+            </Button>
+          ) : null}
+        </Group>
+      </Card>
 
       {step === 2 ? (
         <>
@@ -273,22 +280,29 @@ function CountStep({
             <IconBarcode size={28} aria-hidden="true" />
             {lines.length ? "Scan more" : "Open scanner"}
           </TactileButton>
-          {note ? <Alert color="orange">{note}</Alert> : null}
-          <CountList lines={lines} onCounted={setCounted} />
-          <Select
-            label="No barcode? Search for the item"
-            placeholder="Name or SKU"
-            data={(items.data ?? []).map((item) => {
-              const why = blockReason(item);
-              return { value: String(item.id), label: why ? `${item.name} · ${item.sku} · ${why}` : `${item.name} · ${item.sku}`, disabled: why != null };
-            })}
-            value={pick}
-            onChange={chooseItem}
-            searchable
-            size="md"
+          {note ? <AlertBanner tone="warn" action={null}>{note}</AlertBanner> : null}
+          <CountList
+            title="Counted items"
+            subtitle={lines.length ? plural(lines.length, "item") : undefined}
+            empty="Nothing counted yet. Scan a barcode or search for an item."
+            lines={lines}
+            onCounted={setCounted}
           />
-          <Group justify="space-between" mt="md">
-            <div />
+          <Card title="Add by hand">
+            <Select
+              label="No barcode? Search for the item"
+              placeholder="Name or SKU"
+              data={(items.data ?? []).map((item) => {
+                const why = blockReason(item);
+                return { value: String(item.id), label: why ? `${item.name} · ${item.sku} · ${why}` : `${item.name} · ${item.sku}`, disabled: why != null };
+              })}
+              value={pick}
+              onChange={chooseItem}
+              searchable
+              size="md"
+            />
+          </Card>
+          <Group justify="flex-end" mt="xs">
             <Button size="lg" onClick={() => onStep(3)} disabled={lines.length === 0 || pending}>
               Review
             </Button>
@@ -298,23 +312,25 @@ function CountStep({
 
       {step === 3 ? (
         <>
-          <Title order={2} size="lg" fw={500}>
-            Review
-          </Title>
-          <Text>
-            Only lines that differ from on hand are posted. Items you did not count are left as they are. A partial count is fine.
-          </Text>
-          {diffs.length === 0 ? <Text c="dimmed">Nothing differs from on hand, so there is nothing to post.</Text> : <CountList lines={diffs} readOnly />}
-          <TextInput
-            label="Reason"
-            description="This text is stored on the adjustment."
-            value={reason}
-            onChange={(event) => setReason(event.currentTarget.value)}
-            required
-            size="md"
+          <CountList
+            title="Review"
+            subtitle="Only lines that differ from on hand are posted. Items you did not count are left as they are. A partial count is fine."
+            empty="Nothing differs from on hand, so there is nothing to post."
+            lines={diffs}
+            readOnly
           />
-          <Group justify="space-between" mt="md">
-            <Button variant="subtle" onClick={() => onStep(2)}>
+          <Card title="Adjustment note">
+            <TextInput
+              label="Reason"
+              description="This text is stored on the adjustment."
+              value={reason}
+              onChange={(event) => setReason(event.currentTarget.value)}
+              required
+              size="md"
+            />
+          </Card>
+          <Group justify="space-between" mt="xs">
+            <Button variant="subtle" size="md" onClick={() => onStep(2)}>
               Back to counting
             </Button>
             <TactileButton tone="signal" disabled={finishing || diffs.length === 0 || reason.trim().length < 3} onClick={() => void finish()}>
@@ -328,10 +344,10 @@ function CountStep({
       {scanning ? (
         <Scanner onScan={onScan} onClose={() => setScanning(false)}>
           <Group justify="space-between">
-            <Text c="white" fw={600}>
+            <Text fw={600} style={{ color: "var(--hero-text)" }}>
               {countedUnits} counted
             </Text>
-            <Text c="gray.4" size="sm" lineClamp={1}>
+            <Text size="sm" lineClamp={1} style={{ color: "var(--hero-muted)" }}>
               {lines.at(-1)?.name ?? "Aim at a barcode"}
             </Text>
           </Group>
@@ -341,71 +357,85 @@ function CountStep({
   );
 }
 
-function CountList({ lines, onCounted, readOnly }: { lines: CountLine[]; onCounted?: (itemId: number, value: number | string) => void; readOnly?: boolean }) {
-  if (lines.length === 0) return <Text c="dimmed">Nothing counted yet. Scan a barcode or search for an item.</Text>;
+function CountList({
+  title,
+  subtitle,
+  empty,
+  lines,
+  onCounted,
+  readOnly,
+}: {
+  title: string;
+  subtitle?: string;
+  empty: string;
+  lines: CountLine[];
+  onCounted?: (itemId: number, value: number | string) => void;
+  readOnly?: boolean;
+}) {
   return (
-    <Ruled label={readOnly ? "Differences" : "Counted items"}>
-      {lines.map((line) => {
-        const diff = difference(line);
-        return (
-          <div key={line.itemId} className="ruled-row" role="listitem" style={{ display: "block" }}>
-            <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
-              <div style={{ minWidth: 0 }}>
-                <div className="ruled-row-title">{line.name}</div>
-                <div className="ruled-row-meta">
-                  {line.sku} · on hand {line.ready ? line.expected : "…"}
+    <Card title={title} subtitle={subtitle}>
+      <Ruled label={readOnly ? "Differences" : "Counted items"} empty={empty}>
+        {lines.map((line) => {
+          const diff = difference(line);
+          return (
+            <div key={line.itemId} className="ruled-row" role="listitem" style={{ display: "block" }}>
+              <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
+                <div style={{ minWidth: 0 }}>
+                  <div className="ruled-row-title">{line.name}</div>
+                  <div className="ruled-row-meta">
+                    {line.sku} · on hand {line.ready ? line.expected : "…"}
+                  </div>
                 </div>
-              </div>
-              <Text fw={700} aria-live="polite" style={{ color: diff?.color, fontVariantNumeric: "tabular-nums" }}>
-                {diff?.text ?? "…"}
-              </Text>
-            </Group>
-            {readOnly ? (
-              <Text size="sm" mt={6}>
-                Counted {line.counted}
-              </Text>
-            ) : (
-              <Group gap={6} wrap="nowrap" mt={8}>
-                <ActionIcon size={44} variant="default" aria-label={`One fewer ${line.name}`} disabled={line.counted <= 0} onClick={() => onCounted?.(line.itemId, line.counted - 1)}>
-                  <IconMinus />
-                </ActionIcon>
-                <NumberInput
-                  aria-label={`Counted ${line.name}`}
-                  value={line.counted}
-                  onChange={(value) => onCounted?.(line.itemId, value)}
-                  min={0}
-                  allowDecimal={false}
-                  allowNegative={false}
-                  hideControls
-                  clampBehavior="strict"
-                  w={88}
-                  styles={{ input: { height: 44, minHeight: 44, textAlign: "center", fontSize: 20, fontWeight: 700 } }}
-                />
-                <ActionIcon size={44} variant="default" aria-label={`One more ${line.name}`} onClick={() => onCounted?.(line.itemId, line.counted + 1)}>
-                  <IconPlus />
-                </ActionIcon>
+                <span aria-live="polite">
+                  <StatusPill status={diff ? diff.status : "UNPAID"} label={diff ? diff.label : "…"} />
+                </span>
               </Group>
-            )}
-          </div>
-        );
-      })}
-    </Ruled>
+              {readOnly ? (
+                <Text size="sm" mt="xs">
+                  Counted {line.counted}
+                </Text>
+              ) : (
+                <Group gap={6} wrap="nowrap" mt="xs">
+                  <ActionIcon size={44} variant="default" aria-label={`One fewer ${line.name}`} disabled={line.counted <= 0} onClick={() => onCounted?.(line.itemId, line.counted - 1)}>
+                    <IconMinus />
+                  </ActionIcon>
+                  <NumberInput
+                    aria-label={`Counted ${line.name}`}
+                    value={line.counted}
+                    onChange={(value) => onCounted?.(line.itemId, value)}
+                    min={0}
+                    allowDecimal={false}
+                    allowNegative={false}
+                    hideControls
+                    clampBehavior="strict"
+                    w={88}
+                    styles={{ input: { height: 44, minHeight: 44, textAlign: "center", fontSize: "var(--text-lg)", fontWeight: 700 } }}
+                  />
+                  <ActionIcon size={44} variant="default" aria-label={`One more ${line.name}`} onClick={() => onCounted?.(line.itemId, line.counted + 1)}>
+                    <IconPlus />
+                  </ActionIcon>
+                </Group>
+              )}
+            </div>
+          );
+        })}
+      </Ruled>
+    </Card>
   );
 }
 
 function PostedStep({ docNumber, onAnother }: { docNumber: string; onAnother: () => void }) {
   return (
-    <Stack>
-      <Title order={2} size="lg" fw={500}>
-        Stock count posted
-      </Title>
-      <Text>
-        {docNumber} records every difference from this count.
-      </Text>
+    <Stack gap="md">
+      <Card title="Stock count posted" action={<StatusPill status="POSTED" label={docNumber} />}>
+        <Text size="sm" c="dimmed">
+          {docNumber} records every difference from this count.
+        </Text>
+      </Card>
       <TactileButton tone="signal" fullWidth to={`/adjustments/${encodeURIComponent(docNumber)}`}>
         Open {docNumber}
       </TactileButton>
-      <Button variant="default" onClick={onAnother}>
+      <Button variant="default" size="lg" onClick={onAnother}>
         Count again
       </Button>
     </Stack>

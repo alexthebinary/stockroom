@@ -6,7 +6,7 @@
 export type Anchor = { selector: string; label: string; offsetX: number; offsetY: number; pageX: number; pageY: number; viewportWidth: number };
 
 const MEANINGFUL = "button, a, input, select, textarea, label, [role], h1, h2, h3, h4, td, th, li, img, p";
-const generatedId = (id: string) => /^(mantine-|:r|«|r\d)/.test(id);
+const generatedId = (id: string) => /^(mantine-|:r|«|r\d|_[rR]_)/.test(id);
 
 /** The element a tap means: the nearest control, heading or cell, else what was hit. */
 export const targetOf = (el: Element) => el.closest(MEANINGFUL) ?? el;

@@ -3,6 +3,21 @@
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
   --text-xs: 12px; --text-sm: 14px; --text-md: 16px; --text-lg: 20px; --text-xl: 25px; --text-2xl: 31px;
   --phi: 1.618;
+  --radius-card: 14px;
+  --radius-control: 8px;
+  --text-hero: 44px;
+  --shadow-card: 0 2px 10px rgb(17 18 16 / 8%);
+  --canvas: var(--surface-sunken);
+  --hero-ink: #111210;
+  --hero-text: #eeefe9;
+  --hero-muted: #b0b3a8;
+  --hero-line: #2a2c27;
+  --hero-warning: #ffb877;
+  --chart-in: #748220;
+  --chart-out: #b65a23;
+  --chart-compare-muted: #686b62;
+  --fail-bg: rgba(183, 41, 34, 0.11);
+  --fail-fg: #9e2520;
   --surface: #fafaf7;
   --surface-sunken: #f0f1ec;
   --surface-border: #dcded6;
@@ -21,6 +36,11 @@
   --mantine-color-body: var(--surface);
 }
 :root[data-mantine-color-scheme="dark"] {
+  --chart-in: var(--signal);
+  --chart-out: var(--warn-fg);
+  --chart-compare-muted: #a3a69a;
+  --fail-bg: rgba(241, 102, 95, 0.15);
+  --fail-fg: #ffaaa5;
   --surface: #121311;
   --surface-sunken: #0c0d0b;
   --surface-border: #2a2c27;
@@ -220,6 +240,9 @@ a.ruled-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px;
 .data-table thead th { text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted);
   padding: var(--space-3); border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .data-table td { padding: 0 var(--space-3); height: 48px; border-bottom: 1px solid var(--line); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.data-table:has(td.doc) { table-layout: auto; }
+.data-table th.doc, .data-table td.doc { width: 1%; min-width: max-content; white-space: nowrap; overflow: visible; text-overflow: clip; }
+.data-table td.doc .row-link { white-space: nowrap; }
 .data-table .num { text-align: right; }
 .data-table .strong { font-weight: 600; color: var(--text-strong); }
 .data-table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
@@ -309,7 +332,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .fact-link { display: inline-flex; align-items: center; }
 @media (min-width: 900px) and (pointer: fine) { .fact-link { min-height: 24px; } }
 @media (min-width: 1100px) {
-  .detail-aside { grid-column: 2; grid-row: 1; position: sticky; top: 72px; padding-left: 24px; border-left: 1px solid var(--line); }
+  .detail-aside { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--app-shell-header-height, 56px) + var(--space-4)); padding-left: 24px; border-left: 1px solid var(--line); }
   .detail-main { grid-column: 1; grid-row: 1; }
 }
 
@@ -394,26 +417,11 @@ body:has([role="dialog"]) .fb-tab { display: none; }
 .mantine-Input-input[data-error] { border-color: var(--warn-fg); color: var(--text-strong); }
 .mantine-InputWrapper-required { color: var(--warn-fg); }
 
-/* ── Home dashboard (2026-11-11): what needs a person first, figures second, reassurance and help aside. ── */
-.section-label { margin: 0 0 var(--space-2); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
-.home-grid { display: grid; gap: var(--space-6); align-items: start; }
-.home-main, .home-aside { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
-/* One ink rule per section (the list's); the figures under it sit on hairlines. */
-.home-grid .stat { border-top-color: var(--line); }
+/* Linked and stacked figures on existing screens. */
 .stat[data-tone="warn"] .stat-value { color: var(--warn-fg); }
+@media (max-width: 575px) { .mantine-SimpleGrid-root > .stat:first-child:nth-last-child(odd) { grid-column: 1 / -1; } }
 .stat-link { color: inherit; text-decoration: none; }
 .stat-link:hover .stat-label { text-decoration: underline; }
-.books-ok { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) 0; border-top: 1px solid var(--ink); color: inherit; text-decoration: none; }
-.books-ok > svg { flex: none; margin-top: 2px; }
-.books-ok b { display: block; font-weight: 600; color: var(--text-strong); }
-.books-ok span > span { display: block; font-size: var(--text-sm); color: var(--text-muted); }
-.books-ok:hover b { text-decoration: underline; text-underline-offset: 3px; }
-/* Phones show figures two across; an odd first figure takes the full row instead of leaving a hole. */
-@media (max-width: 575px) { .mantine-SimpleGrid-root > .stat:first-child:nth-last-child(odd) { grid-column: 1 / -1; } }
-@media (min-width: 1100px) {
-  .home-grid { grid-template-columns: minmax(0, 1.62fr) minmax(280px, 1fr); }
-  .home-aside { padding-left: var(--space-5); border-left: 1px solid var(--line); }
-}
 
 /* ── Tables become cards under 768px: one record per block, each value beside its column name.
    Cell labels come from lib/domPolish.ts. The switch is at 900px, the same point where DataTable swaps

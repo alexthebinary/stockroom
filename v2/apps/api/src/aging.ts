@@ -15,3 +15,14 @@ export function payableTotals(open: { openCents: number; due: Date | number }[],
   const upcoming = open.filter((b) => daysLate(b.due, now) <= 0 && Number(b.due) <= Number(now) + 7 * DAY);
   return { payableCents: sum(open), dueThisWeekCents: sum(upcoming), overdueCents: sum(overdue) };
 }
+
+export const AGING_BUCKETS = ["current", "1-30", "31-60", "61-90", "90+"] as const;
+
+export function agingBucket(due: Date, asOf: Date) {
+  const late = daysLate(due, asOf);
+  if (late <= 0) return "current";
+  if (late <= 30) return "1-30";
+  if (late <= 60) return "31-60";
+  if (late <= 90) return "61-90";
+  return "90+";
+}

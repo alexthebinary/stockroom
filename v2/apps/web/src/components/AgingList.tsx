@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
-import { Group, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Group, Stack, Text, Title } from "@mantine/core";
+import { KpiCard } from "./Card";
 import { DataTable, type Column } from "./DataTable";
-import { formatDate, Money, Stat, usd } from "./ui";
+import { StatusPill } from "./StatusPill";
+import { formatDate, Money, usd } from "./ui";
 
 export type AgingParty = { id: number; name: string };
 export type AgingEntry = { id: number; number: string; dueDate: string; openCents: number; bucket: string; vendorInvoiceNumber?: string | null };
@@ -14,15 +16,15 @@ export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "b
     .filter((entry) => entry.bucket !== "current" && (bills || entry.openCents > 0))
     .reduce((sum, entry) => sum + entry.openCents, 0);
   return (
-    <SimpleGrid cols={{ base: 2, xs: 3 }} spacing={{ base: "xs", sm: "lg" }} mb="lg">
-      <Stat label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
-      <Stat label="Past due" value={usd(late)} tone={late !== undefined && late > 0 ? "warn" : undefined} />
-      <Stat label={bills ? "Vendors" : "Customers"} value={groups ? String(groups.length) : "—"} />
-    </SimpleGrid>
+    <div className="pi-kpis pi-bills-kpis">
+      <KpiCard label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
+      <KpiCard label="Past due" value={usd(late)} tone={late !== undefined && late > 0 ? "warn" : undefined} />
+      <KpiCard label={bills ? "Vendors" : "Customers"} value={groups ? String(groups.length) : "—"} />
+    </div>
   );
 }
 
-export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]; kind: "bill" | "invoice"; phoneActions?: (entry: AgingEntry) => ReactNode }) {
+export function AgingList({ groups, kind, phoneActions, status }: { groups: AgingGroup[]; kind: "bill" | "invoice"; phoneActions?: (entry: AgingEntry) => ReactNode; status?: (entry: AgingEntry) => string }) {
   const bills = kind === "bill";
   const document = bills ? "Bill" : "Invoice";
   const due = (entry: AgingEntry) => {
@@ -34,6 +36,7 @@ export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]
     { key: "number", label: document, primary: true, strong: true, width: 130, render: (entry) => entry.number },
     ...(bills ? [{ key: "vendor-invoice", label: "Vendor invoice", render: (entry: AgingEntry) => entry.vendorInvoiceNumber ?? "—" }] : []),
     { key: "due", label: "Due", render: due },
+    ...(status ? [{ key: "status", label: "Status", width: 110, render: status }] : []),
     { key: "open", label: "Open", strong: true, align: "right", width: 120, render: (entry) => <Money cents={entry.openCents} /> },
   ];
   return (
@@ -46,6 +49,7 @@ export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]
             <Money cents={totalCents} strong />
           </Group>
           <DataTable
+            variant="card"
             label={`${document}s for ${party.name}`}
             rows={entries}
             rowKey={(entry) => entry.id}
@@ -56,7 +60,7 @@ export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]
             phone={(entry) => ({
               title: entry.number,
               meta: <>{entry.vendorInvoiceNumber ? `Invoice ${entry.vendorInvoiceNumber} · ` : ""}{bills || entry.openCents > 0 ? "Due " : ""}{due(entry)}</>,
-              aside: <Money cents={entry.openCents} strong />,
+              aside: <><Money cents={entry.openCents} strong />{status ? <StatusPill status={status(entry)} /> : null}</>,
             })}
           />
         </Stack>
