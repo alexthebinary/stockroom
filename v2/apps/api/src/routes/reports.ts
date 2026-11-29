@@ -2,7 +2,8 @@ import { Axis, DEFAULT_ROLE_ACCOUNTS, DomainError, INVENTORY_ROLES, State } from
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
-import { DAY, daysLate, payableTotals } from "../aging";
+import { AGING_BUCKETS, DAY, agingBucket, payableTotals } from "../aging";
+import { outstandingAt, payableHistory } from "../aging-history";
 import { audit } from "../audit";
 import { checkBooks } from "../books";
 import { inTx, type Tx } from "../db";
@@ -254,43 +255,13 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     // Use effective journal dates, including reversals, rather than today's
     // mutable status and paid/credited totals. Each payment/credit identifies
     // its bill, so no allocation policy is needed.
-    const { bills, vendors, outstanding } = await db.$transaction(async (tx) => {
+    const { bills, vendors, effects } = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      const bills = await tx.vendorBill.findMany({ where: { billDate: { lte: asOf } }, orderBy: { dueDate: "asc" } });
-      const billIds = bills.map((b) => b.id);
-      const [vendors, payments, credits] = await Promise.all([
-        tx.vendor.findMany({ where: { id: { in: bills.flatMap((b) => b.vendorId == null ? [] : [b.vendorId]) } } }),
-        tx.payment.findMany({ where: { billId: { in: billIds } }, select: { id: true, billId: true } }),
-        tx.vendorCredit.findMany({ where: { billId: { in: billIds } }, select: { id: true, billId: true } }),
-      ]);
-      const paymentBills = new Map(payments.map((p) => [p.id, p.billId]));
-      const creditBills = new Map(credits.map((c) => [c.id, c.billId]));
-      const lines = await tx.journalLine.findMany({ where: { role: "payable", entry: {
-        date: { lte: asOf },
-        OR: [
-          { sourceType: { in: ["BILL", "BILL_VOID"] }, sourceId: { in: billIds } },
-          { sourceType: "PAYMENT", sourceId: { in: payments.map((p) => p.id) } },
-          { sourceType: "VENDOR_CREDIT", sourceId: { in: credits.map((c) => c.id) } },
-        ],
-      } }, include: { entry: { select: { sourceType: true, sourceId: true } } } });
-      const outstanding = new Map<number, number>();
-      for (const line of lines) {
-        const { sourceType, sourceId } = line.entry;
-        const billId = sourceType === "PAYMENT" ? paymentBills.get(sourceId)
-          : sourceType === "VENDOR_CREDIT" ? creditBills.get(sourceId) : sourceId;
-        if (billId != null) outstanding.set(billId, (outstanding.get(billId) ?? 0) + (line.side === "CREDIT" ? line.amountCents : -line.amountCents));
-      }
-      return { bills, vendors, outstanding };
+      return payableHistory(tx, asOf);
     }, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 });
-    const buckets = ["current", "1-30", "31-60", "61-90", "90+"] as const;
-    const bucketOf = (due: Date) => {
-      const late = daysLate(due, asOf);
-      if (late <= 0) return "current";
-      if (late <= 30) return "1-30";
-      if (late <= 60) return "31-60";
-      if (late <= 90) return "61-90";
-      return "90+";
-    };
+    const outstanding = outstandingAt(effects, asOf);
+    const buckets = AGING_BUCKETS;
+    const bucketOf = (due: Date) => agingBucket(due, asOf);
     const open = bills.map((b) => ({ ...b, openCents: outstanding.get(b.id) ?? 0 })).filter((b) => b.openCents !== 0);
     const byVendor = vendors.map((v) => {
       const mine = open.filter((b) => b.vendorId === v.id);

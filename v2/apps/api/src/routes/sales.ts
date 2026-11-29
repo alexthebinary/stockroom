@@ -2,7 +2,8 @@ import { type AmountLine, DomainError, State } from "@pi/domain";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
-import { DAY, daysLate } from "../aging";
+import { AGING_BUCKETS, DAY, agingBucket } from "../aging";
+import { outstandingAt, receivableHistory } from "../aging-history";
 import { audit } from "../audit";
 import { inTx, type Db, type Tx } from "../db";
 import { actorOf, idParam, notFound, parse } from "../http";
@@ -727,50 +728,13 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
   /** What customers owe, by customer, aged by days past the due date. */
   app.get("/api/reports/ar-aging", async (request) => {
     const { asOf } = parse(z.object({ asOf: z.coerce.date().default(() => new Date()) }), request.query);
-    const { invoices, customers, outstanding } = await db.$transaction(async (tx) => {
+    const { invoices, customers, effects } = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      const invoices = await tx.customerInvoice.findMany({ where: { invoiceDate: { lte: asOf } }, orderBy: { dueDate: "asc" } });
-      const invoiceIds = invoices.map((i) => i.id);
-      const [customers, payments, returns] = await Promise.all([
-        tx.customer.findMany({ where: { id: { in: invoices.map((i) => i.customerId) } } }),
-        tx.customerPayment.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { id: true, invoiceId: true } }),
-        tx.salesReturn.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { id: true, invoiceId: true } }),
-      ]);
-      const sourceInvoices = new Map([
-        ["CUSTOMER_PAYMENT", new Map(payments.map((p) => [p.id, p.invoiceId]))],
-        ["SALES_RETURN", new Map(returns.map((r) => [r.id, r.invoiceId]))],
-      ]);
-      const lines = await tx.journalLine.findMany({
-        where: {
-          role: "receivable",
-          entry: {
-            date: { lte: asOf },
-            OR: [
-              { sourceType: "CUSTOMER_INVOICE", sourceId: { in: invoiceIds } },
-              { sourceType: "CUSTOMER_PAYMENT", sourceId: { in: payments.map((p) => p.id) } },
-              { sourceType: "SALES_RETURN", sourceId: { in: returns.map((r) => r.id) } },
-            ],
-          },
-        },
-        include: { entry: { select: { sourceType: true, sourceId: true } } },
-      });
-      const outstanding = new Map<number, number>();
-      for (const line of lines) {
-        const { sourceType, sourceId } = line.entry;
-        const invoiceId = sourceType === "CUSTOMER_INVOICE" ? sourceId : sourceInvoices.get(sourceType)?.get(sourceId);
-        if (invoiceId != null) outstanding.set(invoiceId, (outstanding.get(invoiceId) ?? 0) + (line.side === "DEBIT" ? line.amountCents : -line.amountCents));
-      }
-      return { invoices, customers, outstanding };
+      return receivableHistory(tx, asOf);
     }, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 });
-    const buckets = ["current", "1-30", "31-60", "61-90", "90+"] as const;
-    const bucketOf = (due: Date) => {
-      const late = daysLate(due, asOf);
-      if (late <= 0) return "current";
-      if (late <= 30) return "1-30";
-      if (late <= 60) return "31-60";
-      if (late <= 90) return "61-90";
-      return "90+";
-    };
+    const outstanding = outstandingAt(effects, asOf);
+    const buckets = AGING_BUCKETS;
+    const bucketOf = (due: Date) => agingBucket(due, asOf);
     const open = invoices.map((i) => ({ ...i, openCents: outstanding.get(i.id) ?? 0 })).filter((i) => i.openCents !== 0);
     const byCustomer = customers.map((c) => {
       const mine = open.filter((i) => i.customerId === c.id);
