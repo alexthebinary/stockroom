@@ -8,6 +8,7 @@ import { Chips } from "../../components/onboarding/Onboarding";
 import { toastErr, toastOk } from "../../components/ui";
 import { get, patch, post } from "../../lib/api";
 import { deviceContext } from "../../lib/diagnostics";
+import { usePhone } from "../../lib/phone";
 import { useProfile } from "../../lib/profile";
 import type { Setup } from "../../lib/types";
 import { type Anchor, anchorAt, locate, targetOf } from "./anchor";
@@ -88,7 +89,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { profile } = useProfile();
-  const phone = useMediaQuery("(max-width: 640px)");
+  const phone = usePhone();
   const narrow = useMediaQuery("(max-width: 899px)");
   const inHeader = narrow && !phone && inShell;
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });

@@ -1,10 +1,11 @@
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconPencil, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBlurErrors } from "../../components/form";
+import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { Loading, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
@@ -18,7 +19,13 @@ type ReceiptRow = { id: number; number: string; state: string; receivedAt: strin
 type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null };
 type OtherTx = { number: string; type: string; date: string; qty: number; lines: number; actor: string };
 type Facets = { brands: string[]; categories: string[] };
-const STOCK_TABS = ["inventory", "receipts", "shipments", "adjustments", "transfers"] as const;
+const STOCK_TABS = [
+  { value: "inventory", label: "Inventory" },
+  { value: "receipts", label: "Warehouse receipts" },
+  { value: "shipments", label: "Sales shipments" },
+  { value: "adjustments", label: "Stock adjustments" },
+  { value: "transfers", label: "Transfers" },
+] as const;
 
 /** One CSV line of the Stock page's "Export CSV". */
 export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
@@ -30,7 +37,7 @@ export function Items() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
-  const tab = STOCK_TABS.find((value) => value === requestedTab) ?? "inventory";
+  const tab = STOCK_TABS.find(({ value }) => value === requestedTab)?.value ?? "inventory";
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -79,15 +86,13 @@ export function Items() {
         ),
         transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} to="/transfers/new">New transfer</Button> : null,
       }[tab]} />
-      <Tabs value={tab} onChange={(v) => setSearchParams(v && v !== "inventory" ? { tab: v } : {}, { replace: true })} keepMounted={false}>
-      <Tabs.List mb="md">
-        <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
-        <Tabs.Tab value="receipts">Warehouse receipts</Tabs.Tab>
-        <Tabs.Tab value="shipments">Sales shipments</Tabs.Tab>
-        <Tabs.Tab value="adjustments">Stock adjustments</Tabs.Tab>
-        <Tabs.Tab value="transfers">Transfers</Tabs.Tab>
-      </Tabs.List>
-      <Tabs.Panel value="inventory" className="tab-fade">
+      <PageTabs tabs={[...STOCK_TABS]} value={tab} label="Stock views" onChange={(v) => setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        if (v === "inventory") next.delete("tab");
+        else next.set("tab", v);
+        return next;
+      }, { replace: true })}>
+      <PageTabPanel value="inventory" className="tab-fade">
       <Stack gap="xs" mb="md">
         <TextInput aria-label="Search stock" placeholder="Search name, SKU, brand or barcode" value={search} onChange={(e) => setSearch(e.currentTarget.value)} size="md" />
         <SavedViews
@@ -163,8 +168,8 @@ export function Items() {
         }}
       />
       )}
-      </Tabs.Panel>
-      <Tabs.Panel value="receipts" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="receipts" className="tab-fade">
       <section aria-label="Warehouse receipts">
         {receipts.error ? <Problem error={receipts.error} retry={() => receipts.refetch()} /> : (
         <DataTable
@@ -195,8 +200,8 @@ export function Items() {
         />
         )}
       </section>
-      </Tabs.Panel>
-      <Tabs.Panel value="shipments" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="shipments" className="tab-fade">
       <section aria-label="Sales shipments">
         {shipments.error ? <Problem error={shipments.error} retry={() => shipments.refetch()} /> : (
         <DataTable
@@ -223,8 +228,8 @@ export function Items() {
         />
         )}
       </section>
-      </Tabs.Panel>
-      <Tabs.Panel value="adjustments" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="adjustments" className="tab-fade">
       <section aria-label="Stock adjustments">
         {otherTx.error ? <Problem error={otherTx.error} retry={() => otherTx.refetch()} /> : (
         <DataTable
@@ -250,15 +255,15 @@ export function Items() {
         />
         )}
       </section>
-      </Tabs.Panel>
-      <Tabs.Panel value="transfers" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="transfers" className="tab-fade">
         <Stack gap="md">
           {transferWarehouses.error ? <Problem error={transferWarehouses.error} retry={() => transferWarehouses.refetch()} /> : null}
           {transferWarehouses.data && transferWarehouses.data.length < 2 ? <TransferWarehouseNotice /> : null}
           <TransferList />
         </Stack>
-      </Tabs.Panel>
-      </Tabs>
+      </PageTabPanel>
+      </PageTabs>
       <Modal opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">
         {adding || editing ? (
           <EditItem

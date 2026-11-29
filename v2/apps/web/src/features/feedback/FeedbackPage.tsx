@@ -1,9 +1,10 @@
-import { Alert, Badge, Button, Drawer, Group, Tabs, Text } from "@mantine/core";
+import { Alert, Badge, Button, Drawer, Group, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconAlertCircle, IconCopy, IconDownload } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { Loading, PageHeader, toastErr, toastOk } from "../../components/ui";
 import { get, patch } from "../../lib/api";
 import { ClarifyChat } from "./ClarifyChat";
@@ -155,14 +156,11 @@ export function FeedbackPage() {
           </Group>
         }
       />
-      <Tabs value={status} onChange={(value) => value && setSelectedStatus(value as Tab)}>
-        <Tabs.List mb="md" className="feedback-views" aria-label="Feedback view">
-          {views.map(({ value, label }) => <Tabs.Tab key={value} value={value}>{label}</Tabs.Tab>)}
-        </Tabs.List>
+      <PageTabs tabs={views} value={status} label="Feedback view" onChange={(value) => setSelectedStatus(value as Tab)}>
         {views.map(({ value }) => (
-          <Tabs.Panel key={value} value={value}>{value === status ? content : null}</Tabs.Panel>
+          <PageTabPanel key={value} value={value}>{value === status ? content : null}</PageTabPanel>
         ))}
-      </Tabs>
+      </PageTabs>
       {status === null ? <Loading /> : null}
       <Drawer
         opened={chatFor != null}

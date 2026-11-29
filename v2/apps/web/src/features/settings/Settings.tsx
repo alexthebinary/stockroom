@@ -1,8 +1,9 @@
-import { Alert, Button, Card, Group, Select, Stack, Switch, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Card, Group, Select, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBlurErrors } from "../../components/form";
+import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { PageHeader, toastErr, toastOk } from "../../components/ui";
 import { del, get, post, type Profile, put } from "../../lib/api";
 import { JOB_LABEL } from "../../lib/profile";
@@ -11,6 +12,14 @@ import { formatAccount, postingAccountOptions, useAccountAssignments } from "./a
 import { CompaniesPanel, TestCompanyNotice } from "./Companies";
 import { TransactionMap } from "./TransactionMap";
 
+const SETTINGS_TABS = [
+  { value: "team", label: "Team" },
+  { value: "places", label: "Warehouses & vendors" },
+  { value: "accounts", label: "Accounts" },
+  { value: "txmap", label: "Transaction map" },
+  { value: "company", label: "Company" },
+];
+
 export function Settings() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "";
@@ -18,35 +27,28 @@ export function Settings() {
   return (
     <>
       <PageHeader title="Settings" />
-      <Tabs value={active} onChange={(value) => setParams((previous) => {
+      <PageTabs tabs={SETTINGS_TABS} value={active} label="Settings views" keepMounted onChange={(value) => setParams((previous) => {
         const next = new URLSearchParams(previous);
         if (value && value !== "team") next.set("tab", value);
         else next.delete("tab");
         return next;
       }, { replace: true })}>
-        <Tabs.List mb="md">
-          <Tabs.Tab value="team">Team</Tabs.Tab>
-          <Tabs.Tab value="places">Warehouses & vendors</Tabs.Tab>
-          <Tabs.Tab value="accounts">Accounts</Tabs.Tab>
-          <Tabs.Tab value="txmap">Transaction map</Tabs.Tab>
-          <Tabs.Tab value="company">Company</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="team">
+        <PageTabPanel value="team">
           <Team />
-        </Tabs.Panel>
-        <Tabs.Panel value="places">
+        </PageTabPanel>
+        <PageTabPanel value="places">
           <Places />
-        </Tabs.Panel>
-        <Tabs.Panel value="accounts">
+        </PageTabPanel>
+        <PageTabPanel value="accounts">
           <Accounts />
-        </Tabs.Panel>
-        <Tabs.Panel value="txmap">
+        </PageTabPanel>
+        <PageTabPanel value="txmap">
           <TransactionMap />
-        </Tabs.Panel>
-        <Tabs.Panel value="company">
+        </PageTabPanel>
+        <PageTabPanel value="company">
           <Company />
-        </Tabs.Panel>
-      </Tabs>
+        </PageTabPanel>
+      </PageTabs>
     </>
   );
 }

@@ -1,10 +1,10 @@
-import { Button, Card, Modal, Select, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
+import { Button, Card, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
-import { PageTabs, usePageTab } from "../../components/PageTabs";
+import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
 import { get, post } from "../../lib/api";
@@ -69,14 +69,14 @@ export function BillDesk() {
       />
       <AgingSummary kind="bill" groups={groups} />
       <PageTabs tabs={tabs} {...selection} label="Bill views">
-        <Tabs.Panel value="unknown" className="tab-fade">
+        <PageTabPanel value="unknown" className="tab-fade">
           {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
-        </Tabs.Panel>
-        <Tabs.Panel value="unpaid" className="tab-fade">
+        </PageTabPanel>
+        <PageTabPanel value="unpaid" className="tab-fade">
           {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={groups} /> : <Loading />}
-        </Tabs.Panel>
-        <Tabs.Panel value="review" className="tab-fade">{billList}</Tabs.Panel>
-        <Tabs.Panel value="all" className="tab-fade">{billList}</Tabs.Panel>
+        </PageTabPanel>
+        <PageTabPanel value="review" className="tab-fade">{billList}</PageTabPanel>
+        <PageTabPanel value="all" className="tab-fade">{billList}</PageTabPanel>
       </PageTabs>
     </>
   );

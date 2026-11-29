@@ -1,9 +1,9 @@
-import { Alert, Anchor, Button, Card, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { PageTabs, usePageTab } from "../../components/PageTabs";
+import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -45,7 +45,7 @@ export function SalesReturns() {
     <Stack>
       <PageHeader title="Returns" />
       <PageTabs tabs={tabs} {...selection} label="Return views">
-      <Tabs.Panel value={selection.value} className="tab-fade">
+      <PageTabPanel value={selection.value} className="tab-fade">
       {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : !returns.data ? <Loading /> : (
         <DataTable
           id="sales-returns"
@@ -69,7 +69,7 @@ export function SalesReturns() {
           })}
         />
       )}
-      </Tabs.Panel>
+      </PageTabPanel>
       </PageTabs>
     </Stack>
   );

@@ -13,9 +13,6 @@
 .fb-header-button .fb-tab-count { position: absolute; top: 0; right: 0; }
 [data-mantine-color-scheme] .feedback-attention { background: var(--warn-bg); color: var(--warn-fg); }
 .feedback-attention .mantine-Alert-message { color: var(--text); }
-@media (max-width: 899px) {
-  .feedback-views .mantine-Tabs-tab { padding-inline: var(--space-3); }
-}
 @media (max-width: 359px) {
   body:has(.fb-header-button) .brand-link .mantine-Text-root { display: none; }
 }

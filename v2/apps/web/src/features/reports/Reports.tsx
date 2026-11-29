@@ -1,9 +1,10 @@
 import { EVENTS, type EventType } from "@pi/domain";
-import { Alert, Button, Card, Checkbox, Group, NativeSelect, Select, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Card, Checkbox, Group, NativeSelect, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { IconAlertTriangle, IconCircleCheck, IconDownload } from "@tabler/icons-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { DataTable } from "../../components/DataTable";
 import { get, post } from "../../lib/api";
@@ -147,15 +148,12 @@ export function Reports() {
   return (
     <>
       <PageHeader title="Reports" />
-      <Tabs value={category.value} onChange={(value) => {
+      <PageTabs tabs={REPORT_CATEGORIES} value={category.value} label="Report categories" keepMounted onChange={(value) => {
         const next = REPORT_CATEGORIES.find((group) => group.value === value);
         if (next && next !== category) selectReport(next.value, next.tabs[0]!);
       }}>
-        <Tabs.List mb="md" aria-label="Report categories">
-          {REPORT_CATEGORIES.map((group) => <Tabs.Tab key={group.value} value={group.value}>{group.label}</Tabs.Tab>)}
-        </Tabs.List>
         {REPORT_CATEGORIES.map((group) => (
-          <Tabs.Panel key={group.value} value={group.value}>
+          <PageTabPanel key={group.value} value={group.value}>
             {group === category ? (
               <NativeSelect label="Report" value={tab} onChange={(event) => selectReport(group.value, event.currentTarget.value)}
                 data={group.tabs.map((value) => ({ value, label: REPORT_TABS[value].label }))} maw={280} mb="md" />
@@ -164,9 +162,9 @@ export function Reports() {
               const Report = REPORT_TABS[value].component;
               return <div key={value} hidden={value !== tab}><Report /></div>;
             })}
-          </Tabs.Panel>
+          </PageTabPanel>
         ))}
-      </Tabs>
+      </PageTabs>
     </>
   );
 }

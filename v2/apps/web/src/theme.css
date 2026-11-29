@@ -463,3 +463,12 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 .mantine-Avatar-placeholder { font-size: var(--text-sm); }
 .row-link { display: inline-block; padding-block: 2px; }
 .printer-screen { font-size: var(--text-sm); }
+
+.page-segments {
+  overflow-x: auto;
+  margin-bottom: var(--space-4);
+  scrollbar-width: thin;
+}
+.page-segments .mantine-SegmentedControl-root { background: var(--surface-sunken); }
+.page-segments[data-scroll] .mantine-SegmentedControl-root { min-width: max-content; }
+.page-segments .mantine-SegmentedControl-label { padding-inline: var(--space-2); }

@@ -1,11 +1,11 @@
-import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
-import { orderLifecycleTabs, PageTabs, usePageTab } from "../../components/PageTabs";
+import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -498,12 +498,12 @@ export function Invoices() {
       <PageHeader title="Invoices" subtitle="Track what customers owe." />
       <AgingSummary kind="invoice" groups={groups} />
       <PageTabs tabs={tabs} {...selection} label="Invoice views">
-        <Tabs.Panel value="unpaid" className="tab-fade">
+        <PageTabPanel value="unpaid" className="tab-fade">
           {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} /> : <Loading />}
-        </Tabs.Panel>
-        <Tabs.Panel value="all" className="tab-fade">
+        </PageTabPanel>
+        <PageTabPanel value="all" className="tab-fade">
           {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={rows} /> : <Loading />}
-        </Tabs.Panel>
+        </PageTabPanel>
       </PageTabs>
     </>
   );
