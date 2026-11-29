@@ -1,25 +1,34 @@
-import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Button, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconAdjustmentsHorizontal, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
+import { DataTable } from "../../components/DataTable";
+import { useBlurErrors } from "../../components/form";
 import { orderLifecycleTabs, PageTabs } from "../../components/PageTabs";
 import { PullToRefresh } from "../../components/PhoneList";
-import { DataTable } from "../../components/DataTable";
+import { Ruled, RuledRow } from "../../components/Ruled";
 import { SavedViews } from "../../components/SavedViews";
-import { formatDate, Loading, Money, PageHeader, Problem, ReceivingBadge, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
-import { useBlurErrors } from "../../components/form";
+import { StatusPill } from "../../components/StatusPill";
+import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { filterOrders, orderFilterKeys, orderFilterOptions, readOrderFilters, type OrderFilterKey } from "../../lib/orderFilters";
 import type { Item, PurchaseOrder, Vendor, Warehouse } from "../../lib/types";
 
+function ReceivingPill({ status, held }: { status: string; held?: number }) {
+  if (status === "PARTIAL") return <StatusPill status="PARTIAL" label={held ? "Part received · awaiting bill" : "Part received"} />;
+  if (status === "RECEIVED" && held) return <StatusPill status="PENDING_BILL" label="Received · awaiting bill" />;
+  return <StatusPill status={status} />;
+}
+
 function Axes({ po }: { po: PurchaseOrder }) {
   return (
-    <Group gap={6}>
-      <StatusBadge status={po.billingStatus} />
-      <StatusBadge status={po.paymentStatus} />
-      <ReceivingBadge status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} />
+    <Group gap={6} wrap="wrap">
+      <StatusPill status={po.billingStatus} />
+      <StatusPill status={po.paymentStatus} />
+      <ReceivingPill status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} />
     </Group>
   );
 }
@@ -42,90 +51,110 @@ export function Orders() {
     orderFilterKeys.forEach((key) => next.delete(key));
     return next;
   });
-  const wide = useMediaQuery("(min-width: 900px)") ?? true;
   const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
-  if (orders.error) return <><PageHeader title="Purchase orders" /><Problem error={orders.error} retry={orders.refetch} /></>;
-  if (!orders.data) return <><PageHeader title="Purchase orders" /><Loading /></>;
+  if (orders.error) return <div className="pi-pilot"><PageHeader title="Purchase orders" /><Problem error={orders.error} retry={orders.refetch} /></div>;
+  if (!orders.data) return <div className="pi-pilot"><PageHeader title="Purchase orders" /><Loading /></div>;
   const filtered = filterOrders(orders.data, filters);
   const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const vendors = [...new Map(orders.data.flatMap((po) => po.vendor ? [[String(po.vendor.id), po.vendor.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <PullToRefresh onRefresh={orders.refetch}>
-      <PageHeader
-        title="Purchase orders"
-        action={
-          <Button component={Link} to="/orders/new" leftSection={<IconPlus size={18} />}>
-            New
-          </Button>
-        }
-      />
-      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
-      <Stack gap="sm" mb="lg">
-        <TextInput label="Search orders" placeholder="PO number, vendor, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
-        <Group>
-          <Button variant="default" size="compact-md" leftSection={<IconAdjustmentsHorizontal size={16} />} onClick={() => setFiltersOpen(!showFilters)} aria-expanded={showFilters} aria-controls="order-filters">
-            Filters{activeCount ? ` (${activeCount})` : ""}
-          </Button>
-        </Group>
-        <Collapse expanded={showFilters} id="order-filters">
-        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} style={{ minWidth: 0 }}>
-          <Select label="Vendor" placeholder="All vendors" data={vendors} value={filters.vendorId || null} onChange={(value) => updateFilter("vendorId", value)} searchable clearable nothingFoundMessage="No vendors found" />
-          <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
-          <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
-          <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
-          <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
-          <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
-        </SimpleGrid>
-        </Collapse>
-        <SavedViews
-          storageKey="orders"
-          current={Object.fromEntries(orderFilterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
-          apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); orderFilterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
+    <div className="pi-pilot">
+      <PullToRefresh onRefresh={orders.refetch}>
+        <PageHeader
+          title="Purchase orders"
+          subtitle="Orders to vendors, deliveries and bills."
+          action={
+            <Button component={Link} to="/orders/new" leftSection={<IconPlus size={18} aria-hidden="true" />}>
+              New
+            </Button>
+          }
         />
-        <Group justify="space-between">
-          <Text size="sm" c="dimmed" role="status">{filtered.length} of {orders.data.length} orders</Text>
-          {activeCount > 0 || filters.search ? <Button variant="subtle" onClick={clearFilters}>Clear filters</Button> : null}
-        </Group>
-      </Stack>
-      <DataTable
-        id="orders"
-        prefetch={(po) => void queryClient.prefetchQuery({ queryKey: ["order", String(po.id)], queryFn: () => get(`/purchase-orders/${po.id}`), staleTime: 30_000 })}
-        label="Purchase orders"
-        rows={filtered}
-        rowKey={(po) => po.id}
-        to={(po) => `/orders/${po.id}`}
-        selectable={{ filename: "orders-selected.csv", csv: (po) => ({ Order: po.number, Vendor: po.vendor?.name, Created: formatDate(po.createdAt), By: po.createdBy, Billing: po.billingStatus, Payment: po.paymentStatus, Receiving: po.receivingStatus, Total: ((po.totalEstimateCents ?? 0) / 100).toFixed(2) }) }}
-        empty={orders.data.length ? "No orders match these filters." : <><div>No orders yet. Create one, or let the dock open one by scanning a surprise delivery.</div><Button component={Link} to="/orders/new" size="compact-md" mt="sm">New purchase order</Button></>}
-        columns={[
-          { key: "number", label: "Order", width: 130, primary: true, strong: true, render: (po) => po.number },
-          { key: "vendor", label: "Vendor", render: (po) => po.vendor?.name ?? "Vendor not set" },
-          { key: "date", label: "Created", width: 120, render: (po) => formatDate(po.createdAt) },
-          { key: "by", label: "By", width: 110, render: (po) => (po.source === "SCAN" ? "Dock" : po.createdBy) },
-          { key: "billing", label: "Billing", width: 120, render: (po) => <StatusBadge status={po.billingStatus} /> },
-          { key: "payment", label: "Payment", width: 110, render: (po) => <StatusBadge status={po.paymentStatus} /> },
-          { key: "receiving", label: "Receiving", width: 190, render: (po) => <ReceivingBadge status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} /> },
-          { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (po) => <Money cents={po.totalEstimateCents} /> },
-        ]}
-        phoneGroup={(po) => ({ key: po.vendorId ?? "unassigned", label: po.vendor?.name ?? "Vendor not set" })}
-        phone={(po, grouped) => ({
-          title: grouped ? po.number : `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
-          meta: (
-            <Stack gap={6} mt={4}>
-              <span>
-                {po.source === "SCAN" ? "Opened at the dock" : `By ${po.createdBy}`} · {formatDate(po.createdAt)}
-                {po.lifecycle !== "OPEN" ? ` · ${po.lifecycle.toLowerCase()}` : ""}
-              </span>
-              <Axes po={po} />
+        <Stack gap="md">
+          <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
+          <Card>
+            <Stack gap="sm">
+              <Group align="flex-end" gap="sm" wrap="wrap">
+                <TextInput
+                  label="Search orders"
+                  placeholder="PO number, vendor, item SKU or name"
+                  value={filters.search}
+                  onChange={(event) => updateFilter("search", event.currentTarget.value)}
+                  style={{ flex: "1 1 220px", minWidth: 0 }}
+                />
+                <Button
+                  variant="default"
+                  leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />}
+                  onClick={() => setFiltersOpen(!showFilters)}
+                  aria-expanded={showFilters}
+                  aria-controls="order-filters"
+                >
+                  Filters{activeCount ? ` (${activeCount})` : ""}
+                </Button>
+              </Group>
+              <Collapse expanded={showFilters} id="order-filters">
+                <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} style={{ minWidth: 0 }}>
+                  <Select label="Vendor" placeholder="All vendors" data={vendors} value={filters.vendorId || null} onChange={(value) => updateFilter("vendorId", value)} searchable clearable nothingFoundMessage="No vendors found" />
+                  <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
+                  <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
+                  <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
+                  <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
+                  <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
+                </SimpleGrid>
+              </Collapse>
+              <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+                <SavedViews
+                  storageKey="orders"
+                  current={Object.fromEntries(orderFilterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
+                  apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); orderFilterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
+                />
+                <Group gap="xs" align="center">
+                  <Text size="sm" c="dimmed" role="status">{filtered.length} of {orders.data.length} orders</Text>
+                  {activeCount > 0 || filters.search ? <Button variant="subtle" size="compact-md" onClick={clearFilters}>Clear filters</Button> : null}
+                </Group>
+              </Group>
             </Stack>
-          ),
-          aside: <Text fw={600}><Money cents={po.totalEstimateCents} /></Text>,
-        })}
-      />
-    </PullToRefresh>
+          </Card>
+          <DataTable
+            id="orders"
+            prefetch={(po) => void queryClient.prefetchQuery({ queryKey: ["order", String(po.id)], queryFn: () => get(`/purchase-orders/${po.id}`), staleTime: 30_000 })}
+            label="Purchase orders"
+            rows={filtered}
+            rowKey={(po) => po.id}
+            to={(po) => `/orders/${po.id}`}
+            selectable={{ filename: "orders-selected.csv", csv: (po) => ({ Order: po.number, Vendor: po.vendor?.name, Created: formatDate(po.createdAt), By: po.createdBy, Billing: po.billingStatus, Payment: po.paymentStatus, Receiving: po.receivingStatus, Total: ((po.totalEstimateCents ?? 0) / 100).toFixed(2) }) }}
+            empty={orders.data.length ? "No orders match these filters." : <><div>No orders yet. Create one, or let the dock open one by scanning a surprise delivery.</div><Button component={Link} to="/orders/new" size="compact-md" mt="sm">New purchase order</Button></>}
+            columns={[
+              { key: "number", label: "Order", width: 112, primary: true, strong: true, render: (po) => po.number },
+              { key: "vendor", label: "Vendor", minWidth: 168, render: (po) => po.vendor?.name ?? "Vendor not set" },
+              { key: "date", label: "Created", width: 124, render: (po) => formatDate(po.createdAt) },
+              { key: "by", label: "By", width: 132, render: (po) => (po.source === "SCAN" ? "Dock" : po.createdBy) },
+              { key: "billing", label: "Billing", width: 108, render: (po) => <StatusPill status={po.billingStatus} /> },
+              { key: "payment", label: "Payment", width: 102, render: (po) => <StatusPill status={po.paymentStatus} /> },
+              { key: "receiving", label: "Receiving", width: 204, render: (po) => <ReceivingPill status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} /> },
+              { key: "total", label: "Total", width: 116, align: "right", strong: true, render: (po) => <Money cents={po.totalEstimateCents} /> },
+            ]}
+            phoneGroup={(po) => ({ key: po.vendorId ?? "unassigned", label: po.vendor?.name ?? "Vendor not set" })}
+            phone={(po, grouped) => ({
+              title: grouped ? po.number : `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
+              meta: (
+                <Stack gap={6} mt={4}>
+                  <span>
+                    {po.source === "SCAN" ? "Opened at the dock" : `By ${po.createdBy}`} · {formatDate(po.createdAt)}
+                    {po.lifecycle !== "OPEN" ? ` · ${po.lifecycle.toLowerCase()}` : ""}
+                  </span>
+                  <Axes po={po} />
+                </Stack>
+              ),
+              aside: <Text fw={600}><Money cents={po.totalEstimateCents} /></Text>,
+            })}
+          />
+        </Stack>
+      </PullToRefresh>
+    </div>
   );
 }
 
@@ -174,55 +203,65 @@ export function NewOrder() {
   };
   const label = (i: number, text: string) => (stacked || i === 0 ? { label: text } : { "aria-label": `${text}, line ${i + 1}` });
   return (
-    <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-    <Stack gap="lg" maw={880}>
-      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title="New purchase order" />
-      {loadError ? <Problem error={loadError} retry={() => { void vendors.refetch(); void warehouses.refetch(); void items.refetch(); }} /> : null}
-      <SimpleGrid cols={{ base: 1, sm: 2 }}>
-        <Select
-          label="Vendor" withAsterisk placeholder={vendors.isLoading ? "Loading vendors…" : "Choose a vendor"} disabled={vendors.isLoading}
-          data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={vendorId} onChange={setVendorId} searchable
-          nothingFoundMessage="No vendor by that name. Add one in Settings, Warehouses & vendors."
-          onBlur={form.blur("vendor")} error={form.show("vendor", vendorId ? null : "Choose the vendor this order goes to.")}
-        />
-        <Select label="Deliver to" disabled={warehouses.isLoading} data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.name }))} value={warehouseId ?? (warehouses.data?.[0] ? String(warehouses.data[0].id) : null)} onChange={setWarehouseId} allowDeselect={false} />
-      </SimpleGrid>
-      <Stack gap="sm" role="group" aria-label="Order lines">
-        {lines.map((line, i) => (
-          <div key={i} className="form-line" data-labelled={stacked || i === 0 ? "true" : undefined}>
-            <Select
-              {...label(i, "Item")} withAsterisk={stacked || i === 0} placeholder={items.isLoading ? "Loading items…" : "Search by SKU or name"} disabled={items.isLoading}
-              data={(items.data ?? []).filter((it) => !it.isBundle).map((it) => ({ value: String(it.id), label: `${it.sku} · ${it.name}` }))} value={line.itemId} onChange={(v) => pickItem(i, v)} searchable
-              nothingFoundMessage="No item matches. Add it in Stock first."
-              onBlur={form.blur(`item-${i}`)} error={form.show(`item-${i}`, line.itemId ? null : lines.length > 1 ? "Choose an item, or remove this line." : "Choose the item to order.")}
-            />
-            <NumberInput {...label(i, "Qty")} value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
-            <NumberInput {...label(i, "Unit $")} value={line.cost} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, cost: Number(v) || 0 } : l)))} />
-            <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={() => setLines(lines.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label={lines.length === 1 ? "Remove line (an order needs at least one)" : `Remove line ${i + 1}`}>
-              <IconTrash size={18} aria-hidden="true" />
-            </ActionIcon>
-          </div>
-        ))}
-        <Group>
-          <Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, cost: 0 }])}>
-            Add line
-          </Button>
-        </Group>
-      </Stack>
-      <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
-      {failed ? (
-        <Alert role="alert" color="orange" title="The order was not created" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved; fix it and press Create order again.
-        </Alert>
-      ) : null}
-      <Group justify="space-between">
-        <Text fw={600} aria-live="polite">Estimated {usd(total)}</Text>
-        <Button size="md" type="submit" loading={busy}>
-          Create order
-        </Button>
-      </Group>
-    </Stack>
-    </form>
+    <div className="pi-pilot">
+      <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Stack gap="md" maw={880}>
+          <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title="New purchase order" subtitle="Choose a vendor, warehouse, and the items to order." />
+          {loadError ? <Problem error={loadError} retry={() => { void vendors.refetch(); void warehouses.refetch(); void items.refetch(); }} /> : null}
+          <Card title="Vendor and delivery">
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
+              <Select
+                label="Vendor" withAsterisk placeholder={vendors.isLoading ? "Loading vendors…" : "Choose a vendor"} disabled={vendors.isLoading}
+                data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={vendorId} onChange={setVendorId} searchable
+                nothingFoundMessage="No vendor by that name. Add one in Settings, Warehouses & vendors."
+                onBlur={form.blur("vendor")} error={form.show("vendor", vendorId ? null : "Choose the vendor this order goes to.")}
+              />
+              <Select label="Deliver to" disabled={warehouses.isLoading} data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.name }))} value={warehouseId ?? (warehouses.data?.[0] ? String(warehouses.data[0].id) : null)} onChange={setWarehouseId} allowDeselect={false} />
+            </SimpleGrid>
+          </Card>
+          <Card title="Order lines" subtitle="Items, quantities, and expected unit cost.">
+            <Stack gap="sm" role="group" aria-label="Order lines">
+              {lines.map((line, i) => (
+                <div key={i} className="form-line" data-labelled={stacked || i === 0 ? "true" : undefined}>
+                  <Select
+                    {...label(i, "Item")} withAsterisk={stacked || i === 0} placeholder={items.isLoading ? "Loading items…" : "Search by SKU or name"} disabled={items.isLoading}
+                    data={(items.data ?? []).filter((it) => !it.isBundle).map((it) => ({ value: String(it.id), label: `${it.sku} · ${it.name}` }))} value={line.itemId} onChange={(v) => pickItem(i, v)} searchable
+                    nothingFoundMessage="No item matches. Add it in Stock first."
+                    onBlur={form.blur(`item-${i}`)} error={form.show(`item-${i}`, line.itemId ? null : lines.length > 1 ? "Choose an item, or remove this line." : "Choose the item to order.")}
+                  />
+                  <NumberInput {...label(i, "Qty")} value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
+                  <NumberInput {...label(i, "Unit $")} value={line.cost} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, cost: Number(v) || 0 } : l)))} />
+                  <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={() => setLines(lines.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label={lines.length === 1 ? "Remove line (an order needs at least one)" : `Remove line ${i + 1}`}>
+                    <IconTrash size={18} aria-hidden="true" />
+                  </ActionIcon>
+                </div>
+              ))}
+              <Group>
+                <Button variant="light" leftSection={<IconPlus size={16} aria-hidden="true" />} onClick={() => setLines([...lines, { itemId: null, qty: 1, cost: 0 }])}>
+                  Add line
+                </Button>
+              </Group>
+            </Stack>
+          </Card>
+          <Card title="Notes and summary">
+            <Stack gap="md">
+              <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
+              {failed ? (
+                <AlertBanner tone="error" action={null}>
+                  The order was not created: {failed} Nothing was saved; fix it and press Create order again.
+                </AlertBanner>
+              ) : null}
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm" pt="md" style={{ borderTop: "1px solid var(--line)" }}>
+                <Text fw={600} aria-live="polite" style={{ fontVariantNumeric: "tabular-nums" }}>Estimated {usd(total)}</Text>
+                <Button size="md" type="submit" loading={busy}>
+                  Create order
+                </Button>
+              </Group>
+            </Stack>
+          </Card>
+        </Stack>
+      </form>
+    </div>
   );
 }
 
@@ -231,7 +270,8 @@ export function OrderDetail() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const po = useQuery({ queryKey: ["order", id], queryFn: () => get<PurchaseOrder & { bills: { id: number; number: string; status: string; kind: string; totalCents: number }[]; receipts: { id: number; number: string; state: string; receivedAt: string; receivedBy: string }[]; freightBills?: { id: number; number: string; status: string; totalCents: number; vendorName: string | null; shareCents: number | null }[]; warehouse: Warehouse }>(`/purchase-orders/${id}`) });
-  if (!po.data) return <Loading />;
+  if (po.error) return <div className="pi-pilot"><Problem error={po.error} retry={po.refetch} /></div>;
+  if (!po.data) return <div className="pi-pilot"><Loading /></div>;
   const p = po.data;
   const draftBill = async () => {
     try {
@@ -242,111 +282,146 @@ export function OrderDetail() {
       toastErr(error);
     }
   };
+  const inventoryBills = p.bills.filter((b) => b.kind === "INVENTORY");
   const unbilled = p.lines.some((l) => l.qtyOrdered > l.qtyBilled) && !p.bills.some((b) => b.status === "DRAFT");
+  const heldUnits = p.heldUnits ?? p.lines.reduce((s, l) => s + l.qtyHeld, 0);
+  const orderedUnits = p.lines.reduce((s, l) => s + l.qtyOrdered, 0);
+  const receivedUnits = p.lines.reduce((s, l) => s + l.qtyReceived, 0);
+  const totalEstimateCents = p.totalEstimateCents ?? p.lines.reduce((s, l) => s + l.qtyOrdered * l.unitCostCents, 0);
   return (
-    <Stack gap="lg">
+    <div className="pi-pilot">
       <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={p.vendor?.name ?? "Vendor not set"} action={<Axes po={p} />} />
-      <Text size="sm" c="dimmed">To {p.warehouse.name} · {p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}</Text>
-      {p.notes ? <Text c="dimmed">{p.notes}</Text> : null}
-      <Card withBorder className="section">
-        <Table.ScrollContainer minWidth={560}>
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Item</Table.Th>
-                <Table.Th ta="right">Ordered</Table.Th>
-                <Table.Th ta="right">Received</Table.Th>
-                <Table.Th ta="right">Awaiting bill</Table.Th>
-                <Table.Th ta="right">Billed</Table.Th>
-                <Table.Th ta="right">Unit</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {p.lines.map((l) => (
-                <Table.Tr key={l.id}>
-                  <Table.Td>
-                    {l.item?.name}
+      <Stack gap="md">
+        <div className="pi-kpis">
+          <KpiCard label="Order total" value={usd(totalEstimateCents)} />
+          <KpiCard label="Units received" value={`${receivedUnits} of ${orderedUnits}`} />
+          <KpiCard label="Awaiting bill" value={plural(heldUnits, "unit")} tone={heldUnits > 0 ? "warn" : undefined} />
+        </div>
+        {heldUnits > 0 && unbilled ? (
+          <AlertBanner action={<Button size="compact-md" variant="default" onClick={draftBill}>Enter bill</Button>}>
+            {plural(heldUnits, "unit")} received at the dock and awaiting a vendor bill
+          </AlertBanner>
+        ) : null}
+        <Card
+          title="Order lines"
+          subtitle={<>To {p.warehouse.name} · {p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`} · {formatDate(p.createdAt)}{p.lifecycle !== "OPEN" ? ` · ${p.lifecycle.toLowerCase()}` : ""}</>}
+        >
+          {p.notes ? <Text size="sm" c="dimmed" mb="sm">{p.notes}</Text> : null}
+          <DataTable
+            label="Order lines"
+            rows={p.lines}
+            rowKey={(l) => l.id}
+            empty="No lines on this order."
+            columns={[
+              {
+                key: "item",
+                label: "Item",
+                primary: true,
+                strong: true,
+                minWidth: 180,
+                render: (l) => (
+                  <>
+                    {l.item?.name ?? `Item #${l.itemId}`}
                     {l.addedAtDock ? (
                       <Text span size="xs" c="dimmed">
                         {" "}
                         · added at the dock
                       </Text>
                     ) : null}
-                  </Table.Td>
-                  <Table.Td ta="right">{l.qtyOrdered}</Table.Td>
-                  <Table.Td ta="right">{l.qtyReceived}</Table.Td>
-                  <Table.Td ta="right" c={l.qtyHeld ? "var(--warn-fg)" : undefined}>
-                    {l.qtyHeld || ""}
-                  </Table.Td>
-                  <Table.Td ta="right">{l.qtyBilled}</Table.Td>
-                  <Table.Td ta="right">{usd(l.unitCostCents)}</Table.Td>
-                </Table.Tr>
+                  </>
+                ),
+              },
+              { key: "ordered", label: "Ordered", width: 96, align: "right", render: (l) => l.qtyOrdered },
+              { key: "received", label: "Received", width: 96, align: "right", render: (l) => l.qtyReceived },
+              {
+                key: "held",
+                label: "Awaiting bill",
+                width: 120,
+                align: "right",
+                render: (l) => (l.qtyHeld ? <Text span inherit c="var(--warn-fg)" fw={600}>{l.qtyHeld}</Text> : "—"),
+              },
+              { key: "billed", label: "Billed", width: 96, align: "right", render: (l) => l.qtyBilled },
+              { key: "unit", label: "Unit", width: 110, align: "right", strong: true, render: (l) => <Money cents={l.unitCostCents} /> },
+            ]}
+            phone={(l) => ({
+              title: (
+                <>
+                  {l.item?.name ?? `Item #${l.itemId}`}
+                  {l.addedAtDock ? <Text span size="xs" c="dimmed" fw={400}> · added at the dock</Text> : null}
+                </>
+              ),
+              meta: (
+                <>
+                  Ordered {l.qtyOrdered} · Received {l.qtyReceived} · Billed {l.qtyBilled}
+                  {l.qtyHeld ? <Text span inherit c="var(--warn-fg)"> · {plural(l.qtyHeld, "unit")} awaiting bill</Text> : null}
+                </>
+              ),
+              aside: <Text fw={600}><Money cents={l.unitCostCents} /></Text>,
+            })}
+          />
+        </Card>
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+          <Card title="Bills">
+            <Ruled label="Bills" empty="No vendor bills yet.">
+              {inventoryBills.map((b) => (
+                <RuledRow
+                  key={b.id}
+                  to={`/bills/${b.id}`}
+                  title={b.number}
+                  aside={
+                    <Group gap="xs" wrap="nowrap">
+                      <Money cents={b.totalCents} />
+                      <StatusPill status={b.status} />
+                    </Group>
+                  }
+                />
               ))}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-      </Card>
-      <SimpleGrid cols={{ base: 1, sm: 2 }}>
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">
-            Bills
-          </Title>
-          {p.bills.filter((b) => b.kind === "INVENTORY").map((b) => (
-            <Group key={b.id} justify="space-between">
-              <Anchor component={Link} to={`/bills/${b.id}`}>
-                {b.number}
-              </Anchor>
-              <Group gap="xs">
-                <Money cents={b.totalCents} />
-                <StatusBadge status={b.status} />
-              </Group>
-            </Group>
-          ))}
-          {unbilled ? (
-            <Button mt="sm" variant="light" onClick={draftBill}>
-              Enter the vendor's bill
+            </Ruled>
+            {unbilled ? (
+              <Button mt="sm" variant="light" onClick={draftBill}>
+                Enter the vendor's bill
+              </Button>
+            ) : null}
+          </Card>
+          <Card title="Warehouse receipts">
+            <Ruled label="Warehouse receipts" empty="Nothing received yet.">
+              {p.receipts.map((r) => (
+                <RuledRow
+                  key={r.id}
+                  to={`/receipts/${r.id}`}
+                  title={r.number}
+                  meta={`${formatDate(r.receivedAt)} · ${r.receivedBy}`}
+                  aside={<StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part billed" : undefined} />}
+                />
+              ))}
+            </Ruled>
+          </Card>
+          <Card title="Freight-in bills">
+            <Ruled label="Freight-in bills" empty="No freight bill covers this order yet.">
+              {(p.freightBills ?? []).map((b) => (
+                <RuledRow
+                  key={b.id}
+                  to={`/bills/${b.id}`}
+                  title={b.number}
+                  meta={b.vendorName ?? undefined}
+                  aside={
+                    <Group gap="xs" wrap="nowrap">
+                      <Text size="sm" fw={600}>
+                        <Money cents={b.totalCents} />
+                        {b.shareCents != null && b.shareCents !== b.totalCents ? ` (${usd(b.shareCents)} to this order)` : ""}
+                      </Text>
+                      <StatusPill status={b.status} />
+                    </Group>
+                  }
+                />
+              ))}
+            </Ruled>
+            <Button mt="sm" variant="light" component={Link} to={`/bills/freight/new?po=${p.id}`}>
+              Add a freight bill
             </Button>
-          ) : null}
-        </Card>
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">
-            Warehouse receipts
-          </Title>
-          {p.receipts.length === 0 ? <Text c="dimmed">Nothing received yet.</Text> : null}
-          {p.receipts.map((r) => (
-            <Group key={r.id} justify="space-between">
-              <Anchor component={Link} to={`/receipts/${r.id}`}>
-                {r.number} · {formatDate(r.receivedAt)} · {r.receivedBy}
-              </Anchor>
-              <StatusBadge status={r.state} />
-            </Group>
-          ))}
-        </Card>
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">
-            Freight-in bills
-          </Title>
-          {(p.freightBills ?? []).length === 0 ? <Text c="dimmed">No freight bill covers this order yet.</Text> : null}
-          {(p.freightBills ?? []).map((b) => (
-            <Group key={b.id} justify="space-between">
-              <Anchor component={Link} to={`/bills/${b.id}`}>
-                {b.number}
-                {b.vendorName ? ` · ${b.vendorName}` : ""}
-              </Anchor>
-              <Group gap="xs">
-                <Text size="sm">
-                  <Money cents={b.totalCents} />
-                  {b.shareCents != null && b.shareCents !== b.totalCents ? ` (${usd(b.shareCents)} to this order)` : ""}
-                </Text>
-                <StatusBadge status={b.status} />
-              </Group>
-            </Group>
-          ))}
-          <Button mt="sm" variant="light" component={Link} to={`/bills/freight/new?po=${p.id}`}>
-            Add a freight bill
-          </Button>
-        </Card>
-      </SimpleGrid>
-    </Stack>
+          </Card>
+        </SimpleGrid>
+      </Stack>
+    </div>
   );
 }
