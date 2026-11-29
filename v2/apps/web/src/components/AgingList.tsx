@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { Group, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Group, Stack, Text, Title } from "@mantine/core";
+import { KpiCard } from "./Card";
 import { DataTable, type Column } from "./DataTable";
 import { StatusPill } from "./StatusPill";
-import { formatDate, Money, Stat, usd } from "./ui";
+import { formatDate, Money, usd } from "./ui";
 
 export type AgingParty = { id: number; name: string };
 export type AgingEntry = { id: number; number: string; dueDate: string; openCents: number; bucket: string; vendorInvoiceNumber?: string | null };
@@ -15,11 +16,11 @@ export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "b
     .filter((entry) => entry.bucket !== "current" && (bills || entry.openCents > 0))
     .reduce((sum, entry) => sum + entry.openCents, 0);
   return (
-    <SimpleGrid cols={{ base: 2, xs: 3 }} spacing={{ base: "xs", sm: "lg" }} mb="lg">
-      <Stat label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
-      <Stat label="Past due" value={usd(late)} tone={late !== undefined && late > 0 ? "warn" : undefined} />
-      <Stat label={bills ? "Vendors" : "Customers"} value={groups ? String(groups.length) : "—"} />
-    </SimpleGrid>
+    <div className="pi-kpis pi-bills-kpis">
+      <KpiCard label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
+      <KpiCard label="Past due" value={usd(late)} tone={late !== undefined && late > 0 ? "warn" : undefined} />
+      <KpiCard label={bills ? "Vendors" : "Customers"} value={groups ? String(groups.length) : "—"} />
+    </div>
   );
 }
 
@@ -48,6 +49,7 @@ export function AgingList({ groups, kind, phoneActions, status }: { groups: Agin
             <Money cents={totalCents} strong />
           </Group>
           <DataTable
+            variant="card"
             label={`${document}s for ${party.name}`}
             rows={entries}
             rowKey={(entry) => entry.id}
