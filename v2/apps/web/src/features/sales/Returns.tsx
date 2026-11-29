@@ -1,14 +1,15 @@
-import { Alert, Anchor, Button, Card, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
+import { Anchor, Button, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { PullToRefresh } from "../../components/PhoneList";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
-import { formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toastOk, usd } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { formatDate, Loading, Money, PageHeader, Problem, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import type { Warehouse } from "../../lib/types";
 
@@ -43,13 +44,16 @@ export function SalesReturns() {
   }));
   const selection = usePageTab(tabs, "all");
   return (
+    <div className="pi-pilot">
     <PullToRefresh onRefresh={returns.refetch}>
-    <Stack>
+    <Stack gap="md">
       <PageHeader title="Returns" />
+      <Card title="Sales returns" className="pi-bills-list">
       <PageTabs tabs={tabs} {...selection} label="Return views">
       <PageTabPanel value={selection.value} className="tab-fade">
       {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : !returns.data ? <Loading /> : (
         <DataTable
+          variant="card"
           id="sales-returns"
           label="Sales returns"
           rows={returns.data.filter((doc) => selection.value === "all" || doc.status.toLowerCase() === selection.value)}
@@ -61,21 +65,23 @@ export function SalesReturns() {
             { key: "invoice", label: "Invoice", render: (doc) => doc.invoice.number },
             { key: "customer", label: "Customer", render: (doc) => doc.invoice.customer.name },
             { key: "date", label: "Date", render: (doc) => formatDate(doc.returnDate) },
-            { key: "status", label: "Status", render: (doc) => <StatusBadge status={doc.status} /> },
+            { key: "status", label: "Status", render: (doc) => doc.status },
             { key: "credit", label: "Credit", align: "right", render: (doc) => <Money cents={doc.totalCents} /> },
           ]}
           phoneGroup={(doc) => ({ key: doc.invoice.customer.id, label: doc.invoice.customer.name })}
           phone={(doc, grouped) => ({
             title: grouped ? doc.number : `${doc.number} · ${doc.invoice.customer.name}`,
-            meta: <span>{formatDate(doc.returnDate)} · {doc.status.toLowerCase()}</span>,
-            aside: <Money cents={doc.totalCents} />,
+            meta: <span>{formatDate(doc.returnDate)} · {doc.invoice.number}</span>,
+            aside: <><Money cents={doc.totalCents} /><StatusPill status={doc.status} /></>,
           })}
         />
       )}
       </PageTabPanel>
       </PageTabs>
+      </Card>
     </Stack>
     </PullToRefresh>
+    </div>
   );
 }
 
@@ -162,24 +168,25 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
     }
   };
   return (
-    <Stack gap="lg">
+    <Stack gap="md">
       <Text c="dimmed" size="sm">Invoice {invoice.number}</Text>
       {eligible.length === 0 ? <Text c="dimmed">This invoice has no units available to return. <Anchor component={Link} to="/sales/invoices?tab=all">Browse invoices</Anchor></Text> : (
         <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <Stack gap="lg">
-            <SimpleGrid cols={{ base: 1, sm: 2 }}>
-              <Select label="Receive into" withAsterisk value={warehouseId} onChange={setWarehouseId}
-                data={warehouses.map((w) => ({ value: String(w.id), label: w.name }))}
-                onBlur={blur.blur("warehouse")} error={blur.show("warehouse", errors.warehouse)} />
-              <TextInput type="date" label="Return date" withAsterisk value={date} min={invoice.invoiceDate} max={invoice.today}
-                onChange={(event) => setDate(event.currentTarget.value)} onBlur={blur.blur("date")} error={blur.show("date", errors.date)} />
-            </SimpleGrid>
-            <Textarea label="Reason" withAsterisk value={reason} maxLength={2000} onChange={(event) => setReason(event.currentTarget.value)}
-              onBlur={blur.blur("reason")} error={blur.show("reason", errors.reason)} />
+          <Stack gap="md">
+            <Card title="Where and when">
+              <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                <Select label="Receive into" withAsterisk value={warehouseId} onChange={setWarehouseId}
+                  data={warehouses.map((w) => ({ value: String(w.id), label: w.name }))}
+                  onBlur={blur.blur("warehouse")} error={blur.show("warehouse", errors.warehouse)} />
+                <TextInput type="date" label="Return date" withAsterisk value={date} min={invoice.invoiceDate} max={invoice.today}
+                  onChange={(event) => setDate(event.currentTarget.value)} onBlur={blur.blur("date")} error={blur.show("date", errors.date)} />
+              </SimpleGrid>
+              <Textarea mt="sm" label="Reason" withAsterisk value={reason} maxLength={2000} onChange={(event) => setReason(event.currentTarget.value)}
+                onBlur={blur.blur("reason")} error={blur.show("reason", errors.reason)} />
+            </Card>
             {quantities.map(({ line, choice, qty, problems }) => (
-              <Card withBorder className="section" key={line.id}>
-                <Title order={3}>{line.item?.sku} · {line.item?.name}</Title>
-                <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
+              <Card title={<>{line.item?.sku} · {line.item?.name}</>} key={line.id}>
+                <SimpleGrid cols={{ base: 1, sm: 2 }}>
                   {line.custodyQty > 0 ? <NumberInput label="From customer custody" description={`${line.custodyQty} available`}
                     value={choice.custody} min={0} max={line.custodyQty} allowDecimal={false} hideControls
                     onChange={(value) => select(line.id, { custody: Number(value) })}
@@ -197,13 +204,13 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
               </Card>
             ))}
             {blur.show("lines", missingLines && "Enter a quantity for at least one item.") ? (
-              <Alert color="orange" role="alert">Enter a quantity for at least one item.</Alert>
+              <AlertBanner tone="error" action={null}>Enter a quantity for at least one item.</AlertBanner>
             ) : null}
             {invoice.shippingCents !== 0 || invoice.taxCents !== 0 ? (
               <Checkbox label="Credit a proportional share of shipping and sales tax" checked={refundCharges}
                 onChange={(event) => setRefundCharges(event.currentTarget.checked)} />
             ) : null}
-            {error ? <Alert color="orange" title="Draft was not saved">{error}</Alert> : null}
+            {error ? <AlertBanner tone="error" action={null}>Draft was not saved. {error}</AlertBanner> : null}
             <Group><Button type="submit" loading={saving}>Save draft</Button></Group>
           </Stack>
         </form>
@@ -219,7 +226,6 @@ export function SalesReturnDetail() {
   const { id } = useParams();
   const queryClient = useQueryClient();
   const record = useQuery({ queryKey: ["sales-return", id], queryFn: () => get<ReturnDetail>(`/sales-returns/${id}`) });
-  const wide = useMediaQuery("(min-width: 1100px)");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   if (record.error) return <Problem error={record.error} retry={() => void record.refetch()} />;
@@ -240,66 +246,65 @@ export function SalesReturnDetail() {
       setBusy(false);
     }
   };
-  const actions = (
-    <>
-      {error ? <Alert color="orange" title="Return was not changed">{error}</Alert> : null}
-      {doc.status !== "VOID" ? (
-        <Group>
-          {doc.status === "DRAFT" ? (
-            <HoldToConfirmButton busy={busy} onConfirm={() => void act("post")} confirmed="Posting…">Hold to post return</HoldToConfirmButton>
-          ) : null}
-          <HoldToConfirmButton busy={busy} tone="danger" duration={1400} onConfirm={() => void act("void")} confirmed="Voiding…">
-            {doc.status === "DRAFT" ? "Hold to void draft" : "Hold to void return"}
-          </HoldToConfirmButton>
-        </Group>
-      ) : null}
-    </>
-  );
   return (
-    <Stack gap="lg">
+    <div className="pi-pilot">
+    <Stack gap="md">
       <title>{doc.number} · ProfitIndex</title>
       <PageHeader title={doc.number} back={{ to: "/sales/returns", label: "Returns" }}
         subtitle={`Returned ${formatDate(doc.returnDate)}`}
-        action={<StatusBadge status={doc.status} />} />
+        action={<StatusPill status={doc.status} />} />
       <Text size="sm" c="dimmed">{doc.invoice.customer.name} · {doc.warehouse.name}</Text>
-      <div className="detail-grid">
-        <aside className="detail-aside" aria-label="Return summary">
-          <div>
-            <div className="stat-label">Source invoice</div>
-            <Anchor className="fact-link" component={Link} to={`/sales/invoices/${doc.invoice.id}`}>{doc.invoice.number}</Anchor>
-          </div>
-          <Stat label="Total credit" value={usd(doc.totalCents)} />
-          <Stack gap="xs">
-            <Group justify="space-between"><Text size="sm">Subtotal</Text><Money cents={doc.subtotalCents} /></Group>
-            <Group justify="space-between"><Text size="sm">Shipping &amp; handling credit</Text><Money cents={doc.shippingCents} /></Group>
-            <Group justify="space-between"><Text size="sm">Sales tax credit</Text><Money cents={doc.taxCents} /></Group>
-          </Stack>
-          {wide ? actions : null}
-        </aside>
-        <div className="detail-main">
-          <Text>{doc.reason}</Text>
-          <Table className="detail-line-table">
-              <Table.Thead><Table.Tr><Table.Th>Item</Table.Th><Table.Th ta="right">From custody</Table.Th><Table.Th ta="right">From shipped</Table.Th><Table.Th ta="right">Credit</Table.Th><Table.Th ta="right">Stock value</Table.Th></Table.Tr></Table.Thead>
-              <Table.Tbody>
-                {doc.lines.map((line) => (
-                  <Table.Tr key={line.id}>
-                    <Table.Td>
-                      <Stack gap="xs">
-                        <Text inherit>{line.item ? `${line.item.sku} · ${line.item.name}` : "—"}</Text>
-                        {line.serials.length ? <Text size="sm" c="dimmed">{line.serials.join(", ")}</Text> : null}
-                      </Stack>
-                    </Table.Td>
-                    <Table.Td ta="right">{line.qtyFromCustody}</Table.Td>
-                    <Table.Td ta="right">{line.qty - line.qtyFromCustody}</Table.Td>
-                    <Table.Td ta="right"><Money cents={line.amountCents} /></Table.Td>
-                    <Table.Td ta="right"><Money cents={line.costCents} /></Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-          </Table>
-          {!wide ? actions : null}
-        </div>
+      <div className="pi-kpis">
+        <KpiCard label="Total credit" value={usd(doc.totalCents)} />
       </div>
+      <Card title="Credit" action={<Link className="pi-card-link" to={`/sales/invoices/${doc.invoice.id}`}>Source invoice {doc.invoice.number}</Link>}>
+        <Stack gap="sm">
+          <Group justify="space-between"><Text size="sm">Subtotal</Text><Money cents={doc.subtotalCents} /></Group>
+          <Group justify="space-between"><Text size="sm">Shipping &amp; handling credit</Text><Money cents={doc.shippingCents} /></Group>
+          <Group justify="space-between"><Text size="sm">Sales tax credit</Text><Money cents={doc.taxCents} /></Group>
+          {error ? <AlertBanner tone="error" action={null}>Return was not changed. {error}</AlertBanner> : null}
+          {doc.status !== "VOID" ? (
+            <Group>
+              {doc.status === "DRAFT" ? (
+                <HoldToConfirmButton busy={busy} onConfirm={() => void act("post")} confirmed="Posting…">Hold to post return</HoldToConfirmButton>
+              ) : null}
+              <HoldToConfirmButton busy={busy} tone="danger" duration={1400} onConfirm={() => void act("void")} confirmed="Voiding…">
+                {doc.status === "DRAFT" ? "Hold to void draft" : "Hold to void return"}
+              </HoldToConfirmButton>
+            </Group>
+          ) : null}
+        </Stack>
+      </Card>
+      <Card title="Reason">
+        <Text>{doc.reason}</Text>
+      </Card>
+      <Card title="Returned items">
+        <DataTable
+          variant="card"
+          label="Returned items"
+          rows={doc.lines}
+          rowKey={(line) => line.id}
+          empty="No items on this return."
+          columns={[
+            { key: "item", label: "Item", primary: true, render: (line) => (
+              <Stack gap="xs">
+                <Text inherit>{line.item ? `${line.item.sku} · ${line.item.name}` : "—"}</Text>
+                {line.serials.length ? <Text size="sm" c="dimmed">{line.serials.join(", ")}</Text> : null}
+              </Stack>
+            ) },
+            { key: "custody", label: "From custody", align: "right", width: 120, render: (line) => line.qtyFromCustody },
+            { key: "shipped", label: "From shipped", align: "right", width: 130, render: (line) => line.qty - line.qtyFromCustody },
+            { key: "credit", label: "Credit", align: "right", width: 120, render: (line) => <Money cents={line.amountCents} /> },
+            { key: "stock", label: "Stock value", align: "right", width: 130, render: (line) => <Money cents={line.costCents} /> },
+          ]}
+          phone={(line) => ({
+            title: line.item ? `${line.item.sku} · ${line.item.name}` : "—",
+            meta: <>From custody {line.qtyFromCustody} · from shipped {line.qty - line.qtyFromCustody}{line.serials.length ? ` · ${line.serials.join(", ")}` : null}</>,
+            aside: <Money cents={line.amountCents} strong />,
+          })}
+        />
+      </Card>
     </Stack>
+    </div>
   );
 }
