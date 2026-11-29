@@ -1,10 +1,8 @@
 import { barcodeKey, parseGs1 } from "@pi/domain";
 import {
   ActionIcon,
-  Alert,
-  Badge,
+  Anchor,
   Button,
-  Card,
   Group,
   Loader,
   Modal,
@@ -14,19 +12,22 @@ import {
   Stack,
   Text,
   TextInput,
-  Title,
   UnstyledButton,
 } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
-import { IconAlertTriangle, IconBarcode, IconCheck, IconCloudOff, IconFileText, IconMinus, IconPlus, IconQuestionMark } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowRight, IconBarcode, IconCheck, IconCloudOff, IconFileText, IconMinus, IconPlus, IconQuestionMark } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { AlertBanner, Card } from "../../components/Card";
 import { type PrinterStage, ReceiptPrinter } from "../../components/kitchen/ReceiptPrinter";
 import { TactileButton } from "../../components/kitchen/TactileButton";
+import { Ruled, RuledRow } from "../../components/Ruled";
+import { StatusPill } from "../../components/StatusPill";
+import { usePhone } from "../../lib/phone";
 import { useProfile } from "../../lib/profile";
 import type { Setup } from "../../lib/types";
-import { plural, Problem, toastErr } from "../../components/ui";
+import { PageHeader, plural, Problem, toastErr } from "../../components/ui";
 import { ApiError, get, patch, post } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { type ScanFeedback, Scanner } from "../scan/Scanner";
@@ -112,82 +113,115 @@ export function ReceiveWizard() {
   };
 
   return (
-    <Stack gap="lg">
-      <Group justify="space-between">
-        <div>
-          <Title order={1}>Receive a delivery</Title>
-          <Text c="dimmed" size="sm">A delivery has arrived: count it against its order.</Text>
-        </div>
-        <Badge variant="outline" color="gray">
-          Step {Math.min(step + 1, 5)} of 5
-        </Badge>
-      </Group>
-      {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
-      <Progress aria-label={`Step ${Math.min(step + 1, 5)} of 5`} value={(Math.min(step + 1, 5) / 5) * 100} color="lime.4" size="sm" />
-      {step === 0 && warehouses.data && onlyWarehouse == null && (
-        <WhereStep
-          warehouses={warehouses.data ?? []}
-          value={warehouseId}
-          onPick={(id) => {
-            setWarehouseId(id);
-            try {
-              localStorage.setItem("pi.warehouse", String(id));
-            } catch {
-              // fine
-            }
-            setStep(1);
-          }}
-        />
-      )}
-      {step === 1 && warehouseId && <WhoStep warehouseId={warehouseId} wantedPo={wantedPo} onStart={start} onBack={onlyWarehouse == null ? () => setStep(0) : undefined} />}
-      {step >= 2 && step <= 3 && session.data && (
-        <ScanAndCheck
-          session={session.data}
-          step={step}
-          onStep={setStep}
-          onDone={(r, lines) => {
-            setResult({ result: r, lines });
-            setStep(4);
-            remember(null);
-          }}
-          onAbandon={async () => {
-            await post(`/scan-sessions/${session.data!.id}/abandon`).catch(() => {});
-            await forget(session.data!.id);
-            finishOver();
-          }}
-        />
-      )}
-      {step === 4 && result && <DoneStep result={result.result} lines={result.lines} warehouseName={warehouses.data?.find((w) => w.id === (session.data?.warehouseId ?? warehouseId))?.name ?? ""} onAnother={finishOver} onHome={() => navigate("/")} />}
-    </Stack>
+    <div className="pi-pilot">
+      <PageHeader
+        title="Receive a delivery"
+        subtitle="A delivery has arrived: count it against its order."
+        action={<StatusPill status="OPEN" label={`Step ${Math.min(step + 1, 5)} of 5`} />}
+      />
+      <Stack gap="md">
+        {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
+        <Progress aria-label={`Step ${Math.min(step + 1, 5)} of 5`} value={(Math.min(step + 1, 5) / 5) * 100} color="lime.4" size="sm" />
+        {step === 0 && warehouses.data && onlyWarehouse == null && (
+          <WhereStep
+            warehouses={warehouses.data ?? []}
+            value={warehouseId}
+            onPick={(id) => {
+              setWarehouseId(id);
+              try {
+                localStorage.setItem("pi.warehouse", String(id));
+              } catch {
+                // fine
+              }
+              setStep(1);
+            }}
+          />
+        )}
+        {step === 1 && warehouseId && <WhoStep warehouseId={warehouseId} wantedPo={wantedPo} onStart={start} onBack={onlyWarehouse == null ? () => setStep(0) : undefined} />}
+        {step >= 2 && step <= 3 && session.data && (
+          <ScanAndCheck
+            session={session.data}
+            step={step}
+            onStep={setStep}
+            onDone={(r, lines) => {
+              setResult({ result: r, lines });
+              setStep(4);
+              remember(null);
+            }}
+            onAbandon={async () => {
+              await post(`/scan-sessions/${session.data!.id}/abandon`).catch(() => {});
+              await forget(session.data!.id);
+              finishOver();
+            }}
+          />
+        )}
+        {step === 4 && result && <DoneStep result={result.result} lines={result.lines} warehouseName={warehouses.data?.find((w) => w.id === (session.data?.warehouseId ?? warehouseId))?.name ?? ""} onAnother={finishOver} onHome={() => navigate("/")} />}
+      </Stack>
+    </div>
   );
 }
 
 function WhereStep({ warehouses, value, onPick }: { warehouses: Warehouse[]; value: number | null; onPick: (id: number) => void }) {
+  const phone = usePhone();
   const expected = useQuery({ queryKey: ["expected", "all"], queryFn: () => get<Expected>("/receiving/expected") });
   const ordersAt = (id: number) => expected.data?.filter((po) => po.warehouseId === id).length;
+  const metaText = (w: Warehouse) => {
+    const count = ordersAt(w.id);
+    return `${w.code}${count != null ? ` · ${count ? `${plural(count, "order")} expected` : "no orders expected"}` : ""}`;
+  };
   return (
-    <Stack>
-      <Title order={2} size="lg" fw={500}>
-        Where is it arriving?
-      </Title>
-      <SimpleGrid cols={{ base: 1, xs: 2 }}>
-        {warehouses.map((w) => (
-          <UnstyledButton key={w.id} onClick={() => onPick(w.id)}>
-            <Card withBorder padding="lg" style={{ minHeight: 76, borderColor: w.id === value ? "var(--ink)" : undefined }}>
-              <Text fw={600} size="lg">
-                {w.name}
-                {w.id === value ? <Text span inherit c="dimmed"> · Selected</Text> : null}
-              </Text>
-              <Text size="sm" c="dimmed">
-                {w.code}
-                {ordersAt(w.id) != null ? ` · ${ordersAt(w.id) ? plural(ordersAt(w.id)!, "order") + " expected" : "no orders expected"}` : ""}
-              </Text>
-            </Card>
-          </UnstyledButton>
-        ))}
-      </SimpleGrid>
-      {warehouses.length === 0 ? <Alert color="orange">No warehouses yet. An admin adds them under Settings.</Alert> : null}
-    </Stack>
+    <Card title="Where is it arriving?" subtitle="Choose the warehouse receiving this delivery.">
+      {warehouses.length === 0 ? (
+        <AlertBanner tone="warn" action={null}>
+          No warehouses yet. An admin adds them under Settings.
+        </AlertBanner>
+      ) : phone ? (
+        <Ruled label="Warehouses">
+          {warehouses.map((w) => (
+            <UnstyledButton key={w.id} className="ruled-row" onClick={() => onPick(w.id)} style={{ width: "100%", textAlign: "left", minHeight: 76 }}>
+              <div style={{ minWidth: 0 }}>
+                <div className="ruled-row-title">{w.name}</div>
+                <div className="ruled-row-meta">{metaText(w)}</div>
+              </div>
+              <div className="ruled-row-aside">
+                {w.id === value ? <StatusPill status="RECEIVED" label="Selected" /> : <IconArrowRight size={16} aria-hidden="true" />}
+              </div>
+            </UnstyledButton>
+          ))}
+        </Ruled>
+      ) : (
+        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+          {warehouses.map((w) => (
+            <UnstyledButton
+              key={w.id}
+              onClick={() => onPick(w.id)}
+              style={{
+                minHeight: 76,
+                padding: "var(--space-4)",
+                borderRadius: "var(--radius-control)",
+                border: `1px solid ${w.id === value ? "var(--ink)" : "var(--surface-border)"}`,
+                background: w.id === value ? "var(--surface)" : "var(--canvas)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "var(--space-3)",
+                textAlign: "left",
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <Text fw={600} size="md">
+                  {w.name}
+                </Text>
+                <Text size="sm" c="dimmed">
+                  {metaText(w)}
+                </Text>
+              </div>
+              {w.id === value ? <StatusPill status="RECEIVED" label="Selected" /> : <IconArrowRight size={16} aria-hidden="true" />}
+            </UnstyledButton>
+          ))}
+        </SimpleGrid>
+      )}
+    </Card>
   );
 }
 
@@ -199,47 +233,48 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
   const orders = [...(expected.data ?? [])].sort((a, b) => Number(b.id === wantedPo) - Number(a.id === wantedPo));
   const missingWanted = wantedPo != null && expected.data != null && !expected.data.some((po) => po.id === wantedPo);
   return (
-    <Stack>
+    <Stack gap="md">
       {expected.error ? <Problem error={expected.error} retry={() => expected.refetch()} /> : null}
       {missingWanted ? (
-        <Alert color="orange" title="That order isn't expected at this warehouse">
-          It may be fully received already, or going to another warehouse. Go back to change the warehouse, or pick the supplier below.
-        </Alert>
+        <AlertBanner tone="warn" action={onBack ? <Button variant="subtle" size="compact-md" onClick={onBack}>Change warehouse</Button> : null}>
+          That order isn't expected at this warehouse. It may be fully received already, or going to another warehouse.
+        </AlertBanner>
       ) : null}
-      <Title order={2} size="lg" fw={500}>
-        Who is it from?
-      </Title>
-      {orders.length > 0 ? (
-        <Stack gap="xs">
-          <Text size="sm" c="dimmed">
-            Expected here
-          </Text>
-          {orders.map((po) => (
-            <UnstyledButton key={po.id} onClick={() => onStart({ poId: po.id, vendorId: po.vendor?.id })}>
-              <Card withBorder padding="md" style={po.id === wantedPo ? { borderColor: "var(--mantine-color-lime-6)", borderWidth: 2 } : undefined}>
-                <Group justify="space-between" wrap="nowrap">
-                  <div>
-                    <Text fw={600}>
-                      {po.vendor?.name ?? "Vendor not set"}
-                      {po.id === wantedPo ? <Text span inherit c="dimmed"> · Selected</Text> : null}
-                    </Text>
-                    <Text size="sm" c="dimmed">
-                      {po.number} · {po.lines.map((l) => `${l.outstanding} × ${l.item.name}`).join(", ")}
-                    </Text>
+      <Card title="Who is it from?" subtitle="Expected at this warehouse">
+        {orders.length > 0 ? (
+          <Ruled label="Expected orders">
+            {orders.map((po) => (
+              <UnstyledButton
+                key={po.id}
+                className="ruled-row"
+                onClick={() => onStart({ poId: po.id, vendorId: po.vendor?.id })}
+                style={{ width: "100%", textAlign: "left", minHeight: 64, ...(po.id === wantedPo ? { background: "var(--ok-bg)" } : {}) }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div className="ruled-row-title">{po.vendor?.name ?? "Vendor not set"}</div>
+                  <div className="ruled-row-meta">
+                    {po.number} · {po.lines.map((l) => `${l.outstanding} × ${l.item.name}`).join(", ")}
                   </div>
-                  <IconBarcode />
-                </Group>
-              </Card>
-            </UnstyledButton>
-          ))}
-        </Stack>
-      ) : expected.data ? (
-        <Alert color="gray" title="No open orders expected here">
-          Nothing is on order for this warehouse. Pick the supplier below, or tap "Not sure", and accounting will match it to the paperwork.
-        </Alert>
-      ) : null}
-      <Card withBorder>
-        <Stack>
+                </div>
+                <div className="ruled-row-aside">
+                  <Group gap="xs" wrap="nowrap">
+                    {po.id === wantedPo ? <StatusPill status="RECEIVED" label="Selected" /> : null}
+                    <IconBarcode size={20} aria-hidden="true" />
+                  </Group>
+                </div>
+              </UnstyledButton>
+            ))}
+          </Ruled>
+        ) : expected.data ? (
+          <AlertBanner tone="warn" action={null}>
+            No open orders expected here. Pick the supplier below, or tap "Not sure", and accounting will match it to the paperwork.
+          </AlertBanner>
+        ) : (
+          <Loader size="sm" />
+        )}
+      </Card>
+      <Card title="Other supplier" subtitle="For an unscheduled delivery or a different order">
+        <Stack gap="sm">
           <Select label="Or pick the supplier" data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={vendorId} onChange={setVendorId} searchable size="md" />
           <Button size="lg" disabled={!vendorId} onClick={() => onStart({ vendorId: Number(vendorId) })}>
             Start scanning
@@ -247,17 +282,20 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
         </Stack>
       </Card>
       {ai.data?.available ? (
-        <Text size="sm" c="dimmed">
-          <IconFileText size={14} /> You can photograph the packing slip on the next screen and it will be read for you.
-        </Text>
+        <Group gap="xs" wrap="nowrap">
+          <IconFileText size={16} aria-hidden="true" />
+          <Text size="sm" c="dimmed">
+            You can photograph the packing slip on the next screen and it will be read for you.
+          </Text>
+        </Group>
       ) : null}
       <Group justify={onBack ? "space-between" : "flex-end"}>
         {onBack ? (
-          <Button variant="subtle" onClick={onBack}>
+          <Button variant="subtle" size="md" onClick={onBack}>
             Back
           </Button>
         ) : null}
-        <Button variant="default" size="md" leftSection={<IconQuestionMark size={18} />} onClick={() => onStart({})}>
+        <Button variant="default" size="md" leftSection={<IconQuestionMark size={18} aria-hidden="true" />} onClick={() => onStart({})}>
           Not sure
         </Button>
       </Group>
@@ -410,32 +448,41 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
   const counted = lines.reduce((s, l) => s + (l.itemId ? l.qty : 0), 0);
 
   return (
-    <Stack>
+    <Stack gap="md">
       {!online || pending > 0 ? (
-        <Alert color={online ? "blue" : "orange"} icon={<IconCloudOff size={18} />}>
-          {online ? `Sending ${pending} scan(s)…` : `No signal. ${pending} scan(s) are saved on this phone and will send by themselves.`}
-        </Alert>
+        <AlertBanner tone={online ? "ok" : "warn"} action={null}>
+          <Group gap="xs" wrap="nowrap">
+            <IconCloudOff size={18} aria-hidden="true" />
+            <span>{online ? `Sending ${pending} scan(s)…` : `No signal. ${pending} scan(s) are saved on this phone and will send by themselves.`}</span>
+          </Group>
+        </AlertBanner>
       ) : null}
 
       {step === 2 && (
         <>
           {po ? (
-            <Card withBorder>
-              <Text size="sm" c="dimmed">
-                Expected on {po.number}
-              </Text>
-              {po.lines.map((l) => {
-                const got = lines.find((x) => x.itemId === l.itemId)?.qty ?? 0;
-                return (
-                  <Group key={l.id} justify="space-between">
-                    <Text>{l.item.name}</Text>
-                    <Text fw={600} c={got === l.outstanding ? "lime.8" : undefined}>
-                      {got} / {l.outstanding}
-                      {got === l.outstanding ? " · all in" : ""}
-                    </Text>
-                  </Group>
-                );
-              })}
+            <Card title={`Expected on ${po.number}`}>
+              <Ruled label={`Expected on ${po.number}`}>
+                {po.lines.map((l) => {
+                  const got = lines.find((x) => x.itemId === l.itemId)?.qty ?? 0;
+                  return (
+                    <RuledRow
+                      key={l.id}
+                      title={l.item.name}
+                      meta={l.item.sku}
+                      aside={
+                        got === l.outstanding ? (
+                          <StatusPill status="RECEIVED" label={`${got} / ${l.outstanding} · all in`} />
+                        ) : (
+                          <Text fw={600} size="sm" style={{ fontVariantNumeric: "tabular-nums" }}>
+                            {got} / {l.outstanding}
+                          </Text>
+                        )
+                      }
+                    />
+                  );
+                })}
+              </Ruled>
             </Card>
           ) : null}
           <TactileButton size="xl" fullWidth onClick={() => setScanning(true)}>
@@ -448,10 +495,10 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
               <Text>Reading the packing slip…</Text>
             </Group>
           ) : null}
-          <LineList lines={lines} onBump={bump} onName={setNaming} />
+          <LineList title="Scanned items" lines={lines} onBump={bump} onName={setNaming} />
           <AddByHand items={(items.data ?? []).filter((i) => !i.isBundle)} taken={lines.flatMap((l) => l.serials)} onAdd={(item, qty, serial) => record({ code: null, itemId: item.id, qty, serial, unknownName: null, photo: null, source: "MANUAL" })} />
-          <Group justify="space-between" mt="md">
-            <Button variant="subtle" color="red" onClick={onAbandon}>
+          <Group justify="space-between" mt="xs">
+            <Button variant="subtle" color="red" size="md" onClick={onAbandon}>
               Abandon delivery
             </Button>
             <Button size="lg" onClick={() => onStep(3)} disabled={lines.length === 0}>
@@ -463,22 +510,22 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
 
       {step === 3 && (
         <>
-          <Title order={2} size="lg" fw={500}>
-            Does this match what's in front of you?
-          </Title>
-          <LineList lines={lines} onBump={bump} onName={setNaming} />
+          <LineList title="Does this match what's in front of you?" lines={lines} onBump={bump} onName={setNaming} />
           {missingSerials.map((l) => (
-            <Alert key={l.key} color="orange" icon={<IconAlertTriangle size={18} />}>
-              {l.item?.name}: {l.qty} counted but {l.serials.length} serial(s). Scan each unit's serial label (or type it).
-            </Alert>
+            <AlertBanner key={l.key} tone="warn" action={null}>
+              <Group gap="xs" wrap="nowrap">
+                <IconAlertTriangle size={18} aria-hidden="true" />
+                <span>{l.item?.name}: {l.qty} counted but {l.serials.length} serial(s). Scan each unit's serial label (or type it).</span>
+              </Group>
+            </AlertBanner>
           ))}
           {unknown.length ? (
-            <Alert color="blue">
+            <AlertBanner tone="warn" action={null}>
               {unknown.length} unknown item(s) will be set aside for accounting to match. They don't stop you finishing.
-            </Alert>
+            </AlertBanner>
           ) : null}
-          <Group justify="space-between" mt="md">
-            <Button variant="subtle" onClick={() => onStep(2)}>
+          <Group justify="space-between" mt="xs">
+            <Button variant="subtle" size="md" onClick={() => onStep(2)}>
               Back to scanning
             </Button>
             <TactileButton tone="signal" disabled={finishing || missingSerials.length > 0} onClick={finish}>
@@ -500,10 +547,10 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
           onPhoto={ai.data?.available ? readSlip : undefined}
         >
           <Group justify="space-between">
-            <Text c="white" fw={600}>
+            <Text fw={600} style={{ color: "var(--hero-text)" }}>
               {counted} counted
             </Text>
-            <Text c="gray.4" size="sm" lineClamp={1}>
+            <Text size="sm" lineClamp={1} style={{ color: "var(--hero-muted)" }}>
               {lines.at(-1)?.item?.name ?? lines.at(-1)?.code ?? "Aim at a barcode"}
             </Text>
           </Group>
@@ -512,25 +559,32 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
 
       <Modal opened={slip != null} onClose={() => setSlip(null)} title="From the packing slip" fullScreen>
         {slip ? (
-          <Stack>
+          <Stack gap="md">
             <Text size="sm" c="dimmed">
               {slip.vendor ? `From ${slip.vendor.name}` : "Vendor not recognised"}
               {slip.po ? ` · ${slip.po.number}` : ""}. Check each line against the boxes, then add them.
             </Text>
-            {slip.lines.map((l, i) => (
-              <Card key={i} withBorder>
-                <Group justify="space-between" wrap="nowrap">
-                  <div>
-                    <Text fw={600}>{l.item?.name ?? l.description}</Text>
-                    <Text size="sm" c={l.itemId ? "dimmed" : "var(--warn-fg)"}>
-                      {l.itemId ? plural(l.quantity, "unit") : "Not matched to an item — scan these boxes instead"}
-                      {l.serials.length ? ` · S/N ${l.serials.join(", ")}` : ""}
-                    </Text>
-                  </div>
-                  {l.itemId ? <IconCheck color="var(--ok-fg)" /> : <IconQuestionMark />}
-                </Group>
-              </Card>
-            ))}
+            <Card title="Lines on slip">
+              <Ruled label="Packing slip lines">
+                {slip.lines.map((l, i) => (
+                  <RuledRow
+                    key={i}
+                    title={l.item?.name ?? l.description}
+                    meta={
+                      l.itemId
+                        ? l.serials.length ? `S/N ${l.serials.join(", ")}` : l.item?.sku
+                        : "Not matched to an item — scan these boxes instead"
+                    }
+                    aside={
+                      <StatusPill
+                        status={l.itemId ? "RECEIVED" : "DRAFT"}
+                        label={l.itemId ? plural(l.quantity, "unit") : "Scan boxes"}
+                      />
+                    }
+                  />
+                ))}
+              </Ruled>
+            </Card>
             <Button size="lg" onClick={acceptSlip}>
               Add the matched lines
             </Button>
@@ -543,42 +597,47 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
   );
 }
 
-function LineList({ lines, onBump, onName }: { lines: Line[]; onBump: (l: Line, d: number) => void; onName: (l: Line) => void }) {
-  if (lines.length === 0) return <Text c="dimmed">Nothing scanned yet.</Text>;
+function LineList({ title, lines, onBump, onName }: { title: string; lines: Line[]; onBump: (l: Line, d: number) => void; onName: (l: Line) => void }) {
   return (
-    <Stack gap="xs">
-      {lines.map((l) => (
-        <Card key={l.key} withBorder padding="sm">
-          <Group justify="space-between" wrap="nowrap">
-            <div style={{ minWidth: 0 }}>
-              <Text fw={600}>
-                {l.item?.name ?? l.name ?? "Unknown item"}
-              </Text>
-              <Text size="sm" c={l.itemId ? "dimmed" : "var(--warn-fg)"}>
-                {l.itemId ? l.item?.sku : `Code ${l.code ?? "—"} · `}
-                {!l.itemId ? (
-                  <Text span inherit td="underline" onClick={() => onName(l)} style={{ cursor: "pointer" }}>
-                    describe it
-                  </Text>
-                ) : null}
+    <Card title={title} subtitle={lines.length ? plural(lines.length, "item") : undefined}>
+      <Ruled label={title} empty="Nothing scanned yet.">
+        {lines.map((l) => (
+          <div
+            key={l.key}
+            className="ruled-row"
+            role="listitem"
+            style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "var(--space-3)" }}
+          >
+            <div style={{ minWidth: 0, flex: "1 1 160px" }}>
+              <div className="ruled-row-title">{l.item?.name ?? l.name ?? "Unknown item"}</div>
+              <div className="ruled-row-meta">
+                {l.itemId ? l.item?.sku : `Code ${l.code ?? "—"}`}
                 {l.serials.length ? ` · ${l.serials.join(", ")}` : ""}
-              </Text>
+              </div>
+              {!l.itemId ? (
+                <Group gap="xs" wrap="wrap" mt={4}>
+                  <StatusPill status="DRAFT" label="Unknown" />
+                  <Anchor component="button" type="button" size="sm" onClick={() => onName(l)}>
+                    describe it
+                  </Anchor>
+                </Group>
+              ) : null}
             </div>
-            <Group gap={6} wrap="nowrap">
+            <Group gap={6} wrap="nowrap" style={{ flex: "0 0 auto" }}>
               <ActionIcon size={44} variant="default" onClick={() => onBump(l, -1)} aria-label={`One fewer ${l.item?.name ?? "item"}`} disabled={l.qty <= 0 || l.serials.length > 0}>
                 <IconMinus />
               </ActionIcon>
-              <Text fw={700} size="xl" w={40} ta="center">
+              <Text fw={700} size="xl" w={40} ta="center" style={{ fontVariantNumeric: "tabular-nums" }}>
                 {l.qty}
               </Text>
               <ActionIcon size={44} variant="default" onClick={() => onBump(l, 1)} aria-label={`One more ${l.item?.name ?? "item"}`} disabled={l.item?.trackingMode === "SERIAL"}>
                 <IconPlus />
               </ActionIcon>
             </Group>
-          </Group>
-        </Card>
-      ))}
-    </Stack>
+          </div>
+        ))}
+      </Ruled>
+    </Card>
   );
 }
 
@@ -596,47 +655,49 @@ function AddByHand({ items, taken, onAdd }: { items: Item[]; taken: string[]; on
     if (!needsSerial) setItemId(null);
   };
   return (
-    <Stack gap="xs">
-      <Group align="flex-end" wrap="nowrap">
-        <Select
-          label="No barcode? Pick the item"
-          placeholder="Search by name or SKU"
-          data={items.map((i) => ({ value: String(i.id), label: `${i.name} · ${i.sku}${i.trackingMode === "SERIAL" ? " · serial" : ""}` }))}
-          value={itemId}
-          onChange={(v) => {
-            setItemId(v);
-            setSerial("");
-          }}
-          searchable
-          style={{ flex: 1 }}
-          size="md"
-        />
-        {needsSerial ? null : (
-          <Button size="md" variant="light" disabled={!item} onClick={add}>
-            Add 1
-          </Button>
-        )}
-      </Group>
-      {needsSerial ? (
-        <Group align="flex-end" wrap="nowrap">
-          <TextInput
-            label={`Serial number for this ${item?.name ?? "unit"}`}
-            placeholder="Type the serial on the label"
-            value={serial}
-            onChange={(e) => setSerial(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") add();
+    <Card title="Add by hand">
+      <Stack gap="sm">
+        <Group align="flex-end" wrap="wrap" gap="sm">
+          <Select
+            label="No barcode? Pick the item"
+            placeholder="Search by name or SKU"
+            data={items.map((i) => ({ value: String(i.id), label: `${i.name} · ${i.sku}${i.trackingMode === "SERIAL" ? " · serial" : ""}` }))}
+            value={itemId}
+            onChange={(v) => {
+              setItemId(v);
+              setSerial("");
             }}
-            error={duplicate ? "This serial is already on this delivery" : undefined}
-            style={{ flex: 1 }}
+            searchable
+            style={{ flex: "1 1 200px" }}
             size="md"
           />
-          <Button size="md" variant="light" disabled={!typed || duplicate} onClick={add}>
-            Add unit
-          </Button>
+          {needsSerial ? null : (
+            <Button size="md" h={44} variant="light" disabled={!item} onClick={add}>
+              Add 1
+            </Button>
+          )}
         </Group>
-      ) : null}
-    </Stack>
+        {needsSerial ? (
+          <Group align="flex-end" wrap="wrap" gap="sm">
+            <TextInput
+              label={`Serial number for this ${item?.name ?? "unit"}`}
+              placeholder="Type the serial on the label"
+              value={serial}
+              onChange={(e) => setSerial(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") add();
+              }}
+              error={duplicate ? "This serial is already on this delivery" : undefined}
+              style={{ flex: "1 1 200px" }}
+              size="md"
+            />
+            <Button size="md" h={44} variant="light" disabled={!typed || duplicate} onClick={add}>
+              Add unit
+            </Button>
+          </Group>
+        ) : null}
+      </Stack>
+    </Card>
   );
 }
 
@@ -650,6 +711,7 @@ function NameUnknown({ line, onClose, onSave }: { line: Line | null; onClose: ()
         </Text>
         <TextInput value={name} onChange={(e) => setName(e.currentTarget.value)} size="md" autoFocus />
         <Button
+          size="md"
           onClick={async () => {
             await onSave(name);
             setName("");
@@ -742,10 +804,10 @@ function DoneStep({ result, lines, warehouseName, onAnother, onHome }: { result:
         Receive another delivery
       </TactileButton>
       <Group justify="center" className="no-print">
-        <Button variant="subtle" onClick={() => window.print()}>
+        <Button variant="subtle" size="md" onClick={() => window.print()}>
           Print receipt
         </Button>
-        <Button variant="subtle" onClick={onHome} component={Link} to="/">
+        <Button variant="subtle" size="md" onClick={onHome} component={Link} to="/">
           Back to home
         </Button>
       </Group>
