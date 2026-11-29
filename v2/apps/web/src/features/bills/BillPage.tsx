@@ -24,7 +24,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPaperclip } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Coach } from "../../components/Coach";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
 import { useBlurErrors } from "../../components/form";
@@ -171,9 +170,6 @@ function DraftInventoryBill({ bill }: { bill: FullBill }) {
       />
       <div className="detail-grid">
       <div className="detail-main">
-      <Coach id="bill-review" title="What posting does">
-        Posting books Dr Inventory / Cr Accounts Payable for the total, with freight spread over the lines (by value unless you choose quantity). Units the dock is holding for this bill become sellable stock at that landed cost, in the same moment.
-      </Coach>
 
       <Card withBorder className="section">
         <Title order={3} mb="sm">

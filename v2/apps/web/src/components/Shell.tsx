@@ -14,7 +14,6 @@ import {
   IconMoon,
   IconReceipt2,
   IconArrowBackUp,
-  IconRefresh,
   IconSettings,
   IconSun,
   IconSunMoon,
@@ -26,7 +25,6 @@ import { CompaniesModal } from "../features/settings/Companies";
 import type { Job } from "../lib/api";
 import { JOB_LABEL, useProfile } from "../lib/profile";
 import { HelpPanel } from "../features/help/HelpPanel";
-import { resetCoaching } from "./Coach";
 import { GlobalSearch } from "./GlobalSearch";
 
 type Section = { to: string; label: string; icon: typeof IconHome };
@@ -142,10 +140,6 @@ export function Shell({ children }: { children: ReactNode }) {
                     {label}
                   </Menu.Item>
                 ))}
-                <Menu.Divider />
-                <Menu.Item leftSection={<IconRefresh size={16} />} onClick={resetCoaching}>
-                  Show tips again
-                </Menu.Item>
               </Menu.Dropdown>
             </Menu>
           </Group>

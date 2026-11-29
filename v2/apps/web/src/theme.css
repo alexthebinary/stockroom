@@ -82,10 +82,6 @@ body { font-variant-numeric: tabular-nums; -webkit-tap-highlight-color: transpar
 a { text-underline-offset: 3px; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-/* ── Coaching: a quiet aside, not a lime billboard (lime stays a signal). ── */
-.coach { background: var(--surface-sunken); border: 1px solid var(--line); border-radius: 12px; padding: var(--space-3) var(--space-4); margin-bottom: var(--space-5); }
-.coach-title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-strong); }
-.coach-title::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); flex: none; }
 
 /* ── Ruled rows: lists read like a datasheet, not a pile of cards. ── */
 .ruled { border-top: 1px solid var(--ink); }
@@ -291,7 +287,7 @@ a.ruled-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px;
 
 /* Emil Kowalski cheatsheet: balanced headings, readable measure, crisp text. */
 h1, h2, h3 { text-wrap: balance; letter-spacing: -0.01em; }
-p, .coach p { text-wrap: pretty; }
+p { text-wrap: pretty; }
 body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 
 /* Phone tab bar: 12px labels; the More button looks like the links. */

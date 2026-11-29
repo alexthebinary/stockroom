@@ -1,7 +1,6 @@
 import { Anchor, SimpleGrid, Table, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Coach } from "../../components/Coach";
 import { formatDate, Loading, Money, PageHeader, Stat, usd } from "../../components/ui";
 import { get } from "../../lib/api";
 
@@ -20,9 +19,6 @@ export function Payables() {
   return (
     <>
       <PageHeader title="Payables" subtitle="Posted bills not yet settled, by due date." />
-      <Coach id="payables" title="Paying a bill">
-        Open a bill and tap Record payment — in full or in part. A vendor credit after you've paid leaves them owing you; record their refund the same way.
-      </Coach>
       <SimpleGrid cols={{ base: 2, sm: 3 }} mb="lg" spacing="lg">
         <Stat label="We owe" value={usd(total)} />
         <Stat label="Past due" value={usd(late)} />

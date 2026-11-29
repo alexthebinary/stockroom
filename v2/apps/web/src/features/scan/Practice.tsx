@@ -3,7 +3,6 @@ import { Button, Card, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { IconBarcode } from "@tabler/icons-react";
 import { useState } from "react";
-import { Coach } from "../../components/Coach";
 import { PageHeader } from "../../components/ui";
 import { get } from "../../lib/api";
 import type { Item } from "../../lib/types";
@@ -24,9 +23,6 @@ export function Practice() {
   return (
     <Stack>
       <PageHeader title="Practice scan" subtitle="Nothing you scan here is saved." />
-      <Coach id="practice" title="Try a scan">
-        Aim at any barcode, on a box or on another screen. Hold steady about a hand's width away; good light helps more than getting closer.
-      </Coach>
       <Button size="xl" h={72} leftSection={<IconBarcode size={28} />} onClick={() => setOpen(true)}>
         Open scanner
       </Button>

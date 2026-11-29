@@ -2,7 +2,7 @@
 
 On a fresh install the setup wizard collects company details, people and how to start. Sample data provides a warehouse, supplier, carrier and three items, with no stock or transactions. Starting empty also asks for warehouses, vendors, items and opening stock. Opening stock is a financial entry against Opening Balance Equity.
 
-After setup, tap your name on Who's working? The job (clerk, accounting or admin) selects the Home view and most useful navigation. It is a profile choice, with no password. To change person, open the avatar menu at the top right and choose Switch person. Show tips again restores first-use tips. Appearance offers Match this device, Light and Dark.
+After setup, tap your name on Who's working? The job (clerk, accounting or admin) selects the Home view and most useful navigation. It is a profile choice, with no password. To change person, open the avatar menu at the top right and choose Switch person. Appearance offers Match this device, Light and Dark.
 
 The normal purchase flow is Purchase order → Vendor bill → Warehouse receipt. Orders commits to buy and posts no money. On Orders, New opens a form with Vendor, Deliver to, Item, Qty and Unit $. Create order saves it. Each order tracks billing, payment and receiving separately. Open an order to see its lines and related documents; Enter the vendor's bill prepares its bill.
 

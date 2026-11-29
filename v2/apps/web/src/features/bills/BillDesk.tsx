@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Coach } from "../../components/Coach";
 import { DataTable } from "../../components/DataTable";
 import { plural, formatDate, Loading, Money, PageHeader, StatusBadge, toastErr, toastOk } from "../../components/ui";
 import { get, post } from "../../lib/api";
@@ -57,9 +56,6 @@ export function BillDesk() {
           </Button>
         }
       />
-      <Coach id="bill-desk" title="From the dock to the books">
-        Each draft here holds units the clerk already counted. Posting it books Inventory against Accounts Payable at landed cost and makes those units sellable.
-      </Coach>
       <Tabs value={tab} onChange={setTab} mb="md">
         <Tabs.List>
           <Tabs.Tab value="review" rightSection={drafts.length ? <Badge size="sm">{drafts.length}</Badge> : null}>

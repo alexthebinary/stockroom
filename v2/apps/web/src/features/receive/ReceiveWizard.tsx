@@ -22,7 +22,6 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { IconAlertTriangle, IconBarcode, IconCheck, IconCloudOff, IconFileText, IconMinus, IconPlus, IconQuestionMark } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Coach } from "../../components/Coach";
 import { type PrinterStage, ReceiptPrinter } from "../../components/kitchen/ReceiptPrinter";
 import { TactileButton } from "../../components/kitchen/TactileButton";
 import { useProfile } from "../../lib/profile";
@@ -210,9 +209,6 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
       <Title order={2} size="lg" fw={500}>
         Who is it from?
       </Title>
-      <Coach id="receive-who" title="Not sure? That's fine.">
-        Pick the order if you see it below, or just the supplier. If you don't know, tap "Not sure" — accounting will sort it out from the paperwork. You never need to know prices.
-      </Coach>
       {orders.length > 0 ? (
         <Stack gap="xs">
           <Text size="sm" c="dimmed">
@@ -423,9 +419,6 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
 
       {step === 2 && (
         <>
-          <Coach id="scanner" title="How scanning works">
-            Aim the box's barcode into the white frame. A buzz and a lime frame mean it counted; orange means look at the screen (a new item, or a serial is needed). The camera stays open — keep going box after box.
-          </Coach>
           {po ? (
             <Card withBorder>
               <Text size="sm" c="dimmed">

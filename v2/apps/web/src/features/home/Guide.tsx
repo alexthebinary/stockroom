@@ -185,7 +185,7 @@ export function Guide() {
             <b>First setup.</b> A new company asks for company details and people, then how to start. Sample data adds a warehouse, a supplier, a carrier, and three items, with no stock and no transactions. Starting empty also asks for warehouses, vendors, items, and opening stock. Opening stock debits Inventory Asset and credits Opening Balance Equity.
           </List.Item>
           <List.Item>
-            <b>Team.</b> People and their jobs: clerk, accounting, or admin. Remove deactivates a profile. People add themselves from Who's working. The avatar menu has Switch person, Appearance (Match this device, Light, or Dark), and Show tips again. An admin also has Switch company… there.
+            <b>Team.</b> People and their jobs: clerk, accounting, or admin. Remove deactivates a profile. People add themselves from Who's working. The avatar menu has Switch person and Appearance (Match this device, Light, or Dark). An admin also has Switch company… there.
           </List.Item>
           <List.Item>
             <b>Warehouses and vendors.</b> Add a warehouse with a short code and a name. Vendors are suppliers or carriers, with payment terms. Those terms set a vendor bill's due date. More vendors are added from the setup link on this tab.

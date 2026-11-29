@@ -4,7 +4,6 @@ import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, Ic
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Coach } from "../../components/Coach";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -162,9 +161,6 @@ export function SalesOrders() {
         subtitle="An order commits to sell. Ship takes the stock out, and the invoice posts what the customer owes."
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
-      <Coach id="sales-orders" title="Selling">
-        Create the order, ship the units, then create the invoice. A payment on the invoice clears what the customer owes.
-      </Coach>
       <Stack gap="sm" mb="lg">
         <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
         <Group>
@@ -666,9 +662,6 @@ export function Receivables() {
   return (
     <>
       <PageHeader title="Receivables" subtitle="Posted invoices not yet settled, by due date." />
-      <Coach id="receivables" title="Collecting">
-        Open an invoice and record the payment, in full or in part. Current means it is not late yet.
-      </Coach>
       <SimpleGrid cols={{ base: 2, sm: 3 }} mb="lg" spacing="lg">
         <Stat label="Net receivables" value={usd(total)} />
         <Stat label="Past due" value={usd(late)} />
