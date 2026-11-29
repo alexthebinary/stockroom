@@ -215,6 +215,7 @@ a.ruled-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px;
 @media (prefers-reduced-motion: reduce) { .tab-fade { animation: none; } }
 
 /* ── Data table: one line per row on a wide screen (phones get the two-line ruled rows). Used by DataTable. ── */
+.data-table-scroll { overflow-x: auto; min-width: 0; }
 .data-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .data-table thead th { text-align: left; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted);
   padding: var(--space-3); border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -291,8 +292,8 @@ p { text-wrap: pretty; }
 body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 
 /* Phone tab bar: 12px labels; the More button looks like the links. */
-.tabbar a, .tabbar button { font-size: 12px; }
-.tabbar button { color: var(--text-muted); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; min-height: 56px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.tabbar a, .tabbar > button { font-size: 12px; }
+.tabbar > button { color: var(--text-muted); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; min-height: 56px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
 
 /* Dialog Save stays in view on tall forms. */
 .modal-save { position: sticky; bottom: 0; }
@@ -350,7 +351,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .stat-value { font-size: var(--text-xl); }
 .data-table .tag, .tag { font-size: var(--text-xs); }
 .data-table .mono { font-size: var(--text-xs); }
-.tabbar a, .tabbar button { font-size: var(--text-xs); }
+.tabbar a, .tabbar > button { font-size: var(--text-xs); }
 
 /* Sidebar: mark the current page with a lime tick. */
 .mantine-AppShell-navbar .mantine-NavLink-root[data-active="true"] { box-shadow: inset 2px 0 0 var(--signal); }
@@ -555,6 +556,7 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 
 .form-sheet {
   position: relative;
+  height: auto;
   max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top)));
   border-end-start-radius: 0;
   border-end-end-radius: 0;
@@ -563,7 +565,7 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 .form-sheet-header { padding-top: var(--space-6); }
 .form-sheet-handle {
   position: absolute;
-  z-index: 2;
+  z-index: 1001;
   top: 0;
   left: 50%;
   transform: translateX(-50%);

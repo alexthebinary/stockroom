@@ -14,10 +14,10 @@ export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "b
     .filter((entry) => entry.bucket !== "current" && (bills || entry.openCents > 0))
     .reduce((sum, entry) => sum + entry.openCents, 0);
   return (
-    <SimpleGrid cols={3} spacing={{ base: "xs", sm: "lg" }} mb="lg">
+    <SimpleGrid cols={{ base: 2, xs: 3 }} spacing={{ base: "xs", sm: "lg" }} mb="lg">
       <Stat label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
-      <Stat label="Past due" value={usd(late)} tone={late && late > 0 ? "warn" : undefined} />
-      <Stat label={bills ? "Vendors" : "Customers"} value={groups?.length ?? "—"} />
+      <Stat label="Past due" value={usd(late)} tone={late !== undefined && late > 0 ? "warn" : undefined} />
+      <Stat label={bills ? "Vendors" : "Customers"} value={groups ? String(groups.length) : "—"} />
     </SimpleGrid>
   );
 }

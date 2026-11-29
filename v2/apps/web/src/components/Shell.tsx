@@ -148,7 +148,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />
       </AppShell.Header>
 
-      <AppShell.Navbar p="xs" className="no-print" aria-label="Sections">
+      <AppShell.Navbar visibleFrom="sm" p="xs" className="no-print" aria-label="Sections">
         <AppShell.Section grow component={ScrollArea} type="auto" scrollbarSize={8} offsetScrollbars="y">
         <Stack gap={2}>
           {job === "CLERK" ? RAIL.CLERK.map(sectionLink) : <>
@@ -192,6 +192,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
             More
           </button>
         ) : null}
+        <div id="shell-phone-feedback" />
       </Box>
     </AppShell>
     </>

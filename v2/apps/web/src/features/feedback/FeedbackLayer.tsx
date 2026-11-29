@@ -92,6 +92,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const phone = usePhone();
   const narrow = useMediaQuery("(max-width: 899px)");
   const inHeader = narrow && !phone && inShell;
+  const slot = inHeader ? "#shell-feedback" : phone && inShell ? "#shell-phone-feedback" : null;
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
   const ai = useQuery({ queryKey: ["ai-clarify"], queryFn: () => get<{ clarify: boolean }>("/ai/status") });
   const notes = useQuery({ queryKey: ["feedback", pathname], queryFn: () => get<Note[]>(`/feedback?path=${encodeURIComponent(pathname)}&status=OPEN`) });
@@ -217,7 +218,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const draftAt = draft ? locate(draft) : null;
   const trigger = (
     <Menu.Target>
-      <button type="button" className={inHeader ? "fb-header-button fb-ui" : "fb-tab"} aria-label="Feedback">
+      <button type="button" className={inHeader ? "fb-header-button fb-ui" : "fb-tab fb-ui"} aria-label="Feedback">
         <IconMessageReport size={20} />
         {!inHeader ? <span className="fb-tab-label">Feedback</span> : null}
         {open.length ? <span className="fb-tab-count">{open.length}</span> : null}
@@ -228,7 +229,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   return (
     <div className="fb-ui no-print">
       <Menu position={inHeader ? "bottom-end" : phone ? "top-end" : "left"} offset={8} width={250} zIndex={1001}>
-        {inHeader ? <Portal target="#shell-feedback">{trigger}</Portal> : trigger}
+        {slot ? <Portal target={slot}>{trigger}</Portal> : trigger}
         <Menu.Dropdown>
           <Menu.Item leftSection={<IconMapPin size={18} />} onClick={() => setPicking(true)}>
             Mark something on this page

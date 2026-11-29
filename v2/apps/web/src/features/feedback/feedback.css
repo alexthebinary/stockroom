@@ -18,7 +18,9 @@
 }
 /* Keep the phone button just above the bottom navigation. */
 @media (max-width: 640px) {
-  .fb-tab { top: auto; bottom: calc(56px + var(--space-3) + env(safe-area-inset-bottom)); right: var(--space-3); transform: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  .fb-tab { top: auto; bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); right: var(--space-3); transform: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  #shell-phone-feedback { position: absolute; inset: auto var(--space-3) calc(100% + var(--space-2)) auto; }
+  #shell-phone-feedback .fb-tab { position: relative; inset: auto; }
   .fb-tab:hover { padding-right: 0; }
   .fb-tab-label { display: none; }
   .fb-tab-count { position: absolute; top: -4px; right: -4px; }

@@ -164,6 +164,7 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
         </Group>
       </Group>
     ) : null}
+    <div className="data-table-scroll">
     <table className="data-table">
       <caption className="visually-hidden">{label}</caption>
       <colgroup>
@@ -212,6 +213,7 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
         ))}
       </tbody>
     </table>
+    </div>
     </>
   );
 }
