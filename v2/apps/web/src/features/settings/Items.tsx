@@ -1,14 +1,17 @@
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Autocomplete, Button, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
+import type { CSSProperties } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconPencil, IconTrash } from "@tabler/icons-react";
+import { IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { useBlurErrors } from "../../components/form";
 import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs } from "../../components/PageTabs";
-import { Loading, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { Loading, PageHeader, Problem, plural, toastErr, toastOk, usd } from "../../components/ui";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
 import { usePhone } from "../../lib/phone";
@@ -16,6 +19,22 @@ import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
 import { TransferList, TransferWarehouseNotice } from "../stock/Transfers";
+
+const sheetStyles = {
+  content: {
+    background: "var(--surface)",
+    color: "var(--text)",
+    border: "1px solid var(--surface-border)",
+    borderRadius: "var(--radius-card)",
+    boxShadow: "var(--shadow-card)",
+  } satisfies CSSProperties,
+  header: { background: "transparent" } satisfies CSSProperties,
+  title: { color: "var(--text-strong)", fontSize: "var(--text-lg)", fontWeight: 600, lineHeight: 1.3 } satisfies CSSProperties,
+};
+
+function SaveAlert({ title, detail }: { title: string; detail: string }) {
+  return <AlertBanner tone="error" action={null}>{title}. {detail}</AlertBanner>;
+}
 
 type Valuation = { rows: { itemId: number; onHand: number; held: number; transferInTransit?: number; valueCents: number; averageCents: number }[] };
 type ReceiptRow = { id: number; number: string; state: string; receivedAt: string; receivedBy: string; po: { number: string }; lines: { qty: number }[] };
@@ -77,9 +96,16 @@ export function Items() {
     adjustments: otherTx.refetch,
     transfers: () => Promise.all([transferWarehouses.refetch(), queryClient.refetchQueries({ queryKey: ["transfers"], type: "active" })]),
   }[tab];
+  const stockRows = valuation.data?.rows ?? [];
+  const onHandUnits = stockRows.reduce((sum, row) => sum + row.onHand, 0);
+  const awaitingBill = stockRows.reduce((sum, row) => sum + row.held, 0);
+  const inventoryValue = stockRows.reduce((sum, row) => sum + row.valueCents, 0);
+  const tabLabel = STOCK_TABS.find((entry) => entry.value === tab)?.label ?? "Stock";
+  const closeProps = { "aria-label": "Close", style: phone ? { minWidth: 44, minHeight: 44 } : undefined };
   return (
     <>
       <title>Stock · ProfitIndex</title>
+      <div className="pi-pilot">
       <PullToRefresh onRefresh={refreshList}>
       <PageHeader title="Stock" action={{
         inventory: <Group gap="xs">
@@ -92,6 +118,18 @@ export function Items() {
         adjustments: <Button component={Link} {...formLink("/adjustments/new")}>New adjustment</Button>,
         transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} {...formLink("/transfers/new")}>New transfer</Button> : null,
       }[tab]} />
+      <Stack gap="md">
+        <div className="pi-kpis">
+          <KpiCard label="On hand" value={valuation.data ? onHandUnits : "—"} />
+          <KpiCard label="Awaiting bill" value={valuation.data ? awaitingBill : "—"} tone={awaitingBill > 0 ? "warn" : undefined} />
+          <KpiCard label="Inventory value" value={valuation.data ? usd(inventoryValue) : "—"} />
+        </div>
+        {valuation.data && awaitingBill > 0 ? (
+          <AlertBanner action={<Link className="pi-card-link" to="/bills">Review bills</Link>}>
+            {plural(awaitingBill, "unit")} {awaitingBill === 1 ? "is" : "are"} awaiting a bill
+          </AlertBanner>
+        ) : null}
+        <Card className="pi-bills-list" title={tabLabel}>
       <PageTabs tabs={[...STOCK_TABS]} value={tab} label="Stock views" onChange={(v) => setSearchParams((current) => {
         const next = new URLSearchParams(current);
         if (v === "inventory") next.delete("tab");
@@ -99,7 +137,9 @@ export function Items() {
         return next;
       }, { replace: true })}>
       <PageTabPanel value="inventory" className="tab-fade">
-      <Stack gap="xs" mb="md">
+      <Stack gap="md">
+      <Card title="Filters">
+        <Stack gap="xs">
         <TextInput aria-label="Search stock" placeholder="Search name, SKU, brand or barcode" value={search} onChange={(e) => setSearch(e.currentTarget.value)} size="md" />
         <SavedViews
           storageKey="stock"
@@ -110,9 +150,11 @@ export function Items() {
           <Select aria-label="Brand" placeholder="All brands" data={facets.data?.brands ?? []} value={brand} onChange={setBrand} clearable searchable />
           <Select aria-label="Category" placeholder="All categories" data={facets.data?.categories ?? []} value={category} onChange={setCategory} clearable searchable />
         </Group>
-      </Stack>
+        </Stack>
+      </Card>
       {items.error ? <Problem error={items.error} retry={() => items.refetch()} /> : (
       <DataTable
+        variant="card"
         id="stock-inventory"
         label="Inventory"
         rows={items.data ?? []}
@@ -179,11 +221,13 @@ export function Items() {
         }}
       />
       )}
+      </Stack>
       </PageTabPanel>
       <PageTabPanel value="receipts" className="tab-fade">
       <section aria-label="Warehouse receipts">
         {receipts.error ? <Problem error={receipts.error} retry={() => receipts.refetch()} /> : (
         <DataTable
+          variant="card"
           id="stock-receipts"
           phoneInset
           prefetch={(r) => void queryClient.prefetchQuery({ queryKey: ["receipt", String(r.id)], queryFn: () => get(`/receipts/${r.id}`), staleTime: 30_000 })}
@@ -198,7 +242,7 @@ export function Items() {
             { key: "po", label: "Order", width: 130, render: (r) => r.po.number },
             { key: "date", label: "Received", width: 130, render: (r) => new Date(r.receivedAt).toLocaleDateString() },
             { key: "by", label: "By", width: 140, render: (r) => r.receivedBy },
-            { key: "state", label: "Status", width: 150, render: (r) => <StatusBadge status={r.state} /> },
+            { key: "status", label: "Status", width: 150, render: (r) => <StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part posted" : undefined} /> },
             { key: "units", label: "Units", width: 90, align: "right", strong: true, render: (r) => r.lines.reduce((n, l) => n + l.qty, 0) },
           ]}
           phone={(r) => {
@@ -206,7 +250,7 @@ export function Items() {
             return {
               title: r.number,
               meta: `${r.po.number} · ${new Date(r.receivedAt).toLocaleDateString()} · ${r.receivedBy}`,
-              aside: <><span className="fig">{units}</span><span className="fig-unit">{units === 1 ? "unit" : "units"} · {r.state.replace(/_/g, " ").toLowerCase()}</span></>,
+              aside: <><span className="fig">{units}</span><span className="fig-unit">{units === 1 ? "unit" : "units"}</span><StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part posted" : undefined} /></>,
             };
           }}
         />
@@ -217,6 +261,7 @@ export function Items() {
       <section aria-label="Sales shipments">
         {shipments.error ? <Problem error={shipments.error} retry={() => shipments.refetch()} /> : (
         <DataTable
+          variant="card"
           id="stock-shipments"
           label="Sales shipments"
           rows={shipments.data ?? []}
@@ -246,8 +291,10 @@ export function Items() {
       <section aria-label="Stock adjustments">
         {otherTx.error ? <Problem error={otherTx.error} retry={() => otherTx.refetch()} /> : (
         <DataTable
+          variant="card"
           id="stock-adjustments"
           phoneInset
+          phoneGroup={(t) => ({ key: t.type, label: t.type })}
           label="Stock adjustments"
           rows={otherTx.data ?? []}
           rowKey={(t) => t.number}
@@ -278,8 +325,11 @@ export function Items() {
         </Stack>
       </PageTabPanel>
       </PageTabs>
+        </Card>
+      </Stack>
       </PullToRefresh>
-      <Modal opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">
+      </div>
+      <Modal styles={sheetStyles} closeButtonProps={closeProps} opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">
         {adding || editing ? (
           <EditItem
             key={editing?.id ?? "new"}
@@ -294,7 +344,7 @@ export function Items() {
           />
         ) : null}
       </Modal>
-      <Modal opened={bundleForm != null} onClose={() => { setBundleForm(null); setBundleSeed(null); }} title={bundleForm && bundleForm !== "new" ? `Edit ${bundleForm.sku}` : "Create bundle"} size="lg">
+      <Modal styles={sheetStyles} closeButtonProps={closeProps} opened={bundleForm != null} onClose={() => { setBundleForm(null); setBundleSeed(null); }} title={bundleForm && bundleForm !== "new" ? `Edit ${bundleForm.sku}` : "Create bundle"} size="lg">
         {bundleForm ? (
           <BundleForm
             key={bundleForm === "new" ? "new" : bundleForm.id}
@@ -309,7 +359,7 @@ export function Items() {
           />
         ) : null}
       </Modal>
-      <Modal opened={shipping != null} onClose={() => setShipping(null)} title={shipping ? `Ship ${shipping.name}` : "Ship bundle"}>
+      <Modal styles={sheetStyles} closeButtonProps={closeProps} opened={shipping != null} onClose={() => setShipping(null)} title={shipping ? `Ship ${shipping.name}` : "Ship bundle"}>
         {shipping ? (
           <ShipBundle
             key={shipping.id}
@@ -400,10 +450,16 @@ export function NewTransaction({ kind, onChangeKind, onPosted }: {
   };
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void post_(); }}>
-    <Stack>
-      {onChangeKind ? <Select label="Transaction type" value={kind} data={TX_CHOICES} disabled={busy}
-        allowDeselect={false} onChange={(value) => { if (value) onChangeKind(value as TxKind); }} /> : null}
-      <Text size="sm" c="dimmed">{TX_KINDS[kind].entry}. Posting is final; fix a mistake with a reversing adjustment.</Text>
+    <Stack gap="md">
+      <Card title="Transaction">
+        <Stack gap="sm">
+          {onChangeKind ? <Select label="Transaction type" value={kind} data={TX_CHOICES} disabled={busy}
+            allowDeselect={false} onChange={(value) => { if (value) onChangeKind(value as TxKind); }} /> : null}
+          <Text size="sm" c="dimmed">{TX_KINDS[kind].entry}. Posting is final; fix a mistake with a reversing adjustment.</Text>
+        </Stack>
+      </Card>
+      <Card title="Line">
+      <Stack gap="sm">
       <Select
         label="Item" withAsterisk searchable
         placeholder={items.isLoading ? "Loading…" : "Choose an item"}
@@ -468,12 +524,10 @@ export function NewTransaction({ kind, onChangeKind, onPosted }: {
         onBlur={form.blur("notes")}
         error={form.show("notes", notesOk ? null : "Type why this adjustment happened, at least 3 characters.")}
       />
-      {failed ? (
-        <Alert role="alert" color="orange" title="This was not posted" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved; fix it and press Post again.
-        </Alert>
-      ) : null}
-      <Button type="submit" loading={busy}>Post</Button>
+      </Stack>
+      </Card>
+      {failed ? <SaveAlert title="This was not posted" detail={`${failed} Nothing was saved; fix it and press Post again.`} /> : null}
+      <Button type="submit" style={{ minHeight: 44 }} loading={busy}>Post</Button>
     </Stack>
     </form>
   );
@@ -519,7 +573,9 @@ function BundleForm({ bundle, seed, onSaved }: { bundle: Item | null; seed?: Row
   };
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-    <Stack>
+    <Stack gap="md">
+      <Card title="Bundle">
+      <Stack gap="sm">
       {!bundle ? (
         <TextInput
           label="SKU" withAsterisk value={sku} onChange={(e) => setSku(e.currentTarget.value)} maxLength={64}
@@ -566,12 +622,10 @@ function BundleForm({ bundle, seed, onSaved }: { bundle: Item | null; seed?: Row
         </Stack>
       </Input.Wrapper>
       <Text size="sm" fw={600}>Can make {canMake}</Text>
-      {failed ? (
-        <Alert role="alert" color="orange" title="The bundle was not saved" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved; fix it and press Save again.
-        </Alert>
-      ) : null}
-      <Button type="submit" loading={busy}>Save</Button>
+      </Stack>
+      </Card>
+      {failed ? <SaveAlert title="The bundle was not saved" detail={`${failed} Nothing was saved; fix it and press Save again.`} /> : null}
+      <Button type="submit" style={{ minHeight: 44 }} loading={busy}>Save</Button>
     </Stack>
     </form>
   );
@@ -606,7 +660,9 @@ function ShipBundle({ bundle, onShipped }: { bundle: Item; onShipped: (docNumber
   };
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void ship(); }}>
-    <Stack>
+    <Stack gap="md">
+      <Card title="Shipment">
+      <Stack gap="sm">
       <Select
         label="Warehouse" withAsterisk
         placeholder={warehouses.isLoading ? "Loading…" : "Choose a warehouse"}
@@ -627,12 +683,10 @@ function ShipBundle({ bundle, onShipped }: { bundle: Item; onShipped: (docNumber
         onBlur={form.blur("reference")}
         error={form.show("reference", referenceOk ? null : "Type a reference of at least 3 characters.")}
       />
-      {failed ? (
-        <Alert role="alert" color="orange" title="The shipment was not recorded" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved; fix it and press Ship again.
-        </Alert>
-      ) : null}
-      <Button type="submit" loading={busy}>Ship</Button>
+      </Stack>
+      </Card>
+      {failed ? <SaveAlert title="The shipment was not recorded" detail={`${failed} Nothing was saved; fix it and press Ship again.`} /> : null}
+      <Button type="submit" style={{ minHeight: 44 }} loading={busy}>Ship</Button>
     </Stack>
     </form>
   );
@@ -705,7 +759,8 @@ export function EditItem({ item, facets, onSaved }: { item: Item | null; facets:
   };
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-    <Stack>
+    <Stack gap="md">
+      <Card title="Item">
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
       <TextInput
         label="SKU" withAsterisk value={form.sku} onChange={(e) => setForm({ ...form, sku: e.currentTarget.value })} maxLength={64}
@@ -741,12 +796,9 @@ export function EditItem({ item, facets, onSaved }: { item: Item | null; facets:
       <NumberInput label="Reorder minimum" value={form.reorderPoint} onChange={(reorderPoint) => setForm({ ...form, reorderPoint })} min={0} allowDecimal={false} allowNegative={false} hideControls inputMode="numeric" />
       <NumberInput label="Reorder quantity" value={form.reorderQty} onChange={(reorderQty) => setForm({ ...form, reorderQty })} min={0} allowDecimal={false} allowNegative={false} hideControls inputMode="numeric" />
       </SimpleGrid>
-      {failed ? (
-        <Alert role="alert" color="orange" title="The item was not saved" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved; fix it and press Save again.
-        </Alert>
-      ) : null}
-      <Button className="modal-save" type="submit" loading={busy}>
+      </Card>
+      {failed ? <SaveAlert title="The item was not saved" detail={`${failed} Nothing was saved; fix it and press Save again.`} /> : null}
+      <Button className="modal-save" type="submit" style={{ minHeight: 44 }} loading={busy}>
         Save
       </Button>
     </Stack>
@@ -805,33 +857,36 @@ function ItemCsvImport({ onImported }: { onImported: () => Promise<void> }) {
       <Anchor size="sm" href={`data:text/csv;charset=utf-8,${encodeURIComponent(`${ITEM_CSV_COLUMNS}\r\n`)}`} download="items-template.csv">
         Download template
       </Anchor>
-      <Modal opened={preview != null} onClose={() => { if (!busy) setPreview(null); }} title="Import items" size="lg" closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy}>
+      <Modal styles={sheetStyles} opened={preview != null} onClose={() => { if (!busy) setPreview(null); }} title="Import items" size="lg" closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy} closeButtonProps={{ "aria-label": "Close", style: { minWidth: 44, minHeight: 44 } }}>
         {preview ? (
-          <Stack>
-            <Text size="sm" fw={600}>{preview.filename}</Text>
-            <Text size="sm" c="dimmed">This import adds new items. Edit existing SKUs individually. Nothing is saved until you confirm.</Text>
-            <Text size="sm">{count} items to add{bad ? ` · ${bad} rows need fixing` : ""}</Text>
-            {bad > 0 ? <Alert color="orange">Fix the row errors in your CSV, then cancel and upload the corrected file.</Alert> : null}
-            <Table.ScrollContainer minWidth={420} type="native" style={{ maxHeight: 360, overflow: "auto" }}>
-              <Table>
-                <Table.Thead>
-                  <Table.Tr><Table.Th>Row</Table.Th><Table.Th>SKU</Table.Th><Table.Th>Name</Table.Th><Table.Th>Result</Table.Th></Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {preview.rows.map((row) => (
-                    <Table.Tr key={row.row}>
-                      <Table.Td>{row.row}</Table.Td>
-                      <Table.Td>{row.data?.sku ?? "—"}</Table.Td>
-                      <Table.Td>{row.data?.name ?? "—"}</Table.Td>
-                      <Table.Td><Text size="sm" c={row.ok ? undefined : "orange"}>{row.ok ? "Add" : row.error}</Text></Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
+          <Stack gap="md">
+            <Card title={preview.filename} subtitle="This import adds new items. Edit existing SKUs individually. Nothing is saved until you confirm.">
+              <Stack gap="sm">
+                <Text size="sm">{count} items to add{bad ? ` · ${bad} rows need fixing` : ""}</Text>
+                {bad > 0 ? <AlertBanner tone="warn" action={null}>Fix the row errors in your CSV, then cancel and upload the corrected file.</AlertBanner> : null}
+                <DataTable
+                  variant="card"
+                  label="Import preview"
+                  rows={preview.rows}
+                  rowKey={(row) => row.row}
+                  empty="No rows in this file."
+                  columns={[
+                    { key: "row", label: "Row", width: 72, render: (row) => row.row },
+                    { key: "sku", label: "SKU", primary: true, mono: true, render: (row) => row.data?.sku ?? "—" },
+                    { key: "name", label: "Name", minWidth: 140, render: (row) => row.data?.name ?? "—" },
+                    { key: "result", label: "Result", render: (row) => row.ok ? <StatusPill status="POSTED" label="Add" /> : <StatusPill status="FAILED" label="Fix" /> },
+                  ]}
+                  phone={(row) => ({
+                    title: row.data?.sku ?? `Row ${row.row}`,
+                    meta: row.ok ? row.data?.name ?? "No name" : row.error ?? "Fix this row",
+                    aside: <StatusPill status={row.ok ? "POSTED" : "FAILED"} label={row.ok ? "Add" : "Fix"} />,
+                  })}
+                />
+              </Stack>
+            </Card>
             <Group justify="flex-end">
-              <Button variant="default" onClick={() => setPreview(null)} disabled={busy}>Cancel</Button>
-              <Button onClick={commit} loading={busy} disabled={bad > 0 || count === 0}>Import {count} items</Button>
+              <Button variant="default" style={{ minHeight: 44 }} onClick={() => setPreview(null)} disabled={busy}>Cancel</Button>
+              <Button style={{ minHeight: 44 }} onClick={commit} loading={busy} disabled={bad > 0 || count === 0}>Import {count} items</Button>
             </Group>
           </Stack>
         ) : null}

@@ -1,13 +1,14 @@
-import { ActionIcon, Alert, Anchor, Button, Checkbox, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
+import { ActionIcon, Anchor, Button, Checkbox, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Textarea, TextInput } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { State } from "@pi/domain";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
-import { formatDate, Loading, PageHeader, Problem, Stat, StatusBadge } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { formatDate, Loading, PageHeader, Problem } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { toInputDate } from "../../lib/dates";
 import type { Warehouse } from "../../lib/types";
@@ -17,6 +18,7 @@ const transferStatus = State.inventoryTransfer;
 const transferLink = (id: number) => `/transfers/${id}`;
 const itemLabel = (item: { name: string; sku: string }) => `${item.name} · ${item.sku}`;
 const warehouseLabel = (warehouse: Pick<Warehouse, "name" | "code">) => `${warehouse.name} (${warehouse.code})`;
+const touch = { minHeight: 44 };
 
 type Transfer = {
   id: number; number: string; status: string; date: string; notes: string | null; createdBy: string;
@@ -32,15 +34,15 @@ const newLine = (key: number): FormLine => ({ key, itemId: null, qty: 1, serials
 
 function TransferBadge({ status }: { status: string }) {
   return status === transferStatus.SHIPPED
-    ? <StatusBadge status="OPEN" label="Shipped · in transit" />
-    : <StatusBadge status={status} />;
+    ? <StatusPill status="OPEN" label="Shipped · in transit" />
+    : <StatusPill status={status} />;
 }
 
 export function TransferWarehouseNotice() {
   return (
-    <Alert title="Transfers need a second warehouse">
-      Add another active warehouse in <Anchor component={Link} to="/settings?tab=places">Warehouses &amp; vendors</Anchor>.
-    </Alert>
+    <AlertBanner action={<Anchor component={Link} to="/settings?tab=places" className="pi-card-link">Warehouses & vendors</Anchor>}>
+      Transfers need a second warehouse. Add another active warehouse.
+    </AlertBanner>
   );
 }
 
@@ -50,6 +52,7 @@ export function TransferList() {
   return (
     <DataTable
       id="stock-transfers"
+      variant="card"
       phoneInset
       label="Transfers"
       rows={list.data ?? []}
@@ -64,6 +67,7 @@ export function TransferList() {
         { key: "units", label: "Units", align: "right", render: (row) => row.units },
         { key: "status", label: "Status", render: (row) => <TransferBadge status={row.status} /> },
       ]}
+      phoneGroup={(row) => ({ key: row.toWarehouse.code, label: warehouseLabel(row.toWarehouse) })}
       phone={(row) => ({
         title: row.number,
         meta: `${row.fromWarehouse.code} → ${row.toWarehouse.code} · ${formatDate(row.date)} · ${row.units} units`,
@@ -138,51 +142,61 @@ export function NewTransfer() {
   };
   const warehouseOptions = warehouses.data?.map((warehouse) => ({ value: String(warehouse.id), label: warehouseLabel(warehouse) })) ?? [];
   return (
-    <Stack gap="lg">
+    <Stack gap="md">
       {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : !warehouses.data ? <Loading /> : warehouses.data.length < 2 ? <TransferWarehouseNotice /> : (
         <form onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
           <Stack gap="md">
-            <SimpleGrid cols={{ base: 1, sm: 2 }}>
-              <Select label="From warehouse" required data={warehouseOptions} value={from}
-                onChange={(value) => {
-                  setFrom(value);
-                  if (value && value === to) setTo(null);
-                  setLines((current) => current.map((line) => ({ ...line, serials: [] })));
-                }}
-                onBlur={form.blur("from")} error={form.show("from", fromError)} />
-              <Select label="To warehouse" required data={warehouseOptions.filter((option) => option.value !== from)} value={to} onChange={setTo}
-                onBlur={form.blur("to")} error={form.show("to", toError)} />
-              <TextInput label="Date" type="date" required value={date} onChange={(event) => setDate(event.currentTarget.value)}
-                onBlur={form.blur("date")} error={form.show("date", dateError)} />
-            </SimpleGrid>
+            <Card title="Warehouses">
+              <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                <Select label="From warehouse" required data={warehouseOptions} value={from}
+                  onChange={(value) => {
+                    setFrom(value);
+                    if (value && value === to) setTo(null);
+                    setLines((current) => current.map((line) => ({ ...line, serials: [] })));
+                  }}
+                  onBlur={form.blur("from")} error={form.show("from", fromError)} />
+                <Select label="To warehouse" required data={warehouseOptions.filter((option) => option.value !== from)} value={to} onChange={setTo}
+                  onBlur={form.blur("to")} error={form.show("to", toError)} />
+                <TextInput label="Date" type="date" required value={date} onChange={(event) => setDate(event.currentTarget.value)}
+                  onBlur={form.blur("date")} error={form.show("date", dateError)} />
+              </SimpleGrid>
+            </Card>
             {stock.error ? <Problem error={stock.error} retry={() => stock.refetch()} /> : null}
-            {stock.data?.length === 0 ? <Alert>The source warehouse has no available stock to transfer.</Alert> : null}
-            {checkedLines.map((line, index) => (
-              <Stack key={line.key} gap="xs">
-                <Group align="flex-start" wrap="nowrap">
-                  <Select flex={2} label={`Item ${index + 1}`} searchable required
-                    placeholder={from ? "Select an item" : "Choose a source first"}
-                    data={stock.data?.map((item) => ({ value: String(item.id), label: itemLabel(item) })) ?? []}
-                    value={line.itemId} onChange={(itemId) => updateLine(line.key, { itemId, serials: [] })}
-                    onBlur={form.blur(`item-${line.key}`)} error={form.show(`item-${line.key}`, line.itemError)} />
-                  <NumberInput flex={1} label={`Quantity ${index + 1}`} required hideControls allowDecimal={false} allowNegative={false}
-                    description={line.item ? `${line.item.available} available` : undefined}
-                    value={line.qty} onChange={(qty) => updateLine(line.key, { qty })}
-                    onBlur={form.blur(`qty-${line.key}`)} error={form.show(`qty-${line.key}`, line.qtyError)} />
-                  {lines.length > 1 ? <ActionIcon mt="lg" variant="subtle" aria-label={`Remove line ${index + 1}`}
-                    onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}><IconTrash /></ActionIcon> : null}
-                </Group>
-                {line.item?.trackingMode === "SERIAL" ? <MultiSelect label={`Serial numbers for ${line.item.sku}`} searchable required
-                  data={line.item.serials} value={line.serials} onChange={(serials) => updateLine(line.key, { serials })}
-                  onBlur={form.blur(`serials-${line.key}`)} error={form.show(`serials-${line.key}`, line.serialError)} /> : null}
+            <Card title="Lines">
+              <Stack gap="md">
+                {stock.data?.length === 0 ? <AlertBanner tone="warn" action={null}>The source warehouse has no available stock to transfer.</AlertBanner> : null}
+                {checkedLines.map((line, index) => (
+                  <Stack key={line.key} gap="xs">
+                    <Group align="flex-start" wrap="nowrap">
+                      <Select flex={2} label={`Item ${index + 1}`} searchable required
+                        placeholder={from ? "Select an item" : "Choose a source first"}
+                        data={stock.data?.map((item) => ({ value: String(item.id), label: itemLabel(item) })) ?? []}
+                        value={line.itemId} onChange={(itemId) => updateLine(line.key, { itemId, serials: [] })}
+                        onBlur={form.blur(`item-${line.key}`)} error={form.show(`item-${line.key}`, line.itemError)} />
+                      <NumberInput flex={1} label={`Quantity ${index + 1}`} required hideControls allowDecimal={false} allowNegative={false}
+                        description={line.item ? `${line.item.available} available` : undefined}
+                        value={line.qty} onChange={(qty) => updateLine(line.key, { qty })}
+                        onBlur={form.blur(`qty-${line.key}`)} error={form.show(`qty-${line.key}`, line.qtyError)} />
+                      {lines.length > 1 ? <ActionIcon mt="lg" variant="subtle" aria-label={`Remove line ${index + 1}`} style={touch}
+                        onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}><IconTrash /></ActionIcon> : null}
+                    </Group>
+                    {line.item?.trackingMode === "SERIAL" ? <MultiSelect label={`Serial numbers for ${line.item.sku}`} searchable required
+                      data={line.item.serials} value={line.serials} onChange={(serials) => updateLine(line.key, { serials })}
+                      onBlur={form.blur(`serials-${line.key}`)} error={form.show(`serials-${line.key}`, line.serialError)} /> : null}
+                  </Stack>
+                ))}
+                <Group><Button variant="light" style={touch} onClick={() => { const line = newLine(nextKey.current++); setLines((current) => [...current, line]); }}>Add line</Button></Group>
               </Stack>
-            ))}
-            <Group><Button variant="light" onClick={() => { const line = newLine(nextKey.current++); setLines((current) => [...current, line]); }}>Add line</Button></Group>
-            <Textarea label="Notes" value={notes} maxLength={2000} onChange={(event) => setNotes(event.currentTarget.value)} />
-            <Checkbox label="Receive now" description="Move stock directly to the destination when you post." checked={receiveNow}
-              onChange={(event) => setReceiveNow(event.currentTarget.checked)} />
-            {saveError ? <Alert color="orange" title="Transfer was not saved">{saveError}</Alert> : null}
-            <Group><Button type="submit" loading={saving}>{receiveNow ? "Post transfer" : "Save draft"}</Button></Group>
+            </Card>
+            <Card title="Notes">
+              <Stack gap="sm">
+                <Textarea label="Notes" value={notes} maxLength={2000} onChange={(event) => setNotes(event.currentTarget.value)} />
+                <Checkbox label="Receive now" description="Move stock directly to the destination when you post." checked={receiveNow}
+                  onChange={(event) => setReceiveNow(event.currentTarget.checked)} />
+              </Stack>
+            </Card>
+            {saveError ? <AlertBanner tone="error" action={null}>Transfer was not saved. {saveError}</AlertBanner> : null}
+            <Group><Button type="submit" style={touch} loading={saving}>{receiveNow ? "Post transfer" : "Save draft"}</Button></Group>
           </Stack>
         </form>
       )}
@@ -196,12 +210,12 @@ export function TransferDocument() {
   const refresh = useTransferRefresh();
   const [working, setWorking] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
-  const wide = useMediaQuery("(min-width: 1100px)");
   const queryKey = ["transfer", id];
   const query = useQuery({ queryKey, queryFn: () => get<TransferDetail>(`/transfers/${id}`) });
   if (query.error) return <Problem error={query.error} retry={() => query.refetch()} />;
   if (!query.data) return <Loading />;
   const transfer = query.data;
+  const units = transfer.lines.reduce((sum, line) => sum + line.qty, 0);
   const move = async (action: "ship" | "receive" | "cancel") => {
     if (working) return;
     setWorking(action);
@@ -215,47 +229,49 @@ export function TransferDocument() {
       setWorking(null);
     }
   };
-  const actions = (
-    <>
-      {actionError ? <Alert color="orange" title="Transfer was not changed">{actionError}</Alert> : null}
-      {transfer.status === transferStatus.DRAFT ? (
-        <Group>
-          <Button loading={working === "ship"} disabled={working !== null && working !== "ship"} onClick={() => void move("ship")}>Ship</Button>
-          <Button variant="default" loading={working === "cancel"} disabled={working !== null && working !== "cancel"} onClick={() => void move("cancel")}>Cancel draft</Button>
-        </Group>
-      ) : null}
-      {transfer.status === transferStatus.SHIPPED ? <Group><Button loading={working === "receive"} onClick={() => void move("receive")}>Receive</Button></Group> : null}
-    </>
-  );
+  const actions = transfer.status === transferStatus.DRAFT ? (
+    <Group gap="xs">
+      <Button style={touch} loading={working === "ship"} disabled={working !== null && working !== "ship"} onClick={() => void move("ship")}>Ship</Button>
+      <Button style={touch} variant="default" loading={working === "cancel"} disabled={working !== null && working !== "cancel"} onClick={() => void move("cancel")}>Cancel draft</Button>
+    </Group>
+  ) : transfer.status === transferStatus.SHIPPED ? (
+    <Group><Button style={touch} loading={working === "receive"} onClick={() => void move("receive")}>Receive</Button></Group>
+  ) : null;
   return (
-    <Stack gap="lg">
-      <title>{transfer.number} · ProfitIndex</title>
-      <PageHeader back={{ to: stockTransfers, label: "Stock" }} title={transfer.number}
-        subtitle={`${formatDate(transfer.date)} · Created by ${transfer.createdBy}`} action={<TransferBadge status={transfer.status} />} />
-      <div className="detail-grid">
-        <aside className="detail-aside" aria-label="Transfer summary">
-          <SimpleGrid cols={2}>
-            <div><div className="stat-label">From</div><Text fw={600}>{warehouseLabel(transfer.fromWarehouse)}</Text></div>
-            <div><div className="stat-label">To</div><Text fw={600}>{warehouseLabel(transfer.toWarehouse)}</Text></div>
-            {transfer.shippedAt ? <div><div className="stat-label">Shipped</div><Text>{formatDate(transfer.shippedAt)}</Text></div> : null}
-            {transfer.receivedAt ? <div><div className="stat-label">Received</div><Text>{formatDate(transfer.receivedAt)}</Text></div> : null}
-          </SimpleGrid>
-          <Stat label="Units" value={transfer.lines.reduce((sum, line) => sum + line.qty, 0)} />
-          {wide ? actions : null}
-        </aside>
-        <div className="detail-main">
-          {transfer.notes ? <Text>{transfer.notes}</Text> : null}
-          <Table className="detail-line-table">
-            <Table.Thead><Table.Tr><Table.Th>Item</Table.Th><Table.Th ta="right">Quantity</Table.Th><Table.Th>Serial numbers</Table.Th></Table.Tr></Table.Thead>
-            <Table.Tbody>
-              {transfer.lines.map((line) => (
-                <Table.Tr key={line.id}><Table.Td>{itemLabel(line.item)}</Table.Td><Table.Td ta="right">{line.qty}</Table.Td><Table.Td>{line.serials.join(", ") || "—"}</Table.Td></Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-          {!wide ? actions : null}
+    <div className="pi-pilot">
+      <Stack gap="md">
+        <title>{transfer.number} · ProfitIndex</title>
+        <PageHeader back={{ to: stockTransfers, label: "Stock" }} title={transfer.number}
+          subtitle={`${formatDate(transfer.date)} · Created by ${transfer.createdBy}`} action={<TransferBadge status={transfer.status} />} />
+        <div className="pi-kpis">
+          <KpiCard label="From" value={warehouseLabel(transfer.fromWarehouse)} />
+          <KpiCard label="To" value={warehouseLabel(transfer.toWarehouse)} />
+          <KpiCard label="Units" value={units} />
+          {transfer.shippedAt ? <KpiCard label="Shipped" value={formatDate(transfer.shippedAt)} /> : null}
+          {transfer.receivedAt ? <KpiCard label="Received" value={formatDate(transfer.receivedAt)} /> : null}
         </div>
-      </div>
-    </Stack>
+        {actionError ? <AlertBanner tone="error" action={null}>Transfer was not changed. {actionError}</AlertBanner> : null}
+        <Card title="Lines" subtitle={transfer.notes ?? undefined} action={actions}>
+          <DataTable
+            variant="card"
+            label="Transfer lines"
+            rows={transfer.lines}
+            rowKey={(line) => line.id}
+            phoneInset
+            empty="No lines on this transfer."
+            columns={[
+              { key: "item", label: "Item", primary: true, strong: true, render: (line) => itemLabel(line.item) },
+              { key: "qty", label: "Quantity", width: 110, align: "right", strong: true, render: (line) => line.qty },
+              { key: "serials", label: "Serial numbers", minWidth: 160, render: (line) => line.serials.join(", ") || "—" },
+            ]}
+            phone={(line) => ({
+              title: line.item.name,
+              meta: [line.item.sku, line.serials.join(", ")].filter(Boolean).join(" · "),
+              aside: <span className="fig">{line.qty}</span>,
+            })}
+          />
+        </Card>
+      </Stack>
+    </div>
   );
 }
