@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Drawer, Group, SegmentedControl, Text } from "@mantine/core";
+import { Alert, Badge, Button, Drawer, Group, Tabs, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconAlertCircle, IconCopy, IconDownload } from "@tabler/icons-react";
@@ -30,6 +30,12 @@ export function FeedbackPage() {
   const sorted = [...(notes.data ?? [])].sort((a, b) => Number(attention(b)) - Number(attention(a)));
   const rows = status === "ATTENTION" ? sorted.filter(attention) : sorted;
   const waiting = (open.data ?? []).filter(attention);
+  const views = [
+    { value: "ATTENTION", label: `Needs attention${waiting.length ? ` (${waiting.length})` : ""}` },
+    { value: "QUESTIONS", label: `Questions for Serhii${openQuestions ? ` (${openQuestions})` : ""}` },
+    { value: "DESIGN", label: "Operations & logic" },
+    ...Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label })),
+  ];
   const ai = useQuery({ queryKey: ["ai-clarify"], queryFn: () => get<{ clarify: boolean }>("/ai/status") });
   const setNoteStatus = async (id: number, next: Note["status"]) => {
     try {
@@ -64,83 +70,88 @@ export function FeedbackPage() {
           </Group>
         }
       />
-      <SegmentedControl mb="md" value={status} onChange={(v) => setStatus(v as typeof status)} data={[
-          { value: "ATTENTION", label: <Text span c="red" fw={700}>Needs attention{waiting.length ? ` (${waiting.length})` : ""}</Text> },
-          { value: "QUESTIONS", label: openQuestions > 0 ? <Text span c="red" fw={700}>Questions for Serhii ({openQuestions})</Text> : "Questions for Serhii" },
-          { value: "DESIGN", label: "Operations & logic" },
-          ...Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label })),
-        ]}
-      />
-      {(waiting.length && status !== "ATTENTION") || openQuestions > 0 ? (
-        <Alert color="red" variant="filled" icon={<IconAlertCircle />} mb="md" title="Needs attention">
-          {waiting.length && status !== "ATTENTION" ? <div>{waiting.length === 1 ? "1 note has" : `${waiting.length} notes have`} not clarified with Serhii yet: {waiting.map((n) => `#${n.id}`).join(", ")}.</div> : null}
-          {openQuestions > 0 ? <div>{openQuestions === 1 ? "1 question for Serhii is waiting for an answer." : `${openQuestions} questions for Serhii are waiting for an answer.`}</div> : null}
-        </Alert>
-      ) : null}
-      {status === "QUESTIONS" ? <Questions /> : status === "DESIGN" ? <Suggestions /> : (
-      <div className="ruled">
-        {rows.length === 0 ? <div className="ruled-empty">{status === "ATTENTION" ? "Every open note has a confirmed spec." : `No ${STATUS_LABEL[status].toLowerCase()} feedback.`} Testers leave notes from the Feedback tab on the right edge of every screen.</div> : null}
-        {rows.map((note) => (
-          <div key={note.id} className="ruled-row" style={{ alignItems: "start", ...(attention(note) ? { borderLeft: "4px solid var(--mantine-color-red-6)", paddingLeft: 12 } : {}) }}>
-            <div style={{ minWidth: 0 }}>
-              <Group gap="xs" mb={4}>
-                {attention(note) ? <Badge color="red" variant="filled">Needs attention</Badge> : null}
-                <Badge color={note.kind === "BUG" ? "red" : "gray"}>{KIND_LABEL[note.kind]}</Badge>
-                <Text size="sm" c="dimmed">
-                  #{note.id} · {note.author} · {new Date(note.createdAt).toLocaleString()}
-                </Text>
-              </Group>
-              <Text style={{ whiteSpace: "pre-wrap" }}>{note.note}</Text>
-              {attention(note) && note.autoState === "NEEDS_ANSWER" && note.turns?.at(-1)?.role === "assistant" ? (
-                <Text size="sm" mt={6} p="xs" style={{ whiteSpace: "pre-wrap", borderLeft: "3px solid var(--mantine-color-red-6)", background: "var(--surface-sunken)" }}>
-                  {note.turns.at(-1)!.content}
-                </Text>
-              ) : null}
-              {ai.data?.clarify && note.status === "OPEN" && note.kind !== "DESIGN" ? (
-                <Button size="xs" variant={attention(note) ? "filled" : "light"} color={attention(note) ? "red" : undefined} my={attention(note) ? 6 : undefined} onClick={() => setChatFor(note.id)}>{note.autoState === "NEEDS_ANSWER" ? "Answer the question" : note.specState === "CONFIRMED" ? "Change the spec" : "Clarify"}</Button>
-              ) : null}
-              <Text size="xs" c="dimmed">
-                {note.specState === "CONFIRMED" ? "Spec confirmed" : note.specState === "PROPOSED" ? "Spec waiting for confirmation" : ""}
-                {note.autoState === "SHIPPED" && note.autoCommit ? ` · Shipped in ${note.autoCommit.slice(0, 7)}` : ""}
-                {note.autoState === "FAILED" && note.autoNote ? ` · Not built yet: ${note.autoNote.replace(/\s*\(log [^)]*\)/, "")}` : ""}
-                {note.autoState === "NEEDS_ANSWER" ? " · Waiting for your answer" : ""}
-              </Text>
-              <Text size="sm" c="dimmed" mt={4}>
-                {note.path}
-                {note.anchor?.label ? ` · on “${note.anchor.label}”` : ""} · {note.context.viewport ?? "?"} · build {note.context.build ?? "?"}
-                {note.context.errors?.length ? ` · ${note.context.errors.length} recent error(s)` : ""}
-              </Text>
-              <Group gap="xs" mt="xs">
-                <Button size="xs" variant="default" component={Link} to={`${note.path}?feedback=${note.id}`}>
-                  Open page
-                </Button>
-                {note.status === "OPEN" ? (
-                  <>
-                    <Button size="xs" variant="default" onClick={() => setNoteStatus(note.id, "DONE")}>
-                      Done
-                    </Button>
-                    <Button size="xs" variant="subtle" onClick={() => setNoteStatus(note.id, "WONTFIX")}>
-                      Won't fix
-                    </Button>
-                  </>
-                ) : (
-                  <Button size="xs" variant="subtle" onClick={() => setNoteStatus(note.id, "OPEN")}>
-                    Reopen
-                  </Button>
-                )}
-              </Group>
+      <Tabs value={status} onChange={(value) => value && setStatus(value as Tab)}>
+        <Tabs.List mb="md" aria-label="Feedback view">
+          {views.map(({ value, label }) => <Tabs.Tab key={value} value={value}>{label}</Tabs.Tab>)}
+        </Tabs.List>
+        {views.map(({ value }) => (
+          <Tabs.Panel key={value} value={value}>
+          {value === status ? <>
+            {(waiting.length && status !== "ATTENTION") || openQuestions > 0 ? (
+              <Alert className="feedback-attention" styles={{ title: { color: "var(--warn-fg)" }, icon: { color: "var(--warn-fg)" } }}
+                icon={<IconAlertCircle />} mb="md" title="Needs attention">
+                {waiting.length && status !== "ATTENTION" ? <div>{waiting.length === 1 ? "1 note has" : `${waiting.length} notes have`} not clarified with Serhii yet: {waiting.map((n) => `#${n.id}`).join(", ")}.</div> : null}
+                {openQuestions > 0 ? <div>{openQuestions === 1 ? "1 question for Serhii is waiting for an answer." : `${openQuestions} questions for Serhii are waiting for an answer.`}</div> : null}
+              </Alert>
+            ) : null}
+            {status === "QUESTIONS" ? <Questions /> : status === "DESIGN" ? <Suggestions /> : (
+            <div className="ruled">
+              {rows.length === 0 ? <div className="ruled-empty">{status === "ATTENTION" ? "Every open note has a confirmed spec." : `No ${STATUS_LABEL[status].toLowerCase()} feedback.`} Testers leave notes using the Feedback button.</div> : null}
+              {rows.map((note) => (
+                <div key={note.id} className="ruled-row" style={{ alignItems: "start", ...(attention(note) ? { borderLeft: "4px solid var(--mantine-color-red-6)", paddingLeft: 12 } : {}) }}>
+                  <div style={{ minWidth: 0 }}>
+                    <Group gap="xs" mb={4}>
+                      {attention(note) ? <Badge color="red" variant="filled">Needs attention</Badge> : null}
+                      <Badge color={note.kind === "BUG" ? "red" : "gray"}>{KIND_LABEL[note.kind]}</Badge>
+                      <Text size="sm" c="dimmed">
+                        #{note.id} · {note.author} · {new Date(note.createdAt).toLocaleString()}
+                      </Text>
+                    </Group>
+                    <Text style={{ whiteSpace: "pre-wrap" }}>{note.note}</Text>
+                    {attention(note) && note.autoState === "NEEDS_ANSWER" && note.turns?.at(-1)?.role === "assistant" ? (
+                      <Text size="sm" mt={6} p="xs" style={{ whiteSpace: "pre-wrap", borderLeft: "3px solid var(--mantine-color-red-6)", background: "var(--surface-sunken)" }}>
+                        {note.turns.at(-1)!.content}
+                      </Text>
+                    ) : null}
+                    {ai.data?.clarify && note.status === "OPEN" && note.kind !== "DESIGN" ? (
+                      <Button size="xs" variant={attention(note) ? "filled" : "light"} color={attention(note) ? "red" : undefined} my={attention(note) ? 6 : undefined} onClick={() => setChatFor(note.id)}>{note.autoState === "NEEDS_ANSWER" ? "Answer the question" : note.specState === "CONFIRMED" ? "Change the spec" : "Clarify"}</Button>
+                    ) : null}
+                    <Text size="xs" c="dimmed">
+                      {note.specState === "CONFIRMED" ? "Spec confirmed" : note.specState === "PROPOSED" ? "Spec waiting for confirmation" : ""}
+                      {note.autoState === "SHIPPED" && note.autoCommit ? ` · Shipped in ${note.autoCommit.slice(0, 7)}` : ""}
+                      {note.autoState === "FAILED" && note.autoNote ? ` · Not built yet: ${note.autoNote.replace(/\s*\(log [^)]*\)/, "")}` : ""}
+                      {note.autoState === "NEEDS_ANSWER" ? " · Waiting for your answer" : ""}
+                    </Text>
+                    <Text size="sm" c="dimmed" mt={4}>
+                      {note.path}
+                      {note.anchor?.label ? ` · on “${note.anchor.label}”` : ""} · {note.context.viewport ?? "?"} · build {note.context.build ?? "?"}
+                      {note.context.errors?.length ? ` · ${note.context.errors.length} recent error(s)` : ""}
+                    </Text>
+                    <Group gap="xs" mt="xs">
+                      <Button size="xs" variant="default" component={Link} to={`${note.path}?feedback=${note.id}`}>
+                        Open page
+                      </Button>
+                      {note.status === "OPEN" ? (
+                        <>
+                          <Button size="xs" variant="default" onClick={() => setNoteStatus(note.id, "DONE")}>
+                            Done
+                          </Button>
+                          <Button size="xs" variant="subtle" onClick={() => setNoteStatus(note.id, "WONTFIX")}>
+                            Won't fix
+                          </Button>
+                        </>
+                      ) : (
+                        <Button size="xs" variant="subtle" onClick={() => setNoteStatus(note.id, "OPEN")}>
+                          Reopen
+                        </Button>
+                      )}
+                    </Group>
+                  </div>
+                  {note.hasScreenshot ? (
+                    <a href={`/api/feedback/${note.id}/screenshot`} target="_blank" rel="noreferrer">
+                      <img src={`/api/feedback/${note.id}/screenshot`} alt={`Screenshot for note ${note.id}`} style={{ width: 140, maxHeight: 100, objectFit: "cover", objectPosition: "top", borderRadius: 8, border: "1px solid var(--line)" }} />
+                    </a>
+                  ) : (
+                    <span />
+              )}
             </div>
-            {note.hasScreenshot ? (
-              <a href={`/api/feedback/${note.id}/screenshot`} target="_blank" rel="noreferrer">
-                <img src={`/api/feedback/${note.id}/screenshot`} alt={`Screenshot for note ${note.id}`} style={{ width: 140, maxHeight: 100, objectFit: "cover", objectPosition: "top", borderRadius: 8, border: "1px solid var(--line)" }} />
-              </a>
-            ) : (
-              <span />
-            )}
-          </div>
         ))}
       </div>
       )}
+        </> : null}
+        </Tabs.Panel>
+        ))}
+      </Tabs>
       <Drawer
         opened={chatFor != null}
         onClose={() => setChatFor(null)}

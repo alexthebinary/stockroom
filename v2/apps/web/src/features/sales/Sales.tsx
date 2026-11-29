@@ -8,9 +8,10 @@ import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { SavedViews } from "../../components/SavedViews";
-import { formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
+import { formatDate, Loading, Money, PageHeader, plural, Problem, Stat, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
+import { returnableUnits, useReturnableInvoice } from "./Returns";
 
 type Customer = { id: number; name: string; termsDays: number };
 type SalesLine = {
@@ -516,6 +517,8 @@ export function InvoiceDetail() {
   const { id } = useParams();
   const queryClient = useQueryClient();
   const invoice = useQuery({ queryKey: ["customer-invoice", id], queryFn: () => get<Invoice>(`/customer-invoices/${id}`) });
+  const eligibility = useReturnableInvoice(id, invoice.data?.status === "POSTED");
+  const eligibleQty = eligibility.data?.lines.reduce((qty, line) => qty + returnableUnits(line), 0) ?? 0;
   const [amount, setAmount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [voiding, setVoiding] = useState(false);
@@ -551,7 +554,10 @@ export function InvoiceDetail() {
         subtitle={`${current.customer?.name ?? "Customer"} · due ${formatDate(current.dueDate)}${current.salesOrder ? ` · ${current.salesOrder.number}` : ""}`}
         action={<Group>
           <StatusBadge status={current.status} />
-          {current.status === "POSTED" ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+          {current.status === "POSTED" && eligibility.isSuccess ? <>
+            <Text size="sm" c="dimmed">{eligibleQty > 0 ? `${plural(eligibleQty, "unit")} available to return` : "No units available to return"}</Text>
+            {eligibleQty > 0 ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+          </> : null}
         </Group>}
       />
       <SimpleGrid cols={{ base: 2, sm: 3 }}>

@@ -11,7 +11,7 @@ import { SavedViews } from "../../components/SavedViews";
 import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
-import { TransferList } from "../stock/Transfers";
+import { TransferList, TransferWarehouseNotice } from "../stock/Transfers";
 
 type Valuation = { rows: { itemId: number; onHand: number; held: number; transferInTransit?: number; valueCents: number; averageCents: number }[] };
 type ReceiptRow = { id: number; number: string; state: string; receivedAt: string; receivedBy: string; po: { number: string }; lines: { qty: number }[] };
@@ -49,6 +49,7 @@ export function Items() {
   const receipts = useQuery({ queryKey: ["receipts"], queryFn: () => get<ReceiptRow[]>("/receipts") });
   const shipments = useQuery({ queryKey: ["sales-shipments"], queryFn: () => get<ShipmentRow[]>("/sales-shipments") });
   const otherTx = useQuery({ queryKey: ["other-transactions"], queryFn: () => get<OtherTx[]>("/other-transactions") });
+  const transferWarehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses"), enabled: tab === "transfers" });
   const refreshItems = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["items"] }),
@@ -59,7 +60,7 @@ export function Items() {
     <>
       <title>Stock · ProfitIndex</title>
       <PageHeader title="Stock" subtitle="Items, receipts, adjustments and transfers." action={tab === "transfers" ? (
-        <Button component={Link} to="/transfers/new">New transfer</Button>
+        (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} to="/transfers/new">New transfer</Button> : null
       ) : (
         <Group gap="xs">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
@@ -247,7 +248,11 @@ export function Items() {
       </section>
       </Tabs.Panel>
       <Tabs.Panel value="transfers" className="tab-fade">
-        <TransferList />
+        <Stack gap="md">
+          {transferWarehouses.error ? <Problem error={transferWarehouses.error} retry={() => transferWarehouses.refetch()} /> : null}
+          {transferWarehouses.data && transferWarehouses.data.length < 2 ? <TransferWarehouseNotice /> : null}
+          <TransferList />
+        </Stack>
       </Tabs.Panel>
       </Tabs>
       <Modal opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">

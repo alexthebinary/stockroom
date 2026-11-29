@@ -1,4 +1,4 @@
-import { Button, CloseButton, Drawer, FileButton, Group, Menu, Popover, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, CloseButton, Drawer, FileButton, Group, Menu, Popover, Portal, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconBug, IconBulb, IconCamera, IconCheck, IconCircleCheckFilled, IconEyeOff, IconHelp, IconList, IconMapPin, IconMessageReport, IconPhoto } from "@tabler/icons-react";
@@ -72,12 +72,13 @@ async function captureTab(): Promise<string> {
  * drops a pin on what you tap and opens a note. Pins come back on the page
  * they were left on.
  */
-export function FeedbackLayer() {
+export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { profile } = useProfile();
   const phone = useMediaQuery("(max-width: 640px)");
+  const inHeader = useMediaQuery("(max-width: 899px)") && inShell;
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
   const ai = useQuery({ queryKey: ["ai-clarify"], queryFn: () => get<{ clarify: boolean }>("/ai/status") });
   const notes = useQuery({ queryKey: ["feedback", pathname], queryFn: () => get<Note[]>(`/feedback?path=${encodeURIComponent(pathname)}&status=OPEN`) });
@@ -191,17 +192,20 @@ export function FeedbackLayer() {
   const open = notes.data ?? [];
   const canCapture = !phone && typeof navigator.mediaDevices?.getDisplayMedia === "function";
   const draftAt = draft ? locate(draft) : null;
+  const trigger = (
+    <Menu.Target>
+      <button type="button" className={inHeader ? "fb-header-button fb-ui" : "fb-tab"} aria-label="Feedback">
+        <IconMessageReport size={20} />
+        {!inHeader ? <span className="fb-tab-label">Feedback</span> : null}
+        {open.length ? <span className="fb-tab-count">{open.length}</span> : null}
+      </button>
+    </Menu.Target>
+  );
 
   return (
     <div className="fb-ui no-print">
-      <Menu position="left" offset={8} width={250} zIndex={1001}>
-        <Menu.Target>
-          <button type="button" className="fb-tab" aria-label="Feedback">
-            <IconMessageReport size={20} />
-            <span className="fb-tab-label">Feedback</span>
-            {open.length ? <span className="fb-tab-count">{open.length}</span> : null}
-          </button>
-        </Menu.Target>
+      <Menu position={inHeader ? "bottom-end" : "left"} offset={8} width={250} zIndex={1001}>
+        {inHeader ? <Portal target="#shell-feedback">{trigger}</Portal> : trigger}
         <Menu.Dropdown>
           <Menu.Item leftSection={<IconMapPin size={18} />} onClick={() => setPicking(true)}>
             Mark something on this page

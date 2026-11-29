@@ -303,6 +303,10 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .detail-grid { display: grid; gap: 24px; align-items: start; }
 .detail-main { display: flex; flex-direction: column; gap: var(--mantine-spacing-lg); min-width: 0; }
 .detail-aside { display: flex; flex-direction: column; gap: var(--mantine-spacing-md); min-width: 0; }
+.detail-line-table th { white-space: normal; }
+.detail-line-table td { overflow-wrap: anywhere; }
+.fact-link { display: inline-flex; align-items: center; }
+@media (min-width: 900px) and (pointer: fine) { .fact-link { min-height: 24px; } }
 @media (min-width: 1100px) {
   .detail-aside { grid-column: 2; grid-row: 1; position: sticky; top: 72px; padding-left: 24px; border-left: 1px solid var(--line); }
   .detail-main { grid-column: 1; grid-row: 1; }

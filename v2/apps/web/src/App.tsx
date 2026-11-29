@@ -63,7 +63,7 @@ export function App() {
   return (
     <>
       <Screens profile={profile != null} required={setup.data.required} pathname={pathname} />
-      <FeedbackLayer />
+      <FeedbackLayer inShell={profile != null && !setup.data.required && pathname !== "/setup"} />
       <TestCompanyPill />
     </>
   );

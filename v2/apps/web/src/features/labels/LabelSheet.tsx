@@ -44,7 +44,7 @@ export function LabelSheet() {
       <div className="no-print">
         <PageHeader title="Labels" subtitle={chosen.length ? `${chosen.length} item${chosen.length === 1 ? "" : "s"}, ${chosen.length * n} label${chosen.length * n === 1 ? "" : "s"}` : "Pick items on Stock, tick them and choose Print labels."} />
         <Group>
-          <NumberInput label="Copies of each" min={1} max={50} value={copies} onChange={setCopies} w={140} />
+          <NumberInput label="Copies of each" hideControls min={1} max={50} value={copies} onChange={setCopies} w={140} />
           <Button mt={24} onClick={() => window.print()} disabled={chosen.length === 0}>Print</Button>
         </Group>
       </div>

@@ -107,6 +107,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Group gap={4} wrap="nowrap">
             <GlobalSearch />
             <HelpPanel />
+            <div id="shell-feedback" />
             <Menu position="bottom-end" width={240}>
               <Menu.Target>
                 <ActionIcon variant="subtle" size={44} aria-label="Who's working and settings">
