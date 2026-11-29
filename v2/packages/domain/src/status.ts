@@ -128,6 +128,10 @@ export const MACHINES = {
       VOID: [],
     },
   },
+  salesReturn: {
+    initial: "DRAFT",
+    edges: { DRAFT: ["POSTED", "VOID"], POSTED: ["VOID"], VOID: [] },
+  },
   serialUnit: {
     initial: "HELD",
     edges: {
@@ -172,6 +176,7 @@ export type ScanSessionState = MachineState<"scanSession">;
 export type PoLifecycleState = MachineState<"poLifecycle">;
 export type SoLifecycleState = MachineState<"soLifecycle">;
 export type CustomerInvoiceState = MachineState<"customerInvoice">;
+export type SalesReturnState = MachineState<"salesReturn">;
 export type SerialState = MachineState<"serialUnit">;
 export type FeedbackStatus = MachineState<"feedbackStatus">;
 export type FeedbackSpecState = MachineState<"feedbackSpec">;
@@ -183,6 +188,7 @@ export const SCAN_STATES = ["OPEN", "SUBMITTED", "ABANDONED"] as const satisfies
 export const PO_LIFECYCLE_STATES = ["OPEN", "CANCELED"] as const satisfies readonly PoLifecycleState[];
 export const SO_LIFECYCLE_STATES = ["OPEN", "CANCELED"] as const satisfies readonly SoLifecycleState[];
 export const CUSTOMER_INVOICE_STATES = ["DRAFT", "POSTED", "VOID"] as const satisfies readonly CustomerInvoiceState[];
+export const SALES_RETURN_STATES = ["DRAFT", "POSTED", "VOID"] as const satisfies readonly SalesReturnState[];
 export const SERIAL_STATES = ["HELD", "IN_STOCK", "RETURNED"] as const satisfies readonly SerialState[];
 export const FEEDBACK_STATUSES = ["OPEN", "DONE", "WONTFIX"] as const satisfies readonly FeedbackStatus[];
 export const FEEDBACK_SPEC_STATES = ["NONE", "PROPOSED", "CONFIRMED"] as const satisfies readonly FeedbackSpecState[];
@@ -208,6 +214,7 @@ export const State = {
   poLifecycle: lookup(PO_LIFECYCLE_STATES),
   soLifecycle: lookup(SO_LIFECYCLE_STATES),
   customerInvoice: lookup(CUSTOMER_INVOICE_STATES),
+  salesReturn: lookup(SALES_RETURN_STATES),
   serialUnit: lookup(SERIAL_STATES),
   feedbackStatus: lookup(FEEDBACK_STATUSES),
   feedbackSpec: lookup(FEEDBACK_SPEC_STATES),

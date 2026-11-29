@@ -48,6 +48,10 @@ export const EVENTS = {
   CUSTOMER_PAYMENT: { label: "Customer payment", sides: { bank: "DEBIT", receivable: "CREDIT" } },
   BILL_PAYMENT: { label: "Vendor payment", sides: { payable: "DEBIT", bank: "CREDIT" } },
   VENDOR_REFUND: { label: "Vendor refund", sides: { bank: "DEBIT", payable: "CREDIT" } },
+  SALES_RETURN: {
+    label: "Sales return",
+    sides: { salesReturns: "DEBIT", shippingRevenue: "DEBIT", salesTaxPayable: "DEBIT", receivable: "CREDIT", inventoryOnHand: "DEBIT", cogs: "CREDIT" },
+  },
 } as const satisfies Record<string, { label: string; sides: Partial<Record<Role, Side>> }>;
 
 /** Documents that a screen actually posts. Their Dr/Cr lines seed the editable map. */
@@ -72,6 +76,7 @@ export const BUILTIN_DOCUMENTS = {
   "CUSTOMER_PAYMENT": { name: "Sales Invoice Payment", class: "POSTING" },
   "BILL_PAYMENT": { name: "Vendor Bill Payment", class: "POSTING" },
   "VENDOR_REFUND": { name: "Vendor Refund", class: "POSTING" },
+  "SALES_RETURN": { name: "Sales Return", class: "POSTING" },
 } as const satisfies Record<keyof typeof EVENTS, { name: string; class: "POSTING" | "NON_POSTING" }>;
 
 /**

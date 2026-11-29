@@ -5,6 +5,7 @@ const FORMATS = {
   PO: (n: number) => `PO-${String(n).padStart(5, "0")}`,
   SO: (n: number) => `SO-${String(n).padStart(5, "0")}`,
   INV: (n: number) => `INV-${String(n).padStart(5, "0")}`,
+  RMA: (n: number) => `RMA-${String(n).padStart(5, "0")}`,
   CP: (n: number) => `CP-${String(n).padStart(5, "0")}`,
   BILL: (n: number) => `BILL-${String(n).padStart(5, "0")}`,
   WH_IN: (n: number) => `WH-IN-${String(n).padStart(5, "0")}`,

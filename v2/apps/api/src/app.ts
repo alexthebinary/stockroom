@@ -21,6 +21,7 @@ import { registerPayables } from "./routes/payables";
 import { registerPurchasing } from "./routes/purchasing";
 import { registerReports } from "./routes/reports";
 import { registerSales } from "./routes/sales";
+import { registerSalesReturns } from "./routes/sales-returns";
 import { registerSearch } from "./routes/search";
 import { registerSetup } from "./routes/setup";
 import { registerTransactionMap } from "./routes/transaction-map";
@@ -147,6 +148,7 @@ export function buildApp(input: Deps): FastifyInstance {
   registerTransactionMap(app, deps);
   registerPurchasing(app, deps);
   registerSales(app, deps);
+  registerSalesReturns(app, deps);
   registerPayables(app, deps);
   registerReports(app, deps);
   registerSearch(app, deps);

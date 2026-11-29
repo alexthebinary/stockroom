@@ -1,4 +1,4 @@
-import { type AmountLine, DomainError, paymentStatus, receivingStatus, State } from "@pi/domain";
+import { type AmountLine, DomainError, State } from "@pi/domain";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
@@ -9,6 +9,7 @@ import { actorOf, idParam, notFound, parse } from "../http";
 import { postEntry, reverseEntry } from "../ledger";
 import { nextNumber } from "../numbering";
 import { invoiceOwnedUnits, issueUnits, releaseCustodialShipment, stageUninvoicedShipment, undoOwnedInvoice } from "../stock";
+import { invoiceOpenCents, lockOrder, refreshSalesOrder, shipTarget } from "../sales-state";
 import { transition } from "../transition";
 
 /**
@@ -29,19 +30,6 @@ const customerBody = z.object({
 const lifecycleFilter = z.enum(["OPEN", "CANCELED", "CLOSED", "ALL"]);
 
 type OrderLine = { id: number; itemId: number; qtyOrdered: number; qtyShipped: number; qtyInvoiced: number; unitPriceCents: number };
-
-function invoicingOf(lines: { qtyOrdered: number; qtyInvoiced: number }[]) {
-  const invoiced = lines.reduce((s, l) => s + l.qtyInvoiced, 0);
-  if (invoiced === 0) return "NOT_INVOICED";
-  return lines.every((l) => l.qtyInvoiced >= l.qtyOrdered) ? "INVOICED" : "PARTIAL";
-}
-
-function shippingOf(lines: { qtyOrdered: number; qtyShipped: number }[]) {
-  const raw = receivingStatus(lines.map((l) => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyShipped })));
-  if (raw === "NOT_RECEIVED") return "NOT_SHIPPED";
-  if (raw === "RECEIVED") return "SHIPPED";
-  return "PARTIAL";
-}
 
 /**
  * Cost of `qty` shipped units at the line's shipped average. The costing that
@@ -79,33 +67,11 @@ const bpsOf = (pct: number) => Math.round(pct * 100);
 
 const dueDateFor = (invoiceDate: Date, termsDays: number) => new Date(invoiceDate.getTime() + termsDays * DAY);
 
-async function lockOrder(tx: Tx, id: number) {
-  const rows = await tx.$queryRaw<{ id: number }[]>`SELECT "id" FROM "SalesOrder" WHERE "id" = ${id} FOR UPDATE`;
-  if (rows.length === 0) throw notFound("Sales order");
-}
-
 async function billAndHoldFor(tx: Tx, order: { id: number; billAndHold: boolean | null; lines: OrderLine[] }) {
   if (order.billAndHold !== null) return order.billAndHold;
   const billAndHold = order.lines.every((line) => line.qtyShipped === 0 && line.qtyInvoiced === 0);
   await tx.salesOrder.update({ where: { id: order.id }, data: { billAndHold } });
   return billAndHold;
-}
-
-async function refreshSalesOrder(tx: Tx, id: number) {
-  const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true, invoices: true } });
-  const posted = so.invoices.filter((i) => i.status === State.customerInvoice.POSTED);
-  const owed = posted.reduce((s, i) => s + i.totalCents, 0);
-  const paid = posted.reduce((s, i) => s + i.paidCents, 0);
-  return tx.salesOrder.update({
-    where: { id },
-    data: {
-      invoicingStatus: invoicingOf(so.lines),
-      paymentStatus: posted.length === 0 ? "UNPAID" : paymentStatus(owed, paid),
-      shippingStatus: shippingOf(so.lines),
-      version: { increment: 1 },
-    },
-    include: { lines: true, invoices: true },
-  });
 }
 
 async function assertSellable(tx: Tx, lines: { itemId: number }[]) {
@@ -153,7 +119,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       z.object({
         lifecycle: lifecycleFilter.default(State.soLifecycle.OPEN),
         invoicingStatus: z.enum(["NOT_INVOICED", "PARTIAL", "INVOICED"]).optional(),
-        paymentStatus: z.enum(["UNPAID", "PARTIAL", "PAID"]).optional(),
+        paymentStatus: z.enum(["UNPAID", "PARTIAL", "PAID", "REFUND_DUE"]).optional(),
         shippingStatus: z.enum(["NOT_SHIPPED", "PARTIAL", "SHIPPED"]).optional(),
         customerId: z.coerce.number().int().optional(),
         search: z.string().optional(),
@@ -184,7 +150,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
 
   app.get("/api/sales-orders/:id", async (request) => {
     const { id } = parse(idParam, request.params);
-    const so = await db.salesOrder.findUnique({ where: { id }, include: { lines: true, invoices: { orderBy: { id: "asc" } }, customer: true } });
+    const so = await db.salesOrder.findUnique({ where: { id }, include: { lines: true, invoices: { orderBy: { id: "asc" }, include: { salesReturns: { where: { status: State.salesReturn.POSTED }, select: { totalCents: true } } } }, customer: true } });
     if (!so) throw notFound("Sales order");
     const [items, warehouse] = await Promise.all([
       db.item.findMany({ where: { id: { in: so.lines.map((l) => l.itemId) } }, select: { id: true, sku: true, name: true } }),
@@ -195,7 +161,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       warehouse,
       ...orderTotals(so),
       lines: so.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId) })),
-      invoices: so.invoices.map((i) => ({ ...i, openCents: i.status === State.customerInvoice.POSTED ? i.totalCents - i.paidCents : 0 })),
+      invoices: so.invoices.map(({ salesReturns, ...i }) => ({ ...i, openCents: invoiceOpenCents(i, salesReturns) })),
     };
   });
 
@@ -254,7 +220,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       if (so.version !== body.version) throw new DomainError(`${so.number} was changed by someone else. Reload it.`, 409);
       if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
       if (so.billAndHold && body.customerId !== undefined && body.customerId !== so.customerId &&
-          so.lines.some((line) => line.qtyInvoiced > 0 || line.qtyShipped > 0)) {
+          so.lines.some((line) => line.qtyInvoiced > 0 || line.qtyShipped > 0 || line.qtyReturnedFromCustody > 0)) {
         throw new DomainError(`${so.number} has already been invoiced or shipped for this customer`, 409);
       }
       if (body.customerId) {
@@ -265,10 +231,10 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         await assertSellable(tx, body.lines);
         for (const existing of so.lines) {
           const next = body.lines.find((l) => l.id === existing.id);
-          const floor = Math.max(existing.qtyShipped, existing.qtyInvoiced);
+          const floor = Math.max(existing.qtyShipped, existing.qtyInvoiced) + existing.qtyReturnedFromCustody;
           if (!next && floor > 0) throw new DomainError("A line that has shipped or been invoiced can't be removed", 409);
           if (next && next.qtyOrdered < floor) throw new DomainError(`A line can't be ordered below the ${floor} already shipped or invoiced`, 409);
-          if (next && existing.qtyInvoiced > 0 && next.unitPriceCents !== existing.unitPriceCents) {
+          if (next && existing.qtyInvoiced + existing.qtyReturnedFromCustody > 0 && next.unitPriceCents !== existing.unitPriceCents) {
             throw new DomainError("A line that has been invoiced keeps its price", 409);
           }
           if (!next) await tx.salesOrderLine.delete({ where: { id: existing.id } });
@@ -324,7 +290,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       await lockOrder(tx, id);
       const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true } });
       if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
-      const wanted = body.lines ?? so.lines.filter((l) => l.qtyOrdered > l.qtyShipped).map((l) => ({ lineId: l.id, qty: l.qtyOrdered - l.qtyShipped }));
+      const wanted = body.lines ?? so.lines.filter((l) => shipTarget(l) > l.qtyShipped).map((l) => ({ lineId: l.id, qty: shipTarget(l) - l.qtyShipped }));
       if (wanted.length === 0) throw new DomainError(`${so.number} has nothing left to ship`, 409);
       if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be shipped only once per shipment", 400);
       const items = await tx.item.findMany({ where: { id: { in: so.lines.map((l) => l.itemId) } } });
@@ -334,7 +300,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       for (const ask of wanted) {
         const line = so.lines.find((l) => l.id === ask.lineId);
         if (!line) throw new DomainError("That line is not on this sales order", 400);
-        const left = line.qtyOrdered - line.qtyShipped;
+        const left = shipTarget(line) - line.qtyShipped;
         if (ask.qty > left) throw new DomainError(`Only ${left} left to ship on that line`, 409);
         const item = items.find((i) => i.id === line.itemId);
         if (!item) throw new DomainError(`Item ${line.itemId} was not found`, 400);
@@ -472,15 +438,15 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true, customer: true, invoices: true } });
       if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
       if (!so.customer) throw new DomainError(`${so.number} needs a customer before it can be invoiced`, 400);
-      const open = so.lines.filter((l) => l.qtyOrdered > l.qtyInvoiced);
-      const wanted = body.lines ?? open.map((l) => ({ lineId: l.id, qty: l.qtyOrdered - l.qtyInvoiced }));
+      const open = so.lines.filter((l) => shipTarget(l) > l.qtyInvoiced);
+      const wanted = body.lines ?? open.map((l) => ({ lineId: l.id, qty: shipTarget(l) - l.qtyInvoiced }));
       if (wanted.length === 0) throw new DomainError(`${so.number} is already invoiced`, 409);
       if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be invoiced only once per invoice", 400);
       const billAndHold = await billAndHoldFor(tx, so);
       const priced = wanted.map((ask) => {
         const line = so.lines.find((l) => l.id === ask.lineId);
         if (!line) throw new DomainError("That line is not on this sales order", 400);
-        const left = line.qtyOrdered - line.qtyInvoiced;
+        const left = shipTarget(line) - line.qtyInvoiced;
         if (ask.qty > left) throw new DomainError(`Only ${left} left to invoice on that line`, 409);
         const qtyToCost = billAndHold ? ask.qty : Math.max(0, Math.min(ask.qty, line.qtyShipped - line.qtyCosted));
         const cogsCents = billAndHold ? 0 : costOfShippedUnits(line, qtyToCost);
@@ -584,25 +550,28 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
 
   app.get("/api/customer-invoices", async () => {
     const invoices = await db.customerInvoice.findMany({
-      include: { customer: true, salesOrder: { select: { id: true, number: true } } },
+      include: { customer: true, salesOrder: { select: { id: true, number: true } }, salesReturns: { where: { status: State.salesReturn.POSTED }, select: { totalCents: true } } },
       orderBy: { id: "desc" },
       take: 200,
     });
-    return invoices.map((i) => ({ ...i, openCents: i.status === State.customerInvoice.POSTED ? i.totalCents - i.paidCents : 0 }));
+    return invoices.map(({ salesReturns, ...i }) => ({ ...i, openCents: invoiceOpenCents(i, salesReturns) }));
   });
 
   app.get("/api/customer-invoices/:id", async (request) => {
     const { id } = parse(idParam, request.params);
     const invoice = await db.customerInvoice.findUnique({
       where: { id },
-      include: { lines: true, payments: { orderBy: { id: "asc" } }, customer: true, salesOrder: { select: { id: true, number: true } } },
+      include: {
+        lines: true, payments: { orderBy: { id: "asc" } }, customer: true, salesOrder: { select: { id: true, number: true } },
+        salesReturns: { select: { id: true, number: true, status: true, totalCents: true }, orderBy: { id: "asc" } },
+      },
     });
     if (!invoice) throw notFound("Invoice");
     const items = await db.item.findMany({ where: { id: { in: invoice.lines.flatMap((l) => (l.itemId == null ? [] : [l.itemId])) } }, select: { id: true, sku: true, name: true } });
     return {
       ...invoice,
       taxRatePct: invoice.taxRateBps / 100,
-      openCents: invoice.status === State.customerInvoice.POSTED ? invoice.totalCents - invoice.paidCents : 0,
+      openCents: invoiceOpenCents(invoice, invoice.salesReturns.filter((doc) => doc.status === State.salesReturn.POSTED)),
       lines: invoice.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId) ?? null })),
     };
   });
@@ -616,6 +585,9 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       if (locked.salesOrderId) await lockOrder(tx, locked.salesOrderId);
       const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: true } } } });
       if (invoice.paidCents > 0) throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
+      if (await tx.salesReturn.findFirst({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { id: true } })) {
+        throw new DomainError(`${invoice.number} has a posted sales return. Void the return first.`, 409);
+      }
       await transition({
         machine: "customerInvoice",
         to: State.customerInvoice.VOID,
@@ -714,7 +686,8 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       if (invoice.status !== State.customerInvoice.POSTED) throw new DomainError("Only a posted invoice can be paid", 409);
       const paidAt = body.paidAt ?? new Date();
       if (paidAt.getTime() > Date.now() + 60_000) throw new DomainError("A payment can't be dated in the future", 400);
-      const open = invoice.totalCents - invoice.paidCents;
+      const returns = await tx.salesReturn.findMany({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { totalCents: true } });
+      const open = invoiceOpenCents(invoice, returns);
       if (body.amountCents > open) {
         throw new DomainError(open <= 0 ? `${invoice.number} has nothing left to pay` : `Only $${(open / 100).toFixed(2)} is open on ${invoice.number}`, 409);
       }
@@ -758,11 +731,15 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       const invoices = await tx.customerInvoice.findMany({ where: { invoiceDate: { lte: asOf } }, orderBy: { dueDate: "asc" } });
       const invoiceIds = invoices.map((i) => i.id);
-      const [customers, payments] = await Promise.all([
+      const [customers, payments, returns] = await Promise.all([
         tx.customer.findMany({ where: { id: { in: invoices.map((i) => i.customerId) } } }),
         tx.customerPayment.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { id: true, invoiceId: true } }),
+        tx.salesReturn.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { id: true, invoiceId: true } }),
       ]);
-      const paymentInvoices = new Map(payments.map((p) => [p.id, p.invoiceId]));
+      const sourceInvoices = new Map([
+        ["CUSTOMER_PAYMENT", new Map(payments.map((p) => [p.id, p.invoiceId]))],
+        ["SALES_RETURN", new Map(returns.map((r) => [r.id, r.invoiceId]))],
+      ]);
       const lines = await tx.journalLine.findMany({
         where: {
           role: "receivable",
@@ -771,6 +748,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
             OR: [
               { sourceType: "CUSTOMER_INVOICE", sourceId: { in: invoiceIds } },
               { sourceType: "CUSTOMER_PAYMENT", sourceId: { in: payments.map((p) => p.id) } },
+              { sourceType: "SALES_RETURN", sourceId: { in: returns.map((r) => r.id) } },
             ],
           },
         },
@@ -779,7 +757,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       const outstanding = new Map<number, number>();
       for (const line of lines) {
         const { sourceType, sourceId } = line.entry;
-        const invoiceId = sourceType === "CUSTOMER_PAYMENT" ? paymentInvoices.get(sourceId) : sourceId;
+        const invoiceId = sourceType === "CUSTOMER_INVOICE" ? sourceId : sourceInvoices.get(sourceType)?.get(sourceId);
         if (invoiceId != null) outstanding.set(invoiceId, (outstanding.get(invoiceId) ?? 0) + (line.side === "DEBIT" ? line.amountCents : -line.amountCents));
       }
       return { invoices, customers, outstanding };

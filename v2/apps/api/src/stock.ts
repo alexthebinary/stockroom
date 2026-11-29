@@ -1,4 +1,4 @@
-import { DomainError, issueCost } from "@pi/domain";
+import { DomainError, issueCost, State } from "@pi/domain";
 import type { Tx } from "./db";
 
 /**
@@ -16,7 +16,7 @@ export type StockCtx = { tx: Tx; actor: string };
 
 type Register = "WH_IN" | "WH_OUT" | "ADJ";
 type Bucket = "ON_HAND" | "HELD" | "CUSTODIAL";
-export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER" | "CUSTOMER_INVOICE"; id: number };
+export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER" | "CUSTOMER_INVOICE" | "SALES_RETURN"; id: number };
 
 async function ensureRows(tx: Tx, itemId: number, warehouseId: number) {
   await tx.$executeRaw`INSERT INTO "StockBalance" ("itemId", "warehouseId") VALUES (${itemId}, ${warehouseId}) ON CONFLICT DO NOTHING`;
@@ -238,6 +238,60 @@ export async function invoiceOwnedUnits(ctx: StockCtx, input: CustodyMovement, s
 /** Warehouse issue physically releases units that already belong to the customer. */
 export async function releaseCustodialShipment(ctx: StockCtx, input: CustodyMovement, qty: number) {
   await changeCustody(ctx, input, -qty);
+}
+
+type ReturnCustody = { warehouseId: number; allocations: { invoiceStockId: number; qty: number }[] };
+type ReturnStock = CustodyMovement & { qty: number; valueCents: number; serials: string[]; custody: ReturnCustody };
+
+async function moveReturnCustody(ctx: StockCtx, input: ReturnStock, direction: 1 | -1) {
+  let qty = 0;
+  for (const allocation of input.custody.allocations) {
+    await ctx.tx.customerInvoiceStock.update({
+      where: { id: allocation.invoiceStockId },
+      data: { qtyRemaining: { increment: direction * allocation.qty } },
+    });
+    qty += allocation.qty;
+  }
+  await changeCustody(ctx, { ...input, warehouseId: input.custody.warehouseId }, direction * qty);
+}
+
+export async function receiveSalesReturn(ctx: StockCtx, input: ReturnStock) {
+  const { tx } = ctx;
+  const lot = await landUnits(ctx, { ...input, fromHeld: false });
+  if (input.serials.length) {
+    const created = await tx.serialUnit.createMany({
+      data: input.serials.map((serial) => ({
+        itemId: input.itemId, warehouseId: input.warehouseId, serial, lotId: lot.id, state: State.serialUnit.IN_STOCK,
+      })),
+      skipDuplicates: true,
+    });
+    if (created.count !== input.serials.length) throw new DomainError("A returned serial is already registered for this item.", 409);
+  }
+  await moveReturnCustody(ctx, input, -1);
+  return lot.id;
+}
+
+export async function voidSalesReturnStock(ctx: StockCtx, input: ReturnStock & { lotId: number }) {
+  const { tx } = ctx;
+  const pool = await lockPool(tx, input.itemId);
+  const lot = await tx.inventoryLot.findUniqueOrThrow({ where: { id: input.lotId } });
+  const balance = await tx.stockBalance.findUniqueOrThrow({
+    where: { itemId_warehouseId: { itemId: input.itemId, warehouseId: input.warehouseId } },
+  });
+  if (lot.qtyRemaining !== input.qty || balance.onHand - balance.reserved < input.qty ||
+      pool.qty < input.qty || pool.valueCents < input.valueCents ||
+      (pool.qty === input.qty && pool.valueCents !== input.valueCents)) {
+    throw new DomainError("Later stock activity depends on this return. It can't be voided.", 409);
+  }
+  if (input.serials.length) {
+    const deleted = await tx.serialUnit.deleteMany({
+      where: { lotId: lot.id, state: State.serialUnit.IN_STOCK, serial: { in: input.serials } },
+    });
+    if (deleted.count !== input.serials.length) throw new DomainError("A returned serial has moved. This return can't be voided.", 409);
+  }
+  await takePhysicalUnits(ctx, { ...input, lotIds: [lot.id] }, input.valueCents);
+  await changePool(tx, input.itemId, -input.qty, -input.valueCents);
+  await moveReturnCustody(ctx, input, 1);
 }
 
 export async function undoOwnedInvoice(

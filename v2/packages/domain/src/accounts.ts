@@ -27,6 +27,7 @@ export const CHART: AccountDef[] = [
   { code: "2100", name: "Sales Tax Payable", type: "LIABILITY", normalSide: "CREDIT", purpose: "Sales tax collected on products and on shipping & handling" },
   { code: "3000", name: "Opening Balance Equity", type: "EQUITY", normalSide: "CREDIT", purpose: "Offset to the opening inventory balance" },
   { code: "4000", name: "Sales Revenue", type: "INCOME", normalSide: "CREDIT", purpose: "Product sales recognised at invoicing (bill-and-hold)" },
+  { code: "4050", name: "Sales Returns and Allowances", type: "INCOME", normalSide: "DEBIT", purpose: "Product credits posted on sales returns (contra-income)" },
   { code: "4100", name: "Shipping & Handling Revenue", type: "INCOME", normalSide: "CREDIT", purpose: "Shipping & handling charged to customers" },
   { code: "4500", name: "Sales Returns & Allowances", type: "INCOME", normalSide: "DEBIT", purpose: "Product returns and sales price allowances (contra-income)" },
   { code: "4510", name: "Sales Returns & Allowances – Shipping/Handling", type: "INCOME", normalSide: "DEBIT", purpose: "Refunded shipping & handling on full returns (contra-income)" },
@@ -58,6 +59,7 @@ export const ROLES = {
   receivable: { label: "Accounts receivable", locked: false },
   revenue: { label: "Sales revenue", locked: false },
   shippingRevenue: { label: "Shipping & handling revenue", locked: false },
+  salesReturns: { label: "Sales returns and allowances", locked: false },
   salesTaxPayable: { label: "Sales tax payable", locked: false },
 } as const;
 
@@ -83,4 +85,5 @@ export const DEFAULT_ROLE_ACCOUNTS: Record<Role, string> = {
   revenue: "4000",
   shippingRevenue: "4100",
   salesTaxPayable: "2100",
+  salesReturns: "4050",
 };
