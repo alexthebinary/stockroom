@@ -1,4 +1,4 @@
-import { State } from "@pi/domain";
+import { DEFAULT_ROLE_ACCOUNTS, INVENTORY_ROLES, isInventoryRole, State, type InventoryRole } from "@pi/domain";
 import type { Db, Tx } from "./db";
 
 /**
@@ -20,7 +20,10 @@ export type BooksReport = {
     outboundOpenCents: number;
     payableGlCents: number;
     payableOpenCents: number;
+    inventoryGlCents: number;
+    inventoryStockCents: number;
   };
+  inventoryAccounts: { accountId: number; code: string; glCents: number; stockCents: number }[];
 };
 
 export async function checkBooks(db: Db): Promise<BooksReport> {
@@ -34,10 +37,7 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   const problems: string[] = [];
   const rules = new Map((await db.postingRule.findMany()).map((r) => [r.role, r.accountId]));
 
-  // Inventory is one account (1200); each line's role says which part of it,
-  // on hand, billed-in-transit, or shipped-not-invoiced, and each part is proved on its own.
-  const lines = await db.journalLine.findMany({ select: { accountId: true, role: true, side: true, amountCents: true, itemId: true, poLineId: true, soLineId: true, vendorId: true } });
-  const signed = (l: { side: string; amountCents: number }) => (l.side === "DEBIT" ? l.amountCents : -l.amountCents);
+  const lines = await db.journalLine.findMany({ orderBy: { id: "asc" }, select: { accountId: true, role: true, side: true, amountCents: true, itemId: true, poLineId: true, soLineId: true, vendorId: true } });
 
   // 1. Trial balance.
   const debitsCents = lines.filter((l) => l.side === "DEBIT").reduce((s, l) => s + l.amountCents, 0);
@@ -115,18 +115,23 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     if (!soLineIds.has(id) && gl !== 0) problems.push(`Sales order line ${id} is on an inventory shipped line but does not exist`);
   }
 
-  // Check the actual accounts too: a non-inventory role may have used one
-  // before inventory accounts were reserved in account assignment.
-  const inventoryAccounts = await db.account.findMany({ where: { OR: [
-    { code: "1200" },
-    { id: { in: [rules.get("inventoryOnHand")!, rules.get("inventoryInbound")!, rules.get("inventoryOutbound")!] } },
-  ] } });
-  for (const account of inventoryAccounts) {
-    const actual = lines.filter((l) => l.accountId === account.id).reduce((s, l) => s + signed(l), 0);
-    const expected = (rules.get("inventoryOnHand") === account.id ? pools.reduce((s, p) => s + p.valueCents, 0) : 0)
-      + (rules.get("inventoryInbound") === account.id ? poLines.reduce((s, l) => s + l.inboundCents, 0) : 0)
-      + (rules.get("inventoryOutbound") === account.id ? soLines.reduce((s, l) => s + outboundOf(l), 0) : 0);
-    if (actual !== expected) problems.push(`Inventory account ${account.code}: balance is ${actual} but stock, inventory in transit and inventory shipped not yet invoiced total ${expected}`);
+  // Vendor-held value is included in inbound. Customer custodial units are
+  // quantity-only, with pre-invoice cost still in the pool.
+  const stockByRole: Record<InventoryRole, Map<number, number>> = {
+    inventoryOnHand: new Map(pools.map((pool) => [pool.itemId, pool.valueCents])),
+    inventoryInbound: new Map(poLines.map((line) => [line.id, line.inboundCents])),
+    inventoryOutbound: new Map(soLines.map((line) => [line.id, outboundOf(line)])),
+  };
+  for (const { itemId, poLineId, valueCents } of transfers) {
+    // A non-posting receipt leaves the dollars in their original inbound account.
+    addCents(stockByRole.inventoryOnHand, itemId, -valueCents);
+    addCents(stockByRole.inventoryInbound, poLineId, valueCents);
+  }
+  const inventoryAccounts = await reconcileInventoryAccounts(db, lines, rules, stockByRole, problems);
+  const inventoryGlCents = inventoryAccounts.reduce((total, account) => total + account.glCents, 0);
+  const inventoryStockCents = INVENTORY_ROLES.reduce((total, role) => total + sum(stockByRole[role]), 0);
+  if (inventoryGlCents !== inventoryStockCents) {
+    problems.push(`Inventory accounts total ${inventoryGlCents} but stock is valued at ${inventoryStockCents}`);
   }
 
   // 4. Stock balances equal the unit registers.
@@ -202,10 +207,10 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     if (gl !== open) problems.push(`Vendor ${vendorId}: Accounts Payable is ${gl} but open bills total ${open}`);
   }
 
-  const sum = (m: Map<number, number>) => [...m.values()].reduce((a, b) => a + b, 0);
   return {
     sound: problems.length === 0,
     problems,
+    inventoryAccounts,
     figures: {
       debitsCents,
       creditsCents,
@@ -217,6 +222,84 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
       outboundOpenCents: soLines.reduce((s, l) => s + outboundOf(l), 0),
       payableGlCents: sum(glByVendor),
       payableOpenCents: sum(openByVendor),
+      inventoryGlCents,
+      inventoryStockCents,
     },
   };
+}
+
+const sum = (amounts: Map<number, number>) => [...amounts.values()].reduce((total, amount) => total + amount, 0);
+const signed = (line: { side: string; amountCents: number }) => line.side === "DEBIT" ? line.amountCents : -line.amountCents;
+
+function addCents(amounts: Map<number, number>, id: number, amount: number) {
+  amounts.set(id, (amounts.get(id) ?? 0) + amount);
+}
+
+async function reconcileInventoryAccounts(
+  db: Tx,
+  lines: { role: string; accountId: number; itemId: number | null; poLineId: number | null; soLineId: number | null; side: string; amountCents: number }[],
+  rules: Map<string, number>,
+  stockByRole: Record<InventoryRole, Map<number, number>>,
+  problems: string[],
+): Promise<BooksReport["inventoryAccounts"]> {
+  const historical = {
+    inventoryOnHand: new Map<number, Map<number, number>>(),
+    inventoryInbound: new Map<number, Map<number, number>>(),
+    inventoryOutbound: new Map<number, Map<number, number>>(),
+  };
+  const dimension = { inventoryOnHand: "itemId", inventoryInbound: "poLineId", inventoryOutbound: "soLineId" } as const;
+  const actual = new Map<number, number>();
+  const otherRoles = new Map<number, number>();
+  for (const line of lines) {
+    const { role, accountId } = line;
+    if (!isInventoryRole(role)) {
+      addCents(otherRoles, accountId, signed(line));
+      continue;
+    }
+    addCents(actual, accountId, signed(line));
+    const id = line[dimension[role]];
+    if (id == null) continue; // Reported by the role checks above.
+    const byAccount = historical[role].get(id) ?? new Map<number, number>();
+    addCents(byAccount, accountId, signed(line));
+    historical[role].set(id, byAccount);
+  }
+
+  const expected = new Map<number, number>();
+  for (const role of INVENTORY_ROLES) {
+    const stock = stockByRole[role];
+    for (const id of new Set([...stock.keys(), ...historical[role].keys()])) {
+      const accounts = historical[role].get(id);
+      const stockCents = stock.get(id) ?? 0;
+      // Stock registers carry no account. Preserve the signed historical split,
+      // and put an unmatched remainder on a historical account for the diagnostic.
+      // The independent item/PO/SO checks above identify the dimension at fault.
+      const accountId = accounts?.keys().next().value ?? rules.get(role);
+      if (accountId == null) continue;
+      for (const [historicalAccountId, glCents] of accounts ?? []) addCents(expected, historicalAccountId, glCents);
+      addCents(expected, accountId, stockCents - (accounts ? sum(accounts) : 0));
+    }
+  }
+
+  const overrides = await db.transactionMapLine.findMany({
+    where: { role: { in: [...INVENTORY_ROLES] }, accountId: { not: null }, document: { builtIn: true } },
+    select: { accountId: true },
+  });
+  const accountIds = new Set([...actual.keys(), ...expected.keys(), ...overrides.map((line) => line.accountId!)]);
+  for (const role of INVENTORY_ROLES) {
+    const id = rules.get(role);
+    if (id != null) accountIds.add(id);
+  }
+  const reservedCode = DEFAULT_ROLE_ACCOUNTS.inventoryOnHand;
+  const accounts = await db.account.findMany({ where: { OR: [{ code: reservedCode }, { id: { in: [...accountIds] } }] }, orderBy: { code: "asc" } });
+  return accounts.map(({ id, code, type }) => {
+    const glCents = actual.get(id) ?? 0;
+    const stockCents = expected.get(id) ?? 0;
+    if (type !== "ASSET") problems.push(`Inventory account ${code} must be an asset account`);
+    if (glCents !== stockCents) problems.push(`Inventory account ${code}: inventory balance is ${glCents} but stock is valued at ${stockCents}`);
+    const otherCents = otherRoles.get(id) ?? 0;
+    if (code === reservedCode && otherCents !== 0) {
+      problems.push(`Inventory account ${code}: non-inventory postings have a balance of ${otherCents}`);
+    }
+    return { accountId: id, code, glCents, stockCents };
+  });
 }

@@ -44,29 +44,33 @@ export const CHART: AccountDef[] = [
  * apart the way per-event rules allowed.
  */
 export const ROLES = {
-  bank: { label: "Bank / cash account", locked: false },
-  payable: { label: "Accounts payable", locked: false },
-  inventoryOnHand: { label: "Inventory on hand", locked: true },
-  inventoryInbound: { label: "Inventory billed, in transit", locked: true },
-  inventoryOutbound: { label: "Inventory shipped, not yet invoiced", locked: true },
-  cogs: { label: "Cost of goods sold", locked: false },
-  openingEquity: { label: "Opening balance equity", locked: false },
-  outboundShipping: { label: "Outbound shipping expense", locked: false },
-  returnVariance: { label: "Vendor return variance", locked: false },
-  adjustmentGain: { label: "Inventory adjustment gain", locked: false },
-  adjustmentLoss: { label: "Inventory adjustment loss", locked: false },
-  receivable: { label: "Accounts receivable", locked: false },
-  revenue: { label: "Sales revenue", locked: false },
-  shippingRevenue: { label: "Shipping & handling revenue", locked: false },
-  salesTaxPayable: { label: "Sales tax payable", locked: false },
+  bank: { label: "Bank / cash account" },
+  payable: { label: "Accounts payable" },
+  inventoryOnHand: { label: "Inventory on hand" },
+  inventoryInbound: { label: "Inventory billed, in transit" },
+  inventoryOutbound: { label: "Inventory shipped, not yet invoiced" },
+  cogs: { label: "Cost of goods sold" },
+  openingEquity: { label: "Opening balance equity" },
+  outboundShipping: { label: "Outbound shipping expense" },
+  returnVariance: { label: "Vendor return variance" },
+  adjustmentGain: { label: "Inventory adjustment gain" },
+  adjustmentLoss: { label: "Inventory adjustment loss" },
+  receivable: { label: "Accounts receivable" },
+  revenue: { label: "Sales revenue" },
+  shippingRevenue: { label: "Shipping & handling revenue" },
+  salesTaxPayable: { label: "Sales tax payable" },
 } as const;
 
 export type Role = keyof typeof ROLES;
 
-/**
- * Inventory roles are locked to Inventory Asset: the books-sound check compares
- * their lines to the stock records, and repointing them would break the proof.
- */
+export const INVENTORY_ROLES = ["inventoryOnHand", "inventoryInbound", "inventoryOutbound"] as const;
+export type InventoryRole = (typeof INVENTORY_ROLES)[number];
+
+export function isInventoryRole(role: string): role is InventoryRole {
+  return INVENTORY_ROLES.some((inventoryRole) => inventoryRole === role);
+}
+
+/** Initial assignments for a new chart of accounts. */
 export const DEFAULT_ROLE_ACCOUNTS: Record<Role, string> = {
   bank: "1000",
   payable: "2000",

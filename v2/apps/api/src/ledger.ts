@@ -1,4 +1,4 @@
-import { type AmountLine, BUILTIN_DOCUMENTS, CHART, DEFAULT_ROLE_ACCOUNTS, DomainError, type EventType, EVENTS, planEntry, ROLES, type Role } from "@pi/domain";
+import { type AmountLine, BUILTIN_DOCUMENTS, CHART, DEFAULT_ROLE_ACCOUNTS, DomainError, type EventType, EVENTS, isInventoryRole, planEntry, ROLES, type Role } from "@pi/domain";
 import { inTx, type Db, type Tx } from "./db";
 import { nextNumber } from "./numbering";
 
@@ -100,6 +100,7 @@ export async function postEntry(tx: Tx, input: PostInput) {
           if (!account || !account.isActive || account.isHeader) {
             throw new DomainError(`The ${line.role} role points at no usable account. Fix it under Settings → Transaction Map.`, 409);
           }
+          if (isInventoryRole(line.role)) validateInventoryAssignment(line.role, account);
           return {
             accountId: account.id,
             role: line.role,
@@ -152,21 +153,20 @@ export async function reverseEntry(tx: Tx, entryId: number, actor: string, date 
   });
 }
 
-/** Admin repoints a role. Locked roles (the inventory accounts) refuse. */
-export async function repointRole(tx: Tx, role: string, accountId: number, actor: string) {
-  const definition = ROLES[role as Role];
-  if (!definition) throw new DomainError(`There is no posting role called ${role}`, 404);
-  if (definition.locked) {
-    throw new DomainError(`${definition.label} is locked: the books-sound check compares it to the stock records`, 409);
+export function validateInventoryAssignment(role: string, account: { type: string; code: string }) {
+  if (isInventoryRole(role)) {
+    if (account.type !== "ASSET") throw new DomainError("Choose an asset account for inventory.", 409);
+  } else if (account.code === DEFAULT_ROLE_ACCOUNTS.inventoryOnHand) {
+    throw new DomainError("1200 Inventory Asset is reserved for stock postings. Pick another account.", 409);
   }
+}
+
+/** Admin repoints a role for future postings. */
+export async function repointRole(tx: Tx, role: string, accountId: number, actor: string) {
+  if (!Object.hasOwn(ROLES, role)) throw new DomainError(`There is no posting role called ${role}`, 404);
   const account = await tx.account.findUnique({ where: { id: accountId } });
   if (!account || !account.isActive || account.isHeader) throw new DomainError("Pick an active posting account (not a header)", 400);
-  const inventoryRoles = ["inventoryOnHand", "inventoryInbound", "inventoryOutbound"] as const;
-  const inventoryRules = await tx.postingRule.findMany({ where: { role: { in: [...inventoryRoles] } } });
-  const reserved = new Set(inventoryRoles.map((role) => DEFAULT_ROLE_ACCOUNTS[role]));
-  if (reserved.has(account.code) || inventoryRules.some((r) => r.accountId === accountId)) {
-    throw new DomainError("Inventory accounts are reserved for stock postings. Pick another account.", 409);
-  }
+  validateInventoryAssignment(role, account);
   const rule = await tx.postingRule.findUniqueOrThrow({ where: { role } });
   if (rule.accountId === accountId) return rule;
   await tx.postingRuleChange.create({ data: { ruleId: rule.id, fromAccountId: rule.accountId, toAccountId: accountId, actor } });

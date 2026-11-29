@@ -1,10 +1,11 @@
-import { DomainError, EVENTS, ROLES, type EventType, type Role } from "@pi/domain";
+import { DomainError, EVENTS, type EventType, type Role } from "@pi/domain";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
 import { audit } from "../audit";
 import { inTx, type Tx } from "../db";
 import { actorOf, idParam, parse } from "../http";
+import { validateInventoryAssignment } from "../ledger";
 
 const classBody = z.enum(["POSTING", "NON_POSTING"]);
 const nameBody = z.string().trim().min(1).max(160);
@@ -29,15 +30,12 @@ async function validateLines(tx: Tx, lines: MapLine[], documentClass: string, ev
   if (!eventType) return;
 
   const sides = EVENTS[eventType as EventType].sides as Partial<Record<Role, string>>;
-  const inventoryIds = new Set((await tx.postingRule.findMany()).filter((rule) => ROLES[rule.role as Role]?.locked).map((rule) => rule.accountId));
-  for (const account of accounts) if (account.code === "1200") inventoryIds.add(account.id);
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
   if (new Set(lines.map((line) => line.role)).size !== lines.length) throw new DomainError("Each built-in role can be assigned once", 400);
   for (const line of lines) {
     const role = line.role as Role;
     if (!Object.hasOwn(sides, role) || sides[role] !== line.side) throw new DomainError("Use the built-in document's debit and credit roles", 400);
-    if (line.accountId != null && (ROLES[role].locked || inventoryIds.has(line.accountId))) {
-      throw new DomainError("Inventory accounts are fixed for stock postings so the books check can reconcile them", 409);
-    }
+    if (line.accountId != null) validateInventoryAssignment(role, accountById.get(line.accountId)!);
   }
 }
 
@@ -57,7 +55,6 @@ export function registerTransactionMap(app: FastifyInstance, { db }: Deps) {
           ...line,
           account: line.account ?? (document.builtIn ? defaults.get(line.role) ?? null : null),
           defaultAccount: document.builtIn ? defaults.get(line.role) ?? null : null,
-          locked: document.builtIn && Boolean(ROLES[line.role as Role]?.locked),
         })),
       })),
     };
