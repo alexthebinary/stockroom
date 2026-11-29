@@ -1,6 +1,6 @@
-# Inventory
+# Stock
 
-Open Inventory. Search name, SKU, brand or barcode is the search box. All brands and All categories filter the list; clear filters to widen the results. An item's brand or category badge also filters the list.
+Open Stock and choose Inventory. Search name, SKU, brand or barcode is the search box. All brands and All categories filter the list; clear filters to widen the results. An item's brand or category badge also filters the list.
 
 Rows show name, SKU, known barcodes, measurements when provided, and on hand quantity. Serial means every unit is tracked by a serial number. Condition labels distinguish non-new items. Awaiting bill is physical stock counted at the dock whose bill has not been posted; it is separate from on hand and is not valued or sellable yet.
 
@@ -10,7 +10,7 @@ Default vendor is a supplier. Reorder minimum is the on-hand plus still-to-recei
 
 + Add item opens Add item; enter SKU and Name, optional measurements and grouping, then Save. Upload CSV previews new items; Download template gives the expected columns. Review the row results. Fix errors in the file and upload again if necessary. Import followed by the item count confirms the import; nothing is added until that confirmation. Existing SKUs must be edited individually.
 
-Stock value under Reports shows quantity, average cost and value across warehouses. The assistant cannot look up a particular SKU or its current quantity; open Inventory to see those records.
+In Reports, choose Inventory and select Stock value for quantity, average cost and value across warehouses. The assistant cannot look up a particular SKU or its current quantity. Use Stock → Inventory to see those records.
 
 ## Bundles
 
@@ -28,9 +28,11 @@ Save a draft, then open its TR document and choose Ship. Drafts leave stock avai
 
 Transit units stay in inventory value at the item's company-wide average cost. Transfers have no journal entry. Inventory movement shows Transfer out and Transfer in with links to the transfer, and the Transaction Map lists both events as non-posting.
 
-## Stock count
+## Stock adjustments and counts
 
-Open Stock count under Stock. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.
+For a single opening stock entry, gain, loss or reclassification, open Stock → Stock adjustments and choose New transaction at the top of the page.
+
+For a shelf count, open Stock count. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.
 
 The count starts empty. Scan a barcode or search for an item to add a line. Each line shows the SKU, the name, how many are on hand in that warehouse, and the number you counted. Use the minus and plus buttons or type the count. The difference reads short, over, or ok. Scanning or picking the same item again adds to its count.
 
@@ -40,4 +42,4 @@ Review lists only the lines whose count differs from on hand. Anything you did n
 
 ## Labels
 
-On Stock, tick one or more items and tap Print labels. Each label has the SKU, the name and a barcode (the item's first barcode, or its SKU). Choose how many copies of each, then Print. Labels print alone, 4 by 2 inches.
+In Stock → Inventory, use Print label on an item row on your phone. On a larger screen, tick one or more items and choose Print labels. Each label has the SKU, the name and a barcode (the item's first barcode, or its SKU). Choose how many copies of each, then Print. Labels print alone, 4 by 2 inches.

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ serviceWorkers: "block" });
+
 async function mockApp(page: Page, configured = true) {
   await page.addInitScript(() => {
     localStorage.setItem("pi.profile", JSON.stringify({ id: 1, name: "New User", job: "CLERK" }));
@@ -7,6 +9,7 @@ async function mockApp(page: Page, configured = true) {
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = path === "/api/setup" ? { required: false, company: { feedbackEnabled: false } }
+      : path === "/api/companies" ? { enabled: false, current: "main", companies: [] }
       : path === "/api/help/status" ? { configured }
       : path === "/api/items/facets" ? { brands: [], categories: [] }
       : path === "/api/reports/valuation" ? { rows: [] }
@@ -18,7 +21,7 @@ async function mockApp(page: Page, configured = true) {
 test("help is hidden without a model", async ({ page }) => {
   await mockApp(page, false);
   await page.goto("/items");
-  await expect(page.getByRole("heading", { name: "Items", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Stock", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open help", exact: true })).toHaveCount(0);
 });
 
@@ -42,7 +45,7 @@ for (const width of [390, 1280]) {
       await page.goto("/items");
       await page.getByRole("button", { name: "Open help", exact: true }).click();
       const dialog = page.getByRole("dialog");
-      await expect(dialog.getByText("On Items", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("On Stock", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "How do I receive a delivery?", exact: true }).click();
       await expect(dialog.getByText("Open Receive. Choose the supplier, then Start scanning.", { exact: true })).toBeVisible();
       expect(payloads[0]).toMatchObject({ route: "/items", messages: [{ role: "user", content: "How do I receive a delivery?" }] });
@@ -73,3 +76,29 @@ test("failed streaming requests preserve the question for retry", async ({ page 
   await expect(dialog.getByRole("alert")).toHaveText("Try again in a few minutes.");
   await expect(dialog.getByRole("textbox", { name: "Your help question" })).toHaveValue("Where do I find bills?");
 });
+
+for (const { former, to, label, stats, api, json } of [
+  { former: "/payables", to: "/bills?tab=unpaid", label: "Bills", stats: "We owe", api: "ap-aging", json: { vendors: [] } },
+  { former: "/sales/receivables", to: "/sales/invoices?tab=unpaid", label: "Invoices", stats: "Net receivables", api: "ar-aging", json: { customers: [] } },
+]) {
+  test(`help opens the unpaid tab on ${label}`, async ({ page }) => {
+    await mockApp(page);
+    await page.route(`**/api/reports/${api}`, (route) => route.fulfill({ json }));
+    await page.route("**/api/help/chat/stream", (route) => route.fulfill({
+      contentType: "application/x-ndjson",
+      body: JSON.stringify({ type: "done", result: { reply: "Choose the Unpaid tab.", unanswered: false, navigate: { to, label: `${label} · Unpaid` } } }) + "\n",
+    }));
+    await page.goto("/items");
+    await page.getByRole("button", { name: "Open help", exact: true }).click();
+    await page.getByRole("textbox", { name: "Your help question" }).fill("Where can I see overdue payments?");
+    await page.getByRole("button", { name: "Send question" }).click();
+    await page.getByRole("link", { name: `Take me there · ${label} · Unpaid` }).click();
+    await expect(page).toHaveURL(to);
+    await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Unpaid", selected: true })).toBeVisible();
+    await expect(page.getByText(stats, { exact: true })).toBeVisible();
+    await page.goto(former);
+    await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
+    await expect(page).toHaveURL(former);
+  });
+}

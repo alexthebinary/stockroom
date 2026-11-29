@@ -1,16 +1,18 @@
-import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AgingList, type AgingEntry, type AgingParty } from "../../components/AgingList";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { SavedViews } from "../../components/SavedViews";
-import { formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
+import { formatDate, Loading, Money, PageHeader, plural, Problem, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
+import { returnableUnits, useReturnableInvoice } from "./Returns";
 
 type Customer = { id: number; name: string; termsDays: number };
 type SalesLine = {
@@ -480,42 +482,66 @@ export function SalesOrderDetail() {
 }
 
 export function Invoices() {
-  const invoices = useQuery({ queryKey: ["customer-invoices"], queryFn: () => get<Invoice[]>("/customer-invoices") });
-  if (invoices.error) return <><PageHeader title="Invoices" /><Problem error={invoices.error} retry={() => void invoices.refetch()} /></>;
-  if (!invoices.data) return <><PageHeader title="Invoices" /><Loading /></>;
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "all" ? "all" : "unpaid";
   return (
     <>
       <PageHeader title="Invoices" subtitle="Posted from a sales order. A payment clears what the customer still owes." />
-      <DataTable
-        id="customer-invoices"
-        label="Invoices"
-        rows={invoices.data}
-        rowKey={(invoice) => invoice.id}
-        to={(invoice) => `/sales/invoices/${invoice.id}`}
-        selectable={{ filename: "invoices-selected.csv", csv: (invoice) => ({ Invoice: invoice.number, Customer: invoice.customer?.name, Order: invoice.salesOrder?.number, Status: invoice.status, Due: formatDate(invoice.dueDate), Total: (invoice.totalCents / 100).toFixed(2), Open: (invoice.openCents / 100).toFixed(2) }) }}
-        empty="No invoices yet. Create one from a sales order."
-        columns={[
-          { key: "number", label: "Invoice", width: 140, primary: true, strong: true, render: (invoice) => invoice.number },
-          { key: "customer", label: "Customer", render: (invoice) => invoice.customer?.name ?? "—" },
-          { key: "order", label: "Order", width: 130, render: (invoice) => invoice.salesOrder?.number ?? "—" },
-          { key: "due", label: "Due", width: 120, render: (invoice) => formatDate(invoice.dueDate) },
-          { key: "status", label: "Status", width: 110, render: (invoice) => <StatusBadge status={invoice.status} /> },
-          { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
-        ]}
-        phone={(invoice) => ({
-          title: `${invoice.number} · ${invoice.customer?.name ?? ""}`,
-          meta: <span>Due {formatDate(invoice.dueDate)} · {invoice.status.toLowerCase()}</span>,
-          aside: <Text fw={600}><Money cents={invoice.openCents} /></Text>,
-        })}
-      />
+      <Tabs value={tab} onChange={(value) => setParams((previous) => {
+        const next = new URLSearchParams(previous);
+        if (value === "all") next.set("tab", value);
+        else next.delete("tab");
+        return next;
+      }, { replace: true })} keepMounted={false}>
+        <Tabs.List mb="md">
+          <Tabs.Tab value="unpaid">Unpaid</Tabs.Tab>
+          <Tabs.Tab value="all">All</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="unpaid" className="tab-fade"><UnpaidInvoices /></Tabs.Panel>
+        <Tabs.Panel value="all" className="tab-fade"><AllInvoices /></Tabs.Panel>
+      </Tabs>
     </>
+  );
+}
+
+function AllInvoices() {
+  const invoices = useQuery({ queryKey: ["customer-invoices"], queryFn: () => get<Invoice[]>("/customer-invoices") });
+  if (invoices.error) return <Problem error={invoices.error} retry={invoices.refetch} />;
+  if (!invoices.data) return <Loading />;
+  return (
+    <DataTable
+      id="customer-invoices"
+      label="Invoices"
+      rows={invoices.data}
+      rowKey={(invoice) => invoice.id}
+      to={(invoice) => `/sales/invoices/${invoice.id}?tab=all`}
+      selectable={{ filename: "invoices-selected.csv", csv: (invoice) => ({ Invoice: invoice.number, Customer: invoice.customer?.name, Order: invoice.salesOrder?.number, Status: invoice.status, Due: formatDate(invoice.dueDate), Total: (invoice.totalCents / 100).toFixed(2), Open: (invoice.openCents / 100).toFixed(2) }) }}
+      empty="No invoices yet. Create one from a sales order."
+      columns={[
+        { key: "number", label: "Invoice", width: 140, primary: true, strong: true, render: (invoice) => invoice.number },
+        { key: "customer", label: "Customer", render: (invoice) => invoice.customer?.name ?? "—" },
+        { key: "order", label: "Order", width: 130, render: (invoice) => invoice.salesOrder?.number ?? "—" },
+        { key: "due", label: "Due", width: 120, render: (invoice) => formatDate(invoice.dueDate) },
+        { key: "status", label: "Status", width: 110, render: (invoice) => <StatusBadge status={invoice.status} /> },
+        { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
+      ]}
+      phone={(invoice) => ({
+        title: `${invoice.number} · ${invoice.customer?.name ?? ""}`,
+        meta: <span>Due {formatDate(invoice.dueDate)} · {invoice.status.toLowerCase()}</span>,
+        aside: <Text fw={600}><Money cents={invoice.openCents} /></Text>,
+      })}
+    />
   );
 }
 
 export function InvoiceDetail() {
   const { id } = useParams();
+  const [params] = useSearchParams();
+  const listUrl = params.get("tab") === "all" ? "/sales/invoices?tab=all" : "/sales/invoices";
   const queryClient = useQueryClient();
   const invoice = useQuery({ queryKey: ["customer-invoice", id], queryFn: () => get<Invoice>(`/customer-invoices/${id}`) });
+  const eligibility = useReturnableInvoice(id, invoice.data?.status === "POSTED");
+  const eligibleQty = eligibility.data?.lines.reduce((qty, line) => qty + returnableUnits(line), 0) ?? 0;
   const [amount, setAmount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [voiding, setVoiding] = useState(false);
@@ -546,12 +572,15 @@ export function InvoiceDetail() {
   return (
     <Stack gap="lg">
       <PageHeader
-        back={{ to: "/sales/invoices", label: "Invoices" }}
+        back={{ to: listUrl, label: "Invoices" }}
         title={current.number}
         subtitle={`${current.customer?.name ?? "Customer"} · due ${formatDate(current.dueDate)}${current.salesOrder ? ` · ${current.salesOrder.number}` : ""}`}
         action={<Group>
           <StatusBadge status={current.status} />
-          {current.status === "POSTED" ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+          {current.status === "POSTED" && eligibility.isSuccess ? <>
+            <Text size="sm" c="dimmed">{eligibleQty > 0 ? `${plural(eligibleQty, "unit")} available to return` : "No units available to return"}</Text>
+            {eligibleQty > 0 ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+          </> : null}
         </Group>}
       />
       <SimpleGrid cols={{ base: 2, sm: 3 }}>
@@ -644,53 +673,11 @@ export function InvoiceDetail() {
   );
 }
 
-type Aging = {
-  customers: {
-    customer: { id: number; name: string };
-    totalCents: number;
-    invoices: { id: number; number: string; dueDate: string; openCents: number; bucket: string }[];
-  }[];
-};
+type ReceivablesAging = { customers: { customer: AgingParty; totalCents: number; invoices: AgingEntry[] }[] };
 
-export function Receivables() {
-  const aging = useQuery({ queryKey: ["ar-aging"], queryFn: () => get<Aging>("/reports/ar-aging") });
-  if (aging.error) return <><PageHeader title="Receivables" /><Problem error={aging.error} retry={() => void aging.refetch()} /></>;
-  if (!aging.data) return <><PageHeader title="Receivables" /><Loading /></>;
-  const customers = aging.data.customers;
-  const total = customers.reduce((s, c) => s + c.totalCents, 0);
-  const late = customers.reduce((s, c) => s + c.invoices.filter((i) => i.bucket !== "current" && i.openCents > 0).reduce((x, i) => x + i.openCents, 0), 0);
-  return (
-    <>
-      <PageHeader title="Receivables" subtitle="Posted invoices not yet settled, by due date." />
-      <SimpleGrid cols={{ base: 2, sm: 3 }} mb="lg" spacing="lg">
-        <Stat label="Net receivables" value={usd(total)} />
-        <Stat label="Past due" value={usd(late)} />
-        <Stat label="Customers" value={customers.length} />
-      </SimpleGrid>
-      {customers.length === 0 ? <Text c="dimmed">Nothing owed.</Text> : (
-        <Table.ScrollContainer minWidth={560}>
-          <Table>
-            <Table.Thead>
-              <Table.Tr><Table.Th>Customer / invoice</Table.Th><Table.Th>Due</Table.Th><Table.Th ta="right">Open</Table.Th></Table.Tr>
-            </Table.Thead>
-            {customers.map((row) => (
-              <Table.Tbody key={row.customer.id}>
-                <Table.Tr style={{ background: "var(--surface-sunken)" }}>
-                  <Table.Td colSpan={2} fw={600}>{row.customer.name}</Table.Td>
-                  <Table.Td ta="right" fw={600}><Money cents={row.totalCents} /></Table.Td>
-                </Table.Tr>
-                {row.invoices.map((invoice) => (
-                  <Table.Tr key={invoice.id}>
-                    <Table.Td pl={24}><Anchor component={Link} to={`/sales/invoices/${invoice.id}`}>{invoice.number}</Anchor></Table.Td>
-                    <Table.Td c={invoice.bucket === "current" || invoice.openCents < 0 ? undefined : "var(--warn-fg)"}>{invoice.openCents < 0 ? "Customer credit" : invoice.bucket === "current" ? formatDate(invoice.dueDate) : `${invoice.bucket} days late`}</Table.Td>
-                    <Table.Td ta="right"><Money cents={invoice.openCents} /></Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            ))}
-          </Table>
-        </Table.ScrollContainer>
-      )}
-    </>
-  );
+function UnpaidInvoices() {
+  const aging = useQuery({ queryKey: ["ar-aging"], queryFn: () => get<ReceivablesAging>("/reports/ar-aging") });
+  if (aging.error) return <Problem error={aging.error} retry={aging.refetch} />;
+  if (!aging.data) return <Loading />;
+  return <AgingList kind="invoice" groups={aging.data.customers.map(({ customer, totalCents, invoices }) => ({ party: customer, totalCents, entries: invoices }))} />;
 }

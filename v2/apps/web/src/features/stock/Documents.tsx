@@ -43,7 +43,7 @@ export function ReceiptDetail() {
         action={<StatusBadge status={r.state} />}
       />
       <Group gap="xl" align="flex-start">
-        <Fact label="Order"><Anchor component={Link} to={`/orders/${r.po.id}`} fw={600}>{r.po.number}</Anchor></Fact>
+        <Fact label="Order"><Anchor component={Link} to={`/orders/${r.po.id}`} fw={600} className="fact-link">{r.po.number}</Anchor></Fact>
         <Fact label="Vendor">{r.vendor?.name ?? "Vendor not set"}</Fact>
         <Fact label="Warehouse">{r.warehouse ? `${r.warehouse.name} (${r.warehouse.code})` : "—"}</Fact>
         <Fact label="Units">{plural(units, "unit")}</Fact>

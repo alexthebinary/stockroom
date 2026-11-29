@@ -27,7 +27,7 @@ await createCloudHelpModel('http://unused', '', (async (_url, init) => {
 const questions = [
  ['barcode', 'How do I receive a delivery using the barcode camera?', 'receive'],
  ['no-barcode', 'How do I receive an item with no barcode?', 'receive'],
- ['payment', 'How do I record a partial payment on a vendor bill?', 'payables'],
+ ['payment', 'How do I record a partial payment on a vendor bill?', 'bills_unpaid'],
  ['credit', 'How do I return received units using a vendor credit, and where does a credit difference post?', 'bills'],
  ['opening', 'How is opening stock entered during setup, and what is the other side of the entry?', 'setup'],
  ['reports-go_to', 'Take me to Reports and tell me where I can check stock value.', 'reports'],

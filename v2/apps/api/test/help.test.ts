@@ -33,9 +33,11 @@ describe("help wiki and navigation", () => {
     const routes = readFileSync(resolve(import.meta.dirname, "../../web/src/App.tsx"), "utf8");
     for (const screen of Object.keys(SCREENS)) {
       const link = goTo(screen);
-      expect(routes).toContain(`"${link.to}"`);
+      const [path] = link.to.split("?");
+      if (path === "/setup") expect(routes).toContain('pathname === "/setup"');
+      else expect(routes).toContain(`path="${path}"`);
     }
-    for (const bad of ["unknown", "https://evil.example", "/bills/123", "__proto__", "constructor"]) expect(() => goTo(bad)).toThrow();
+    for (const bad of ["unknown", "payables", "receivables", "https://evil.example", "/bills/123", "__proto__", "constructor"]) expect(() => goTo(bad)).toThrow();
   });
   it("limits clients independently and expires the window", () => {
     const hit = createHelpRateLimit(2);

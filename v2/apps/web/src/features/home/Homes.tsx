@@ -16,6 +16,7 @@ const practiced = () => { try { return localStorage.getItem("pi.practiced") === 
 const useHome = () => useQuery({ queryKey: ["home"], queryFn: () => get<Home>("/home"), refetchInterval: 30_000 });
 const useOrders = () => useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
 const useBills = () => useQuery({ queryKey: ["bills"], queryFn: () => get<Bill[]>("/bills"), refetchInterval: 30_000 });
+const unpaidBills = "/bills?tab=unpaid";
 
 const SUBTITLE = { CLERK: "Receive deliveries and count stock.", ACCOUNTING: "Review bills and keep payables current.", ADMIN: "Where the business stands today." } as const;
 function Greeting({ action }: { action?: ReactNode }) {
@@ -61,7 +62,7 @@ function ClerkHome() {
           {(expected.data ?? []).slice(0, 8).map((po) => (
             <RuledRow key={po.id} to={`/receive?po=${po.id}`} title={po.vendor?.name ?? "Vendor not set"} meta={`${po.number} · ${po.lines.map((l) => `${l.outstanding} × ${l.item.name}`).join(", ")}`} />
           ))}
-          {(expected.data?.length ?? 0) > 8 ? <RuledRow key="more" to="/reports" title={`and ${expected.data!.length - 8} more`} /> : null}
+          {(expected.data?.length ?? 0) > 8 ? <RuledRow key="more" to="/reports?tab=toReceive" title={`and ${expected.data!.length - 8} more`} /> : null}
         </Ruled>
       </Stack>
       <AskHelp />
@@ -86,9 +87,9 @@ function AccountingHome() {
         <Stat label="Bills to review" value={a.draftBills} />
         <Stat label="Units awaiting a bill" value={a.heldUnits} hint={a.heldUnits ? "Counted at the dock, not yet sellable" : undefined} />
         <Stat label="Unknown items" value={a.unknownItems} />
-        <Stat label={a.payableCents < 0 ? "Vendors owe us" : "We owe"} value={usd(Math.abs(a.payableCents))} />
-        <Stat label="Due in 7 days" value={usd(a.dueThisWeekCents)} />
-        <Stat label="Overdue" value={usd(a.overdueCents)} />
+        <Link className="stat-link" to={unpaidBills}><Stat label={a.payableCents < 0 ? "Vendors owe us" : "We owe"} value={usd(Math.abs(a.payableCents))} /></Link>
+        <Link className="stat-link" to={unpaidBills}><Stat label="Due in 7 days" value={usd(a.dueThisWeekCents)} /></Link>
+        <Link className="stat-link" to={unpaidBills}><Stat label="Overdue" value={usd(a.overdueCents)} /></Link>
       </SimpleGrid>
       {drafts.length > 0 ? (
         <Button component={Link} to={`/bills/${drafts[0]!.id}`} size="lg" leftSection={<IconFileInvoice />}>
@@ -98,13 +99,13 @@ function AccountingHome() {
         <Group gap="xs">
           <IconCircleCheck color="var(--ok-fg)" aria-hidden="true" />
           <Text>Nothing needs you right now.{a.dueThisWeekCents > 0 ? " Bills are due this week." : ""}</Text>
-          {a.dueThisWeekCents > 0 ? <Button component={Link} to="/payables" variant="light" size="compact-md">Open Payables</Button> : null}
+          {a.dueThisWeekCents > 0 ? <Button component={Link} to={unpaidBills} variant="light" size="compact-md">Open unpaid bills</Button> : null}
         </Group>
       )}
       <GuidedPath name={name} intro="You turn what the dock counted into stock and money: review each draft bill, post it, then pay it when it is due." steps={[
         { label: "Review and post your first bill", why: "A draft bill appears when the dock scans a delivery. Check the invoice number, prices and freight, then hold to post. The waiting units become stock at landed cost.", to: drafts[0] ? `/bills/${drafts[0].id}` : "/bills", done: posted.some((b) => b.kind === "INVENTORY"), cta: drafts[0] ? "Open the draft" : "Open Bills" },
         { label: "Add a freight bill", why: "A carrier's invoice spreads its cost over the units it carried.", to: "/bills/freight/new", done: posted.some((b) => b.kind !== "INVENTORY"), cta: "New freight bill" },
-        { label: "Pay a bill", why: "Open a posted bill and record a full or part payment.", to: "/payables", done: posted.some((b) => b.paidCents > 0), cta: "Open Payables" },
+        { label: "Pay a bill", why: "Open a posted bill and record a full or part payment.", to: unpaidBills, done: posted.some((b) => b.paidCents > 0), cta: "Open unpaid bills" },
       ]} />
       <AskHelp />
     </Stack>
@@ -114,7 +115,7 @@ function AccountingHome() {
 function AdminHome() {
   const { profile } = useProfile();
   const name = profile?.name.split(" ")[0] ?? "";
-  const reorder = useQuery({ queryKey: ["reorder-count"], queryFn: () => get<unknown[]>("/reports/reorder"), retry: false });
+  const reorder = useQuery({ queryKey: ["reorder-count"], queryFn: () => get<{ rows: unknown[] }>("/reports/reorder"), retry: false });
   const home = useHome();
   const orders = useOrders();
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
@@ -124,13 +125,14 @@ function AdminHome() {
   const books = home.data.admin;
   const acct = home.data.accounting;
   const openOrders = (orders.data ?? []).filter((o) => o.lifecycle === "OPEN" && o.receivingStatus !== "RECEIVED").length;
+  const reorderCount = reorder.data?.rows.length ?? 0;
   // What needs a person comes first, worst first: broken books, late money, then work waiting.
   const attention = [
-    !books.booksSound ? <RuledRow key="b" to="/reports" title={<Flag>The books need a look</Flag>} meta={books.problems[0]} /> : null,
-    acct.overdueCents > 0 ? <RuledRow key="o" to="/payables" title={<Flag>Payables are overdue</Flag>} meta="Open Payables to see which bills and pay them" aside={<span className="fig fig-warn"><Money cents={acct.overdueCents} /></span>} /> : null,
+    !books.booksSound ? <RuledRow key="b" to="/reports?tab=books" title={<Flag>The books need a look</Flag>} meta={books.problems[0]} /> : null,
+    acct.overdueCents > 0 ? <RuledRow key="o" to={unpaidBills} title={<Flag>Bills are overdue</Flag>} meta="Open unpaid bills to review and record payments" aside={<span className="fig fig-warn"><Money cents={acct.overdueCents} /></span>} /> : null,
     acct.draftBills > 0 ? <RuledRow key="d" to="/bills" title={`${plural(acct.draftBills, "bill")} to review`} meta="Drafts from the dock are waiting for accounting" /> : null,
-    acct.heldUnits > 0 ? <RuledRow key="h" to="/reports" title={`${plural(acct.heldUnits, "unit")} awaiting a bill`} meta="Counted at the dock, not yet sellable" /> : null,
-    (reorder.data?.length ?? 0) > 0 ? <RuledRow key="r" to="/reports" title={`${plural(reorder.data!.length, "item")} at or under the reorder minimum`} meta="Open Reports, Purchases, Reorder" /> : null,
+    acct.heldUnits > 0 ? <RuledRow key="h" to="/reports?tab=held" title={`${plural(acct.heldUnits, "unit")} awaiting a bill`} meta="Counted at the dock, not yet sellable" /> : null,
+    reorderCount > 0 ? <RuledRow key="r" to="/reports?tab=reorder" title={`${plural(reorderCount, "item")} at or under the reorder minimum`} meta="Open the Reorder report" /> : null,
   ];
   return (
     <Stack gap="xl">
@@ -144,9 +146,9 @@ function AdminHome() {
           <section aria-labelledby="home-money">
             <h2 className="section-label" id="home-money">Money</h2>
             <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="lg" verticalSpacing="lg">
-              <Stat label={acct.payableCents < 0 ? "Vendors owe us" : "We owe"} value={<Money cents={Math.abs(acct.payableCents)} />} />
-              <Stat label="Overdue" value={<Money cents={acct.overdueCents} />} tone={acct.overdueCents > 0 ? "warn" : undefined} />
-              <Stat label="Due in 7 days" value={<Money cents={acct.dueThisWeekCents} />} />
+              <Link className="stat-link" to={unpaidBills}><Stat label={acct.payableCents < 0 ? "Vendors owe us" : "We owe"} value={<Money cents={Math.abs(acct.payableCents)} />} /></Link>
+              <Link className="stat-link" to={unpaidBills}><Stat label="Overdue" value={<Money cents={acct.overdueCents} />} tone={acct.overdueCents > 0 ? "warn" : undefined} /></Link>
+              <Link className="stat-link" to={unpaidBills}><Stat label="Due in 7 days" value={<Money cents={acct.dueThisWeekCents} />} /></Link>
             </SimpleGrid>
           </section>
           <section aria-labelledby="home-work">
@@ -162,7 +164,7 @@ function AdminHome() {
           {books.booksSound ? (
             <section aria-labelledby="home-books">
               <h2 className="section-label" id="home-books">Books</h2>
-              <Link to="/reports" className="books-ok">
+              <Link to="/reports?tab=books" className="books-ok">
                 <IconCircleCheck size={20} color="var(--ok-fg)" aria-hidden="true" />
                 <span>
                   <b>The books are sound</b>

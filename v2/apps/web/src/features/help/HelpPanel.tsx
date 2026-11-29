@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Button, Drawer, Group, Loader, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Button, Drawer, Group, Loader, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
 import { IconHelp, IconSend } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -7,7 +7,7 @@ import { get } from "../../lib/api";
 import { streamHelp, type HelpMessage, type HelpResult } from "./stream";
 
 type Turn = HelpMessage & { navigate?: HelpResult["navigate"] };
-const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Orders", bills: "Bills", payables: "Payables", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
+const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Purchase orders", bills: "Bills", "sales/orders": "Sales Orders", "sales/invoices": "Invoices", "sales/returns": "Returns", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
 
 /** Route context is sent with each question; no company records or page contents are sent. */
 export function HelpPanel() {
@@ -23,7 +23,8 @@ export function HelpPanel() {
   const inFlight = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const page = PAGE_NAMES[pathname.split("/")[1] ?? ""] ?? "this screen";
+  const [, section = "", subsection] = pathname.split("/");
+  const page = PAGE_NAMES[`${section}/${subsection}`] ?? PAGE_NAMES[section] ?? "this screen";
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     const node = viewport.current;
@@ -71,7 +72,10 @@ export function HelpPanel() {
       <Drawer opened={opened} onClose={() => setOpened(false)} title="Help" position="right" size="min(100vw, 440px)"
         styles={{ content: { display: "flex", flexDirection: "column", height: "100dvh" }, body: { display: "flex", flex: 1, minHeight: 0, paddingBottom: "max(16px, env(safe-area-inset-bottom))" } }}>
         <Stack style={{ flex: 1, minHeight: 0, minWidth: 0 }} gap="sm">
-          <Text size="xs" c="dimmed">On {page}</Text>
+          <Group justify="space-between">
+            <Text size="xs" c="dimmed">On {page}</Text>
+            <Anchor component={Link} to="/guide" size="sm" onClick={() => setOpened(false)}>About</Anchor>
+          </Group>
           <ScrollArea viewportRef={viewport} style={{ flex: 1, minHeight: 0 }} offsetScrollbars>
             <Stack gap="md" pr="xs" style={{ overflowWrap: "anywhere" }}>
               <Text size="sm" c="dimmed">Ask how ProfitIndex works or where to go. I can explain the steps and offer screen links.</Text>

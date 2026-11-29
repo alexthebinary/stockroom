@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Group, Select, Stack, Switch, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useBlurErrors } from "../../components/form";
 import { PageHeader, toastErr, toastOk } from "../../components/ui";
 import { del, get, post, type Profile, put } from "../../lib/api";
@@ -12,10 +12,18 @@ import { CompaniesPanel, TestCompanyNotice } from "./Companies";
 import { TransactionMap } from "./TransactionMap";
 
 export function Settings() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") ?? "";
+  const active = ["places", "accounts", "txmap", "company"].includes(tab) ? tab : "team";
   return (
     <>
       <PageHeader title="Settings" />
-      <Tabs defaultValue="team">
+      <Tabs value={active} onChange={(value) => setParams((previous) => {
+        const next = new URLSearchParams(previous);
+        if (value && value !== "team") next.set("tab", value);
+        else next.delete("tab");
+        return next;
+      }, { replace: true })}>
         <Tabs.List mb="md">
           <Tabs.Tab value="team">Team</Tabs.Tab>
           <Tabs.Tab value="places">Warehouses & vendors</Tabs.Tab>

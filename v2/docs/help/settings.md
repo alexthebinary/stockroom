@@ -23,3 +23,5 @@ To try ProfitIndex from the very first screen, make a test company: **Settings >
 While you are in a test company, an orange **Test company: name · Switch** button sits at the bottom of every screen; tap it to go back to the main company or to another test company. Switching companies asks who's working again. A test company can be deleted from the same list; that removes everything in it and can't be undone. The main company can't be deleted.
 
 Feedback notes left in a test company go to the same Feedback list as everything else, marked with the test company they came from.
+
+Feedback opens on Questions for Serhii when there are unanswered questions. Otherwise it opens on Needs attention when notes are waiting for an answer or a confirmed spec, or on Open.

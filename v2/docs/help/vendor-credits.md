@@ -8,4 +8,4 @@ The vendor credit reduces Accounts Payable. When its amount differs from the sto
 
 For Price discount, choose Line and enter Credit amount $, then Post credit. It reduces the price without returning units. The allocation reduces the cost of goods still in transit or on hand, or adjusts cost of goods sold for units already gone.
 
-A credit after full payment can leave the bill showing Vendor owes us. Record vendor refund on that bill records the refund when received. A credit is not itself a cash refund. Open Payables or the bill to inspect current balances; the assistant has no company-data access and cannot post a credit, move stock or record a refund.
+A credit after full payment can leave the bill showing Vendor owes us. Record vendor refund on that bill records the refund when received. Find the bill in Bills, Unpaid to inspect the balance. The assistant has no company-data access and cannot post a credit, move stock or record a refund.

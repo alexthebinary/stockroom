@@ -1,5 +1,6 @@
-import { Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { PageHeader } from "../../components/ui";
 
 function Section({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
@@ -38,7 +39,7 @@ export function Guide() {
     <Stack gap="lg">
       <PageHeader title="About" subtitle="What each screen is for, the main action, and what it posts." />
       <Text>
-        ProfitIndex records buying, receiving, selling, and the journal those documents write. A purchase order or a sales order commits to a deal and posts no money. Bills, invoices, sales returns, payments and stock adjustments write the journal. Warehouse receipts and issues record physical movement. Each item has one average landed cost, shared by every warehouse. Home shows the work waiting for your job and posts nothing. Your job (clerk, accounting, or admin) chooses the menu. On a phone the bottom tabs are the daily tasks, and More opens the rest. You pick your name on Who's working. There is no password.
+        ProfitIndex records buying, receiving, selling, and the journal those documents write. A purchase order or a sales order commits to a deal and posts no money. Bills, invoices, sales returns, payments and stock adjustments write the journal. Warehouse receipts and issues record physical movement. Each item has one average landed cost, shared by every warehouse. Home shows the work waiting for your job and posts nothing. Your job (clerk, accounting, or admin) chooses the menu. On phones, admins have Home, Purchase orders, Bills and Reports. More opens Settings and the other sections. Warehouse clerks have Home, Receive, Stock and Stock count, with Sales Orders and Purchase orders under More. You pick your name on Who's working. There is no password.
       </Text>
 
       <Section title="Document flow" lead="Two chains. The order commits. A later document posts the money. A warehouse document moves the units.">
@@ -73,10 +74,10 @@ export function Guide() {
             <b>Invoices.</b> On the order, hold to create invoice. The due date is the invoice date plus the customer's terms. The total is the goods, plus shipping and handling not already billed, plus tax at the order's rate. The total debits Accounts Receivable. The goods credit Sales Revenue (4000), shipping and handling credits Shipping & Handling Revenue (4100), and tax credits Sales Tax Payable (2100). The invoice debits Cost of Goods Sold and credits Inventory Asset at average landed cost. Void an unpaid invoice with no posted returns to reverse the journal and return unshipped custodial units to stock. The invoice list shows each invoice's open balance.
           </List.Item>
           <List.Item>
-            <b>Returns.</b> Open a posted invoice and choose Return items. Pick the receiving warehouse, date and reason. Enter quantities under From customer custody for units still at the warehouse or From shipped units for goods coming back. You can also credit a proportional share of shipping and sales tax. Choose Save draft, then Hold to post return. The return debits Sales Returns and Allowances (4050 by default) for the returned subtotal and credits Accounts Receivable for the total credit. Any shipping and tax credits debit their original posting roles. The return debits Inventory Asset and credits Cost of Goods Sold at the original invoice cost. If payments exceed the reduced invoice total, the balance shows a customer credit. Returns lists the RMA documents and their status. Hold to void return reverses the journal and stock movements if the stock is still available and no later return depends on it.
+            <b>Returns.</b> Open a posted invoice from Invoices, All. Choose Return items when the invoice has eligible units. Pick the receiving warehouse, date and reason. Enter quantities under From customer custody for units still at the warehouse or From shipped units for goods coming back. You can also credit a proportional share of shipping and sales tax. Choose Save draft, then Hold to post return. The return debits Sales Returns and Allowances (4050 by default) for the returned subtotal and credits Accounts Receivable for the total credit. Any shipping and tax credits debit their original posting roles. The return debits Inventory Asset and credits Cost of Goods Sold at the original invoice cost. If payments exceed the reduced invoice total, the balance shows a customer credit. Returns lists the RMA documents and their status. Hold to void return reverses the journal and stock movements if the stock is still available and no later return depends on it.
           </List.Item>
           <List.Item>
-            <b>Receivables.</b> Posted invoices that still have a balance, grouped by customer. Current means not yet past the due date. 1–30, 31–60, 61–90, and 90+ are days late. Net receivables, Past due, and Customers summarize it. A negative invoice balance is a customer credit. Open an invoice number to record the payment. The list posts nothing.
+            <b>Invoices, Unpaid.</b> Open balances grouped by customer. Past-due rows show a late range of 1–30, 31–60, 61–90, or 90+ days. Net receivables, Past due, and Customers summarize it. A negative invoice balance is a customer credit. Open an invoice number to record the payment. All shows every invoice.
           </List.Item>
           <List.Item>
             <b>Customer payments.</b> On a posted invoice with a balance, enter Amount $ and hold Record payment. The payment number is CP-00001 and up. It debits Bank / Cash and credits Accounts Receivable. The amount cannot be more than what is still open.
@@ -90,7 +91,7 @@ export function Guide() {
       <Section title="Purchases" lead="Orders to vendors, their bills, and what we still owe.">
         <List spacing={6}>
           <List.Item>
-            <b>Purchase orders.</b> On Orders, New opens Vendor, Deliver to, Item, Qty, and Unit $. Create order saves it. Number PO-00001 and up. Open an order to see its lines and related documents. Enter the vendor's bill prepares its bill. Billing, payment, and receiving each have their own status. Posts nothing. Tick rows to export them to CSV.
+            <b>Purchase orders.</b> New opens Vendor, Deliver to, Item, Qty, and Unit $. Create order saves it. Number PO-00001 and up. Open an order to see its lines and related documents. Enter the vendor's bill prepares its bill. Billing, payment, and receiving each have their own status. Posts nothing. Tick rows to export them to CSV.
           </List.Item>
           <List.Item>
             <b>Vendor bills.</b> Bills is accounting's inbox. To review lists drafts. Unpaid lists posted bills with an open balance. Unknown items is the dock's unmatched scans. All lists every bill. Open a draft to check the vendor, vendor invoice number, dates, quantities, prices, discounts, and shipping. Save for later saves the draft. Discard draft removes an unposted draft. Hold to post bill posts it. A vendor, an invoice number, and a positive total are required. Posting debits Inventory Asset and credits Accounts Payable at landed cost. Units already counted at the dock move to on hand in the same moment. Billed units awaiting delivery are included in valuation as Vendor-Held. A posted bill with units still outstanding offers Receive these. Number BILL-00001 and up.
@@ -105,7 +106,7 @@ export function Guide() {
             <b>Vendor credits.</b> On a posted inventory bill, choose Vendor credit. Return units, or Price discount. Received units leave on-hand stock at average cost. Units that never arrived reduce inventory in transit. The credit debits Accounts Payable. When its amount differs from the stock cost removed, the difference posts to Vendor Return Variance. A price discount reduces the cost of units still in transit or on hand, or cost of goods sold for units already gone. The credit number is VC-00001 and up. If a credit after payment leaves Vendor owes us, Record vendor refund records the money when it arrives. A credit is not itself a cash refund. Void… on a posted bill reverses the entry and moves landed stock back to awaiting bill with a fresh draft. A bill that is paid, credited, or whose stock was already used cannot be voided.
           </List.Item>
           <List.Item>
-            <b>Payables.</b> Posted unsettled bills, grouped by vendor and due date. We owe, Past due, and Vendors summarize it. Aging uses the same buckets as receivables: current, 1–30, 31–60, 61–90, and 90+. Open a bill and tap Record payment. Enter Amount $, a method (ACH, wire, check, card, bank, or cash), and a date. A full or partial payment debits Accounts Payable and credits Bank / Cash. Number PAY-00001 and up. Open on the bill is the total less what is paid and credited.
+            <b>Bills, Unpaid.</b> Posted unsettled bills, grouped by vendor and due date. We owe, Past due, and Vendors summarize it. Past-due rows show a late range of 1–30, 31–60, 61–90, or 90+ days. Open a bill and tap Record payment. Enter Amount $, a method (ACH, wire, check, card, bank, or cash), and a date. A full or partial payment debits Accounts Payable and credits Bank / Cash. Number PAY-00001 and up. Open on the bill is the total less what is paid and credited.
           </List.Item>
         </List>
       </Section>
@@ -131,13 +132,13 @@ export function Guide() {
             <b>Inventory.</b> Every item and bundle, with on hand, awaiting bill, and price. Search by name, SKU, brand, or barcode, and filter by brand or category. + Add item asks for a SKU and a name. Upload CSV previews new items. Download template gives the columns. Nothing is added until you confirm the import. Existing SKUs are edited one by one. Edit covers name, weight, size, brand, category, default vendor, reorder minimum, and reorder quantity. The SKU is set when the item is added. Tick rows to export them to CSV, print labels, or, from two or more ordinary items, create a bundle.
           </List.Item>
           <List.Item>
-            <b>Warehouse receipts.</b> Every WH-IN. Open one to see its order, vendor, and the items counted. When a bill is already posted, the receipt moves Vendor-Held goods into the warehouse without a journal entry. Partial deliveries leave the rest to receive.
+            <b>Warehouse receipts.</b> Every WH-IN. Choose Receive at the top to start a delivery, or open a receipt to see its order, vendor, and the items counted. When a bill is already posted, the receipt moves Vendor-Held goods into the warehouse without a journal entry. Partial deliveries leave the rest to receive.
           </List.Item>
           <List.Item>
             <b>Sales shipments.</b> The WH-OUT documents sent to customers, newest first, with the order, the customer, and the units. Shipping is done from the sales order, or from Ship on a bundle row. This tab is the register.
           </List.Item>
           <List.Item>
-            <b>Stock adjustments.</b> Opening stock, gains, losses, and reclassifications. Open one to see each line. New transaction posts one of four kinds. Opening stock debits Inventory Asset and credits Opening Balance Equity, and it asks for a unit cost. A gain debits Inventory Asset and credits Inventory Adjustment Gain. A loss debits Inventory Adjustment Loss and credits Inventory Asset. A reclassification moves quantity and cost to a new item. The inventory asset total does not change. Posting is final. Fix a mistake with a reversing adjustment. Bundles and serial-tracked items are not adjusted here. Number ADJ-00001 and up.
+            <b>Stock adjustments.</b> Opening stock, gains, losses, and reclassifications. Open one to see each line. Choose New transaction at the top of the page to enter an adjustment. Opening stock debits Inventory Asset and credits Opening Balance Equity, and it asks for a unit cost. A gain debits Inventory Asset and credits Inventory Adjustment Gain. A loss debits Inventory Adjustment Loss and credits Inventory Asset. A reclassification moves quantity and cost to a new item. The inventory asset total does not change. Posting is final. Fix a mistake with a reversing adjustment. Bundles and serial-tracked items are not adjusted here. Number ADJ-00001 and up.
           </List.Item>
           <List.Item>
             <b>Transfers.</b> Open Stock, Transfers, then New transfer. Choose different warehouses in From warehouse and To warehouse. Enter quantities of available stock and select any required serial numbers. Choose Save draft. Open the transfer and choose Ship, then Receive on arrival. For stock already at the destination, tick Receive now and choose Post transfer to record both steps together. Shipped units show as in transit and become available at the destination on receipt. Both steps are non-posting. They leave inventory value unchanged and create no journal entry. Number TR-00001 and up.
@@ -149,12 +150,12 @@ export function Guide() {
             <b>Stock count.</b> Pick the warehouse. With one warehouse it is already selected. The count starts empty. Scan a barcode or search for an item. Type the count, or use minus and plus. Scanning the same item again adds to its count. Review lists only the lines that differ from on hand. Items you did not count are left as they are. A partial count is fine. The reason starts as Stock count and today's date, and it is stored on the adjustment. Finish count posts every difference as one ADJ document. Serial-tracked items and bundles stay in the search list, disabled. Count a bundle by counting its components.
           </List.Item>
           <List.Item>
-            <b>Labels and bundles.</b> Tick items and tap Print labels. Each label is 4 by 2 inches and shows the SKU, the name, and a barcode (the item's first barcode, or its SKU). Choose how many copies, then Print. A bundle is a sellable item made of a fixed recipe of other items. It has no stock of its own. Available is how many complete bundles the components on hand can make. Create bundle asks for a name, a SKU, an optional price, and the component rows. The price is only what you type. Serial-tracked items cannot be components, and a bundle cannot contain another bundle. A bundle cannot be received. Receive and adjust its components.
+            <b>Labels and bundles.</b> In Stock, open Inventory. On a phone, choose Print label on the item row. On a larger screen, tick items and choose Print labels. Each label is 4 by 2 inches and shows the SKU, the name, and a barcode (the item's first barcode, or its SKU). Choose how many copies, then Print. A bundle is a sellable item made of a fixed recipe of other items. It has no stock of its own. Available is how many complete bundles the components on hand can make. Create bundle asks for a name, a SKU, an optional price, and the component rows. The price is only what you type. Serial-tracked items cannot be components, and a bundle cannot contain another bundle. A bundle cannot be received. Receive and adjust its components.
           </List.Item>
         </List>
       </Section>
 
-      <Section title="Reports" lead="Read the books and the stock. Nothing on this screen posts.">
+      <Section title="Reports" lead="Choose Accounting, Purchases or Inventory, then pick a report from the Report dropdown.">
         <List spacing={6}>
           <List.Item>
             <b>Books check.</b> Compares debits with credits and Accounts Payable with open bills, vendor by vendor. It checks stock at average cost by item and checks the value of billed goods still with vendors. It also compares each inventory account balance with the stock value recorded in that account. Read the Details for any differences.
@@ -169,10 +170,10 @@ export function Guide() {
             <b>Awaiting bill</b> shows goods counted at the dock that still need a posted bill, oldest first. The amounts there are estimates. They are not booked inventory value. <b>To receive</b> lists open orders with units still outstanding, their warehouse, vendor, and age. Billed units not yet received are inventory in transit. Unbilled expected units have no posted inventory value.
           </List.Item>
           <List.Item>
-            <b>Reorder</b> lists items at or under their minimum, counting what is already on order. <b>Stock value</b> shows on-hand quantity, awaiting bill, average cost, stock value, and the ledger value. Stock value includes units in warehouse transfer. <b>Bundles</b> lists each bundle and its components. <b>Inventory movement</b> lists stock movements, including Transfer out and Transfer in. The Sales group has no reports.
+            <b>Reorder</b> lists items at or under their minimum, counting what is already on order. <b>Stock value</b> shows on-hand quantity, awaiting bill, average cost, stock value, and the ledger value. Stock value includes units in warehouse transfer. <b>Bundles</b> lists each bundle and its components. <b>Inventory movement</b> lists stock movements, including Transfer out and Transfer in.
           </List.Item>
           <List.Item>
-            Aging of what customers owe is on Receivables. Aging of what we owe vendors is on Payables. Reports does not have its own aging tab.
+            See customer aging in <Anchor component={Link} to="/sales/invoices?tab=unpaid">Invoices, Unpaid</Anchor> and vendor aging in <Anchor component={Link} to="/bills?tab=unpaid">Bills, Unpaid</Anchor>.
           </List.Item>
           <List.Item>
             <b>CSV exports.</b> Trial balance, Journal entries, Stock value, Bundles, and Inventory movement each have Export to CSV file for the rows on screen. Reorder exports the rows you tick. Books check, Awaiting bill, and To receive do not.
@@ -215,7 +216,7 @@ export function Guide() {
       <Section title="Feedback and Help" lead="Notes about the app, and answers about how it works. Neither one posts to the books.">
         <List spacing={6}>
           <List.Item>
-            <b>Feedback.</b> The Feedback tab on the right edge of a screen lets a tester pin a note on what they see. Settings, Company, turns that tab on or off. The Feedback page lists the notes. Needs attention shows open notes waiting on an answer or a confirmed spec. Questions for Serhii has two views for follow-ups from the build team. Open shows questions waiting for an answer. Answered shows replies and lets you choose Edit answer. Copy open as Markdown, or Download. Open page returns to the screen the note was pinned on. Done, Won't fix, and Reopen change the note. When clarify is available, Clarify asks the questions that turn the note into a spec.
+            <b>Feedback.</b> The Feedback tab on the right edge of a screen lets a tester pin a note on what they see. Settings, Company, turns that tab on or off. The Feedback page opens on Questions for Serhii if any are unanswered, then on Needs attention if notes are waiting for an answer or a confirmed spec, otherwise on Open. In Questions for Serhii, Open shows unanswered questions. Answered shows replies and lets you choose Edit answer. Copy open as Markdown, or Download. Open page returns to the screen the note was pinned on. Done, Won't fix, and Reopen change the note. When clarify is available, Clarify asks the questions that turn the note into a spec.
           </List.Item>
           <List.Item>
             <b>Help.</b> The help button in the header opens a panel for the screen you are on. It answers from the help pages and can offer Take me there. It is shown when help is configured. It does not count stock, post a document, or look up a balance.

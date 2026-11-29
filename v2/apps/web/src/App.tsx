@@ -1,8 +1,9 @@
 import { Alert, Button, Center, Loader, Stack } from "@mantine/core";
 import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { Shell } from "./components/Shell";
+import { PageHeader } from "./components/ui";
 import { BillDesk } from "./features/bills/BillDesk";
 import { BillPage, NewFreightBill } from "./features/bills/BillPage";
 import { FeedbackLayer } from "./features/feedback/FeedbackLayer";
@@ -12,9 +13,8 @@ import { HomePage } from "./features/home/Homes";
 import { ProfilePicker } from "./features/home/ProfilePicker";
 import { TestCompanyPill } from "./features/settings/Companies";
 import { NewOrder, OrderDetail, Orders } from "./features/orders/Orders";
-import { InvoiceDetail, Invoices, NewSalesOrder, Receivables, SalesOrderDetail, SalesOrders } from "./features/sales/Sales";
+import { InvoiceDetail, Invoices, NewSalesOrder, SalesOrderDetail, SalesOrders } from "./features/sales/Sales";
 import { NewSalesReturn, SalesReturnDetail, SalesReturns } from "./features/sales/Returns";
-import { Payables } from "./features/payables/Payables";
 import { ReceiveWizard } from "./features/receive/ReceiveWizard";
 import { Stocktake } from "./features/stocktake/Stocktake";
 import { LabelSheet } from "./features/labels/LabelSheet";
@@ -63,7 +63,7 @@ export function App() {
   return (
     <>
       <Screens profile={profile != null} required={setup.data.required} pathname={pathname} />
-      <FeedbackLayer />
+      <FeedbackLayer inShell={profile != null && !setup.data.required && pathname !== "/setup"} />
       <TestCompanyPill />
     </>
   );
@@ -87,14 +87,12 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/sales/invoices/:id/return" element={<NewSalesReturn />} />
         <Route path="/sales/returns" element={<SalesReturns />} />
         <Route path="/sales/returns/:id" element={<SalesReturnDetail />} />
-        <Route path="/sales/receivables" element={<Receivables />} />
         <Route path="/orders" element={<Orders />} />
         <Route path="/orders/new" element={<NewOrder />} />
         <Route path="/orders/:id" element={<OrderDetail />} />
         <Route path="/bills" element={<BillDesk />} />
         <Route path="/bills/freight/new" element={<NewFreightBill />} />
         <Route path="/bills/:id" element={<BillPage />} />
-        <Route path="/payables" element={<Payables />} />
         <Route path="/items" element={<Items />} />
         <Route path="/stocktake" element={<Stocktake />} />
         <Route path="/labels" element={<LabelSheet />} />
@@ -106,7 +104,7 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/settings" element={<Settings />} />
         <Route path="/guide" element={<Guide />} />
         <Route path="/feedback" element={<FeedbackPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<PageHeader title="Page not found" action={<Button component={Link} to="/">Go to Home</Button>} />} />
       </Routes>
       </Suspense>
     </Shell>

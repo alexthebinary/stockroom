@@ -1,9 +1,9 @@
-import { Button, CloseButton, Drawer, FileButton, Group, Menu, Popover, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, CloseButton, Drawer, FileButton, Group, Menu, Popover, Portal, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconBug, IconBulb, IconCamera, IconCheck, IconCircleCheckFilled, IconEyeOff, IconHelp, IconList, IconMapPin, IconMessageReport, IconPhoto } from "@tabler/icons-react";
 import { type PointerEvent, useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, parsePath, useLocation, useNavigate } from "react-router-dom";
 import { Chips } from "../../components/onboarding/Onboarding";
 import { toastErr, toastOk } from "../../components/ui";
 import { get, patch, post } from "../../lib/api";
@@ -16,6 +16,17 @@ import "./feedback.css";
 
 export type Kind = "BUG" | "IDEA" | "QUESTION" | "DESIGN";
 export type Note = { id: number; kind: Kind; status: "OPEN" | "DONE" | "WONTFIX"; note: string; path: string; pageTitle: string | null; anchor: Anchor | null; author: string; authorJob: string | null; hasScreenshot: boolean; createdAt: string; context: { viewport?: string; build?: string; errors?: unknown[] }; spec: Spec | null; specState: "NONE" | "PROPOSED" | "CONFIRMED"; autoState: string; autoNote: string | null; autoCommit: string | null; turnCount: number };
+
+// Old notes keep the path where they were captured. Their links open the merged tab.
+const mergedFeedbackPaths = new Map([["/payables", "/bills"], ["/sales/receivables", "/sales/invoices"]]);
+export function feedbackNoteLink(note: Pick<Note, "id" | "path">) {
+  const { pathname = "/", search } = parsePath(note.path);
+  const merged = mergedFeedbackPaths.get(pathname);
+  const params = new URLSearchParams(search);
+  if (merged) params.set("tab", "unpaid");
+  params.set("feedback", String(note.id));
+  return `${merged ?? pathname}?${params}`;
+}
 
 export const KIND_LABEL: Record<Kind, string> = { BUG: "Bug", IDEA: "Idea", QUESTION: "Question", DESIGN: "Operations & logic" };
 const KIND_OPTIONS = [
@@ -72,12 +83,13 @@ async function captureTab(): Promise<string> {
  * drops a pin on what you tap and opens a note. Pins come back on the page
  * they were left on.
  */
-export function FeedbackLayer() {
+export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { profile } = useProfile();
   const phone = useMediaQuery("(max-width: 640px)");
+  const inHeader = useMediaQuery("(max-width: 899px)") && inShell;
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
   const ai = useQuery({ queryKey: ["ai-clarify"], queryFn: () => get<{ clarify: boolean }>("/ai/status") });
   const notes = useQuery({ queryKey: ["feedback", pathname], queryFn: () => get<Note[]>(`/feedback?path=${encodeURIComponent(pathname)}&status=OPEN`) });
@@ -86,7 +98,16 @@ export function FeedbackLayer() {
   const done = useQuery({ queryKey: ["feedback", "done"], queryFn: () => get<Note[]>("/feedback?status=DONE"), enabled: mine.length > 0 });
   const fixed = (done.data ?? []).filter((note) => mine.includes(note.id) && !seen.includes(note.id));
   const [showFixed, setShowFixed] = useState(false);
-  const focus = Number(new URLSearchParams(search).get("feedback")) || null;
+  const params = new URLSearchParams(search);
+  const focus = Number(params.get("feedback")) || null;
+  const originalPath = params.get("tab") === "unpaid"
+    ? [...mergedFeedbackPaths].find(([, path]) => path === pathname)?.[0]
+    : undefined;
+  const originalNotes = useQuery({
+    queryKey: ["feedback", originalPath],
+    queryFn: () => get<Note[]>(`/feedback?path=${encodeURIComponent(originalPath!)}&status=OPEN`),
+    enabled: Boolean(focus && originalPath),
+  });
 
   const [hidden, setHidden] = useState(false);
   const [showPins, setShowPins] = useState(false);
@@ -188,20 +209,24 @@ export function FeedbackLayer() {
     }
   };
 
-  const open = notes.data ?? [];
+  const originalNote = originalNotes.data?.find((note) => note.id === focus);
+  const open = [...(notes.data ?? []), ...(originalNote ? [originalNote] : [])];
   const canCapture = !phone && typeof navigator.mediaDevices?.getDisplayMedia === "function";
   const draftAt = draft ? locate(draft) : null;
+  const trigger = (
+    <Menu.Target>
+      <button type="button" className={inHeader ? "fb-header-button fb-ui" : "fb-tab"} aria-label="Feedback">
+        <IconMessageReport size={20} />
+        {!inHeader ? <span className="fb-tab-label">Feedback</span> : null}
+        {open.length ? <span className="fb-tab-count">{open.length}</span> : null}
+      </button>
+    </Menu.Target>
+  );
 
   return (
     <div className="fb-ui no-print">
-      <Menu position="left" offset={8} width={250} zIndex={1001}>
-        <Menu.Target>
-          <button type="button" className="fb-tab" aria-label="Feedback">
-            <IconMessageReport size={20} />
-            <span className="fb-tab-label">Feedback</span>
-            {open.length ? <span className="fb-tab-count">{open.length}</span> : null}
-          </button>
-        </Menu.Target>
+      <Menu position={inHeader ? "bottom-end" : "left"} offset={8} width={250} zIndex={1001}>
+        {inHeader ? <Portal target="#shell-feedback">{trigger}</Portal> : trigger}
         <Menu.Dropdown>
           <Menu.Item leftSection={<IconMapPin size={18} />} onClick={() => setPicking(true)}>
             Mark something on this page

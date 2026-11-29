@@ -1,5 +1,5 @@
 import { EVENTS, type EventType } from "@pi/domain";
-import { Alert, Button, Card, Checkbox, Group, Select, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Card, Checkbox, Group, NativeSelect, Select, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { IconAlertTriangle, IconCircleCheck, IconDownload } from "@tabler/icons-react";
@@ -125,7 +125,6 @@ const REPORT_TABS = {
 type ReportTab = keyof typeof REPORT_TABS;
 const REPORT_CATEGORIES: { value: string; label: string; tabs: ReportTab[] }[] = [
   { value: "accounting", label: "Accounting", tabs: ["books", "tb", "journal"] },
-  { value: "sales", label: "Sales", tabs: [] },
   { value: "purchases", label: "Purchases", tabs: ["held", "toReceive", "reorder"] },
   { value: "inventory", label: "Inventory", tabs: ["stock", "bundles", "movement"] },
 ];
@@ -134,14 +133,13 @@ export function Reports() {
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
   const category = REPORT_CATEGORIES.find((c) => c.tabs.some((tab) => tab === requestedTab)) ?? REPORT_CATEGORIES[0]!;
-  const tab = category.tabs.find((value) => value === requestedTab) ?? category.tabs[0] ?? null;
+  const tab = category.tabs.find((value) => value === requestedTab) ?? category.tabs[0]!;
 
-  const selectReport = (cat: string, selectedTab: string | null) => {
+  const selectReport = (cat: string, selectedTab: string) => {
     setParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set("cat", cat);
-      if (selectedTab) next.set("tab", selectedTab);
-      else next.delete("tab");
+      next.set("tab", selectedTab);
       return next;
     });
   };
@@ -149,17 +147,25 @@ export function Reports() {
   return (
     <>
       <PageHeader title="Reports" />
-      <Tabs value={tab} onChange={(value) => { const c = REPORT_CATEGORIES.find((g) => g.tabs.some((t) => t === value)); if (c) selectReport(c.value, value); }}>
-        <Tabs.List mb="md" aria-label="Reports">
-          {REPORT_CATEGORIES.filter((g) => g.tabs.length > 0).flatMap((g, gi) => [
-            gi > 0 ? <span key={`sep-${g.value}`} className="tab-sep" aria-hidden="true" /> : null,
-            ...g.tabs.map((value) => <Tabs.Tab key={value} value={value}>{REPORT_TABS[value].label}</Tabs.Tab>),
-          ])}
+      <Tabs value={category.value} onChange={(value) => {
+        const next = REPORT_CATEGORIES.find((group) => group.value === value);
+        if (next && next !== category) selectReport(next.value, next.tabs[0]!);
+      }}>
+        <Tabs.List mb="md" aria-label="Report categories">
+          {REPORT_CATEGORIES.map((group) => <Tabs.Tab key={group.value} value={group.value}>{group.label}</Tabs.Tab>)}
         </Tabs.List>
-        {REPORT_CATEGORIES.flatMap((g) => g.tabs).map((value) => {
-          const Report = REPORT_TABS[value].component;
-          return <Tabs.Panel key={value} value={value}><Report /></Tabs.Panel>;
-        })}
+        {REPORT_CATEGORIES.map((group) => (
+          <Tabs.Panel key={group.value} value={group.value}>
+            {group === category ? (
+              <NativeSelect label="Report" value={tab} onChange={(event) => selectReport(group.value, event.currentTarget.value)}
+                data={group.tabs.map((value) => ({ value, label: REPORT_TABS[value].label }))} maw={280} mb="md" />
+            ) : null}
+            {group.tabs.map((value) => {
+              const Report = REPORT_TABS[value].component;
+              return <div key={value} hidden={value !== tab}><Report /></div>;
+            })}
+          </Tabs.Panel>
+        ))}
       </Tabs>
     </>
   );

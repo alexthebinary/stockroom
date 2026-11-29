@@ -5,13 +5,26 @@
 .fb-tab:hover { padding-right: 12px; }
 .fb-tab-label { writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 0.02em; }
 .fb-tab-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--signal); color: var(--signal-ink); font-size: var(--text-xs); }
-/* Phones: a 44px round button above the tab bar instead of an edge tab over the content. */
+/* The shell reserves a header slot at narrow widths. */
+#shell-feedback:empty { display: none; }
+.fb-header-button { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: var(--mantine-radius-default); background: transparent; color: var(--ink); cursor: pointer; }
+.fb-header-button:hover { background: var(--surface-sunken); }
+.fb-header-button .fb-tab-count { position: absolute; top: 0; right: 0; }
+[data-mantine-color-scheme] .feedback-attention { background: var(--warn-bg); color: var(--warn-fg); }
+.feedback-attention .mantine-Alert-message { color: var(--text); }
+@media (max-width: 899px) {
+  .feedback-views .mantine-Tabs-tab { padding-inline: var(--space-3); }
+}
+@media (max-width: 359px) {
+  body:has(.fb-header-button) .brand-link .mantine-Text-root { display: none; }
+}
+/* Setup and profile selection have no shell header. */
 @media (max-width: 640px) {
   .fb-tab { top: auto; bottom: calc(76px + env(safe-area-inset-bottom)); right: 12px; transform: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
   .fb-tab:hover { padding-right: 0; }
   .fb-tab-label { display: none; }
   .fb-tab-count { position: absolute; top: -4px; right: -4px; }
-  body:has(.fb-tab) .mantine-AppShell-main { padding-bottom: calc(8rem + env(safe-area-inset-bottom)); }
 }
 
 .fb-overlay { position: fixed; inset: 0; z-index: 1000; cursor: crosshair; }
@@ -39,7 +52,7 @@
 .fb-fixed-list b { color: var(--signal); font-weight: 600; margin-right: 4px; }
 
 /* Keep the page's right edge (amounts in a Credit column, say) clear of the tab. */
-@media (min-width: 641px) { .mantine-AppShell-main { padding-right: 52px; } }
+@media (min-width: 900px) { .mantine-AppShell-main { padding-right: 52px; } }
 
 .fb-turn { background: var(--mantine-color-default-hover); max-width: 85%; }
 .fb-turn-me { margin-left: auto; background: var(--mantine-color-lime-light); }

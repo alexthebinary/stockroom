@@ -117,7 +117,7 @@ to `e2e/screenshots/`.
 v2/
   packages/domain   pure rules: money, average cost, landed cost, postings, statuses, barcodes, CSV
   apps/api          Fastify + Prisma (Postgres): ledger, stock, purchasing, setup, reports, Claude reader
-  apps/web          React + Mantine PWA: setup wizard, scanner, receive wizard, bill desk, payables, reports
+  apps/web          React + Mantine PWA: setup wizard, scanner, receive wizard, bill desk, invoices, reports
   e2e               Playwright, with a fake camera
   docs              design spec and implementation plan
 ```
