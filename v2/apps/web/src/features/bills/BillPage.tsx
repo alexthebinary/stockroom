@@ -492,9 +492,12 @@ export function NewFreightBill() {
 function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
   const queryClient = useQueryClient();
   const journal = useQuery({ queryKey: ["journal", bill.id], queryFn: () => get<{ id: number; number: string; event: string; date: string; lines: { side: string; amountCents: number; account: { code: string; name: string } }[] }[]>(`/journal?sourceType=BILL&sourceId=${bill.id}`) });
-  const [modal, setModal] = useState<"pay" | "refund" | "credit" | null>(null);
-  const [voiding, setVoiding] = useState(false);
+  const [params] = useSearchParams();
   const open = bill.openCents ?? 0;
+  const [modal, setModal] = useState<"pay" | "refund" | "credit" | null>(() =>
+    params.get("action") === "pay" && bill.status === "POSTED" && open > 0 ? "pay" : null);
+  const [voiding, setVoiding] = useState(() =>
+    params.get("action") === "void" && bill.status === "POSTED" && bill.paidCents === 0 && bill.creditedCents === 0);
   const toReceive = [...new Map(bill.lines.flatMap((l) => (l.poLine ? [[l.poLine.id, l.poLine] as const] : []))).values()].reduce((s, p) => s + Math.max(0, p.qtyOrdered - p.qtyReceived), 0);
   const refresh = () => queryClient.invalidateQueries();
   const act = async (fn: () => Promise<unknown>, message: string) => {

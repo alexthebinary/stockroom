@@ -5,10 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBlurErrors } from "../../components/form";
+import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { Loading, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
+import { usePhone } from "../../lib/phone";
 import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
@@ -34,6 +36,7 @@ export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
 
 /** Find an item: what's on the shelf, what's waiting for a bill, and its codes. Filter by brand and category. */
 export function Items() {
+  const phone = usePhone();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
@@ -65,9 +68,17 @@ export function Items() {
       queryClient.invalidateQueries({ queryKey: ["item-facets"] }),
     ]);
   };
+  const refreshList = {
+    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch()]),
+    receipts: receipts.refetch,
+    shipments: shipments.refetch,
+    adjustments: otherTx.refetch,
+    transfers: () => Promise.all([transferWarehouses.refetch(), queryClient.refetchQueries({ queryKey: ["transfers"], type: "active" })]),
+  }[tab];
   return (
     <>
       <title>Stock · ProfitIndex</title>
+      <PullToRefresh onRefresh={refreshList}>
       <PageHeader title="Stock" action={{
         inventory: <Group gap="xs">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
@@ -141,6 +152,7 @@ export function Items() {
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
         ]}
+        phoneActions={(i) => <Button size="compact-md" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>}
         phoneGroup={(i) => ({ key: i.category ?? "", label: i.category || "Uncategorized" })}
         phone={(i, grouped) => {
           const v = valuation.data?.rows.find((r) => r.itemId === i.id);
@@ -162,7 +174,7 @@ export function Items() {
                 {!i.isBundle && v?.held ? <span className="fig-unit fig-warn">{v.held} awaiting bill</span> : null}
                 {!i.isBundle && v?.transferInTransit ? <span className="fig-unit">{v.transferInTransit} in transfer</span> : null}
                 {i.isBundle ? <Button className="row-action" size="sm" variant="light" onClick={(e) => { e.stopPropagation(); setShipping(i); }} aria-label={`Ship ${i.name}`}>Ship</Button> : null}
-                <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>
+                {!phone ? <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button> : null}
               </>
             ),
           };
@@ -268,6 +280,7 @@ export function Items() {
         </Stack>
       </PageTabPanel>
       </PageTabs>
+      </PullToRefresh>
       <Modal opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">
         {adding || editing ? (
           <EditItem

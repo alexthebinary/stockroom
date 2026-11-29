@@ -513,3 +513,42 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
   :is(.phone-inset, .aging-group) .ruled > :last-child .ruled-row,
   :is(.phone-inset, .aging-group) .ruled > .ruled-row:last-child { border-bottom: 0; }
 }
+
+@media (max-width: 640px) {
+  .swipe-row { position: relative; overflow: hidden; touch-action: pan-y; }
+  .swipe-row:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+  .phone-inset > .ruled, .aging-group > .ruled { border-radius: inherit; }
+  .swipe-row-main { position: relative; background: var(--surface); transition: transform 180ms var(--ease-out); }
+  .swipe-row-main[data-dragging] { transition: none; }
+  :is(.phone-inset, .aging-group) .swipe-row .ruled-row { padding-inline-end: calc(var(--space-7) + var(--space-2)); }
+  .swipe-row-toggle { position: absolute; z-index: 1; top: var(--space-2); inset-inline-end: var(--space-1); }
+  .swipe-row-actions {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+    background: var(--surface-sunken);
+    visibility: hidden;
+  }
+  .swipe-row-actions[data-open], .swipe-row-actions[data-dragging] { visibility: visible; }
+  .phone-inset .ruled > .swipe-row:not(:last-child) .ruled-row,
+  .aging-group .ruled > .swipe-row:not(:last-child) .ruled-row { border-bottom: 1px solid var(--line); }
+  .pull-refresh-status {
+    position: fixed;
+    z-index: 201;
+    inset: calc(var(--app-shell-header-height) + var(--space-2)) auto auto 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--surface-border);
+    border-radius: var(--mantine-radius-xl);
+    background: var(--surface);
+    pointer-events: none;
+  }
+}
+
+.record-payment { scroll-margin-top: calc(var(--app-shell-header-height) + var(--space-4)); }

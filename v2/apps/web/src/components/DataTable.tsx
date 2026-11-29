@@ -5,6 +5,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { type ReactNode, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { usePhone } from "../lib/phone";
+import { SwipeRow } from "./PhoneList";
 import { Ruled, RuledRow } from "./Ruled";
 
 export type Column<T> = {
@@ -61,6 +62,7 @@ type Props<T> = {
   /** Group compact rows by their party or stock category on phones. */
   phoneGroup?: (row: T) => { key: string | number; label: string };
   phoneInset?: boolean;
+  phoneActions?: (row: T) => ReactNode;
   selectable?: Selectable<T>;
   /** Names this table so each person can choose which columns show (kept in this browser). */
   id?: string;
@@ -73,7 +75,7 @@ type Props<T> = {
 };
 
 /** One list pattern for every document and item list: a one-line-per-row table on wide screens, ruled rows on phones. */
-export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, selectable, id, prefetch, toolbar, selectionActions }: Props<T>) {
+export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, phoneActions, selectable, id, prefetch, toolbar, selectionActions }: Props<T>) {
   const isPhone = usePhone();
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
   const navigate = useNavigate();
@@ -94,10 +96,12 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
     const grouped = isPhone && phoneGroup != null;
     const renderRow = (row: T) => {
       const { title, meta, aside } = phone(row, grouped);
-      return (
+      const actions = isPhone && phoneActions?.(row);
+      const content = (
         <RuledRow key={rowKey(row)} to={to?.(row)} meta={meta} aside={aside}
           title={onOpen && !to ? <button type="button" className="row-open" onClick={() => onOpen(row)}>{title}</button> : title} />
       );
+      return actions ? <SwipeRow key={rowKey(row)} actions={actions} label={typeof title === "string" ? title : rowName(row)}>{content}</SwipeRow> : content;
     };
     if (grouped) {
       const groups = new Map<string | number, { label: string; rows: T[] }>();

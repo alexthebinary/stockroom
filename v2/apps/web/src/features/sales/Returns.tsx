@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
+import { PullToRefresh } from "../../components/PhoneList";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -42,6 +43,7 @@ export function SalesReturns() {
   }));
   const selection = usePageTab(tabs, "all");
   return (
+    <PullToRefresh onRefresh={returns.refetch}>
     <Stack>
       <PageHeader title="Returns" />
       <PageTabs tabs={tabs} {...selection} label="Return views">
@@ -73,6 +75,7 @@ export function SalesReturns() {
       </PageTabPanel>
       </PageTabs>
     </Stack>
+    </PullToRefresh>
   );
 }
 

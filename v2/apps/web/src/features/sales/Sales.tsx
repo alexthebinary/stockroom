@@ -3,8 +3,9 @@ import { useMediaQuery } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { PullToRefresh } from "../../components/PhoneList";
 import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
@@ -159,7 +160,7 @@ export function SalesOrders() {
   const customers = [...new Map(orders.data.flatMap((order) => order.customer ? [[String(order.customer.id), order.customer.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <>
+    <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
         title="Sales orders"
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
@@ -218,7 +219,7 @@ export function SalesOrders() {
           aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
         })}
       />
-    </>
+    </PullToRefresh>
   );
 }
 
@@ -495,18 +496,26 @@ export function Invoices() {
   ];
   const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
   return (
-    <>
+    <PullToRefresh onRefresh={() => Promise.all([invoices.refetch(), aging.refetch()])}>
       <PageHeader title="Invoices" subtitle="Track what customers owe." />
       <AgingSummary kind="invoice" groups={groups} />
       <PageTabs tabs={tabs} {...selection} label="Invoice views">
         <PageTabPanel value="unpaid" className="tab-fade">
-          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} /> : <Loading />}
+          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
         </PageTabPanel>
         <PageTabPanel value="all" className="tab-fade">
           {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
         </PageTabPanel>
       </PageTabs>
-    </>
+    </PullToRefresh>
+  );
+}
+
+function invoicePaymentAction(id: number, tab: string) {
+  return (
+    <Button component={Link} to={`/sales/invoices/${id}?tab=${tab}#record-payment`} size="compact-md">
+      Record payment
+    </Button>
   );
 }
 
@@ -528,6 +537,7 @@ function AllInvoices({ rows }: { rows: Invoice[] }) {
         { key: "status", label: "Status", width: 110, render: (invoice) => <StatusBadge status={invoice.status} /> },
         { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
       ]}
+      phoneActions={(invoice) => invoice.status === "POSTED" && invoice.openCents > 0 ? invoicePaymentAction(invoice.id, "all") : null}
       phoneGroup={(invoice) => ({ key: invoice.customer?.id ?? "unassigned", label: invoice.customer?.name ?? "Customer not set" })}
       phone={(invoice, grouped) => ({
         title: grouped ? invoice.number : `${invoice.number} · ${invoice.customer?.name ?? ""}`,
@@ -540,6 +550,8 @@ function AllInvoices({ rows }: { rows: Invoice[] }) {
 
 export function InvoiceDetail() {
   const { id } = useParams();
+  const { hash } = useLocation();
+  const paymentForm = useRef<HTMLDivElement>(null);
   const [params] = useSearchParams();
   const listUrl = params.get("tab") === "all" ? "/sales/invoices?tab=all" : "/sales/invoices?tab=unpaid";
   const queryClient = useQueryClient();
@@ -556,6 +568,13 @@ export function InvoiceDetail() {
   useEffect(() => {
     if (invoice.data) setAmount(invoice.data.openCents / 100);
   }, [invoice.data]);
+  const canPay = invoice.data?.status === "POSTED" && invoice.data.openCents > 0;
+  useEffect(() => {
+    if (!canPay || hash !== "#record-payment") return;
+    const target = paymentForm.current;
+    target?.scrollIntoView?.({ block: "start" });
+    target?.focus({ preventScroll: true });
+  }, [canPay, hash, id]);
   if (invoice.error) return <Problem error={invoice.error} retry={() => void invoice.refetch()} />;
   if (!invoice.data) return <Loading />;
   const current = invoice.data;
@@ -630,8 +649,8 @@ export function InvoiceDetail() {
           ))}
         </Card>
       ) : null}
-      {current.status === "POSTED" && current.openCents > 0 ? (
-        <Card withBorder className="section">
+      {canPay ? (
+        <Card withBorder className="section record-payment" id="record-payment" ref={paymentForm} tabIndex={-1}>
           <Title order={3} mb="xs">Record payment</Title>
           <Group align="flex-end">
             <NumberInput

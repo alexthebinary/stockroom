@@ -5,6 +5,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { orderLifecycleTabs, PageTabs } from "../../components/PageTabs";
+import { PullToRefresh } from "../../components/PhoneList";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
 import { formatDate, Loading, Money, PageHeader, Problem, ReceivingBadge, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
@@ -53,7 +54,7 @@ export function Orders() {
   const vendors = [...new Map(orders.data.flatMap((po) => po.vendor ? [[String(po.vendor.id), po.vendor.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <>
+    <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
         title="Purchase orders"
         action={
@@ -124,7 +125,7 @@ export function Orders() {
           aside: <Text fw={600}><Money cents={po.totalEstimateCents} /></Text>,
         })}
       />
-    </>
+    </PullToRefresh>
   );
 }
 

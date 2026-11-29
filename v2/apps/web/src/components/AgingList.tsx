@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Group, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { DataTable, type Column } from "./DataTable";
 import { formatDate, Money, Stat, usd } from "./ui";
@@ -21,7 +22,7 @@ export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "b
   );
 }
 
-export function AgingList({ groups, kind }: { groups: AgingGroup[]; kind: "bill" | "invoice" }) {
+export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]; kind: "bill" | "invoice"; phoneActions?: (entry: AgingEntry) => ReactNode }) {
   const bills = kind === "bill";
   const document = bills ? "Bill" : "Invoice";
   const due = (entry: AgingEntry) => {
@@ -49,6 +50,7 @@ export function AgingList({ groups, kind }: { groups: AgingGroup[]; kind: "bill"
             rows={entries}
             rowKey={(entry) => entry.id}
             to={(entry) => bills ? `/bills/${entry.id}?tab=unpaid` : `/sales/invoices/${entry.id}`}
+            phoneActions={phoneActions}
             empty="Nothing owed."
             columns={columns}
             phone={(entry) => ({

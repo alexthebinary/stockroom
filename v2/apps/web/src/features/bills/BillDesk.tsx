@@ -4,6 +4,7 @@ import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
@@ -57,7 +58,7 @@ export function BillDesk() {
     ? <BillList rows={tab === "review" ? drafts : bills.data} review={tab === "review"} items={items.data} />
     : <Loading />;
   return (
-    <>
+    <PullToRefresh onRefresh={() => Promise.all([bills.refetch(), aging.refetch(), unknown.refetch()])}>
       <PageHeader
         title="Bills"
         subtitle="Bills from vendors. Review, then post."
@@ -73,11 +74,28 @@ export function BillDesk() {
           {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
         </PageTabPanel>
         <PageTabPanel value="unpaid" className="tab-fade">
-          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={groups} /> : <Loading />}
+          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={groups} phoneActions={(entry) => {
+            const bill = bills.data?.find((row) => row.id === entry.id);
+            return bill ? billActions(bill, "unpaid") : null;
+          }} /> : <Loading />}
         </PageTabPanel>
         <PageTabPanel value="review" className="tab-fade">{billList}</PageTabPanel>
         <PageTabPanel value="all" className="tab-fade">{billList}</PageTabPanel>
       </PageTabs>
+    </PullToRefresh>
+  );
+}
+
+function billActions(bill: Bill, tab: string) {
+  if (bill.status !== "POSTED") return null;
+  const canPay = (bill.openCents ?? 0) > 0;
+  const canVoid = bill.paidCents === 0 && bill.creditedCents === 0;
+  if (!canPay && !canVoid) return null;
+  const detail = `/bills/${bill.id}?tab=${tab}`;
+  return (
+    <>
+      {canPay ? <Button component={Link} to={`${detail}&action=pay`} size="compact-md">Pay</Button> : null}
+      {canVoid ? <Button component={Link} to={`${detail}&action=void`} size="compact-md" variant="default">Void…</Button> : null}
     </>
   );
 }
@@ -115,6 +133,7 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
         { key: "status", label: "Status", width: 120, render: (b) => <StatusBadge status={b.status} /> },
         { key: "amount", label: "Amount", width: 120, align: "right", strong: true, render: (b) => <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} /> },
       ]}
+      phoneActions={(b) => billActions(b, review ? "review" : "all")}
       phoneGroup={(b) => ({ key: b.vendor?.id ?? "unassigned", label: b.vendor?.name ?? "Vendor not set" })}
       phone={(b, grouped) => ({
         title: (
