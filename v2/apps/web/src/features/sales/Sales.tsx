@@ -64,7 +64,7 @@ type Invoice = InvoiceSummary & {
   payments: { id: number; number: string; amountCents: number; paidAt: string; method: string }[];
 };
 
-/** Subtotal, Shipping & Handling, Sales Tax (rate and amount), Total: always in this order, Total last. */
+/** Subtotal, Shipping & handling, Sales tax (rate and amount), Total: always in this order, Total last. */
 export function SalesTotals({ subtotalCents, shippingCents, taxRatePct, taxCents, totalCents }: { subtotalCents: number; shippingCents: number; taxRatePct: number; taxCents: number; totalCents: number }) {
   return (
     <Stack gap={4} maw={360} ml="auto" aria-label="Order totals">
@@ -211,8 +211,9 @@ export function SalesOrders() {
           { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusBadge status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
           { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (order) => <Money cents={order.totalCents} /> },
         ]}
-        phone={(order) => ({
-          title: `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
+        phoneGroup={(order) => ({ key: order.customerId ?? "unassigned", label: order.customer?.name ?? "Customer not set" })}
+        phone={(order, grouped) => ({
+          title: grouped ? order.number : `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
           meta: <Stack gap={6} mt={4}><span>By {order.createdBy} · {formatDate(order.createdAt)}{order.lifecycle !== "OPEN" ? ` · ${order.lifecycle.toLowerCase()}` : ""}</span><Axes order={order} /></Stack>,
           aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
         })}
@@ -314,7 +315,7 @@ export function NewSalesOrder() {
           <Group><Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button></Group>
         </Stack>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <NumberInput label="Shipping & Handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
+          <NumberInput label="Shipping & handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
           <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
         </SimpleGrid>
         <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
@@ -443,7 +444,7 @@ export function SalesOrderDetail() {
         ) : null}
         {open ? (
           <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
-            <NumberInput label="Shipping & Handling $" value={shipping} min={0} decimalScale={2} hideControls onChange={(v) => setShipping(Number(v) || 0)} />
+            <NumberInput label="Shipping & handling $" value={shipping} min={0} decimalScale={2} hideControls onChange={(v) => setShipping(Number(v) || 0)} />
             <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls onChange={(v) => setTaxRate(Number(v) || 0)} />
           </SimpleGrid>
         ) : null}
@@ -502,7 +503,7 @@ export function Invoices() {
           {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} /> : <Loading />}
         </PageTabPanel>
         <PageTabPanel value="all" className="tab-fade">
-          {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={rows} /> : <Loading />}
+          {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
         </PageTabPanel>
       </PageTabs>
     </>
@@ -527,8 +528,9 @@ function AllInvoices({ rows }: { rows: Invoice[] }) {
         { key: "status", label: "Status", width: 110, render: (invoice) => <StatusBadge status={invoice.status} /> },
         { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
       ]}
-      phone={(invoice) => ({
-        title: `${invoice.number} · ${invoice.customer?.name ?? ""}`,
+      phoneGroup={(invoice) => ({ key: invoice.customer?.id ?? "unassigned", label: invoice.customer?.name ?? "Customer not set" })}
+      phone={(invoice, grouped) => ({
+        title: grouped ? invoice.number : `${invoice.number} · ${invoice.customer?.name ?? ""}`,
         meta: <span>Due {formatDate(invoice.dueDate)} · {invoice.status.toLowerCase()}</span>,
         aside: <Text fw={600}><Money cents={invoice.openCents} /></Text>,
       })}

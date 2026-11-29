@@ -18,7 +18,7 @@ type ReturnSummary = {
   status: string;
   returnDate: string;
   totalCents: number;
-  invoice: { id: number; number: string; customer: { name: string } };
+  invoice: { id: number; number: string; customer: { id: number; name: string } };
   warehouse: { name: string };
 };
 type ReturnDetail = ReturnSummary & {
@@ -62,8 +62,9 @@ export function SalesReturns() {
             { key: "status", label: "Status", render: (doc) => <StatusBadge status={doc.status} /> },
             { key: "credit", label: "Credit", align: "right", render: (doc) => <Money cents={doc.totalCents} /> },
           ]}
-          phone={(doc) => ({
-            title: `${doc.number} · ${doc.invoice.customer.name}`,
+          phoneGroup={(doc) => ({ key: doc.invoice.customer.id, label: doc.invoice.customer.name })}
+          phone={(doc, grouped) => ({
+            title: grouped ? doc.number : `${doc.number} · ${doc.invoice.customer.name}`,
             meta: <span>{formatDate(doc.returnDate)} · {doc.status.toLowerCase()}</span>,
             aside: <Money cents={doc.totalCents} />,
           })}

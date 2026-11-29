@@ -141,14 +141,15 @@ export function Items() {
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
         ]}
-        phone={(i) => {
+        phoneGroup={(i) => ({ key: i.category ?? "", label: i.category || "Uncategorized" })}
+        phone={(i, grouped) => {
           const v = valuation.data?.rows.find((r) => r.itemId === i.id);
           const detail = [
             i.isBundle ? "Bundle" : null,
             i.sku + (i.isBundle ? ` · ${i.components?.map((c) => `${c.qty}× ${c.name}`).join(" + ")}` : ""),
             i.barcodes?.length ? i.barcodes.map((b) => b.raw).join(", ") : null,
             formatMeasurements(i),
-            [i.brand, i.category].filter(Boolean).join(" · ") || null,
+            [i.brand, grouped ? null : i.category].filter(Boolean).join(" · ") || null,
           ].filter(Boolean).join(" · ");
           const count = i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0);
           return {
@@ -174,6 +175,7 @@ export function Items() {
         {receipts.error ? <Problem error={receipts.error} retry={() => receipts.refetch()} /> : (
         <DataTable
           id="stock-receipts"
+          phoneInset
           prefetch={(r) => void queryClient.prefetchQuery({ queryKey: ["receipt", String(r.id)], queryFn: () => get(`/receipts/${r.id}`), staleTime: 30_000 })}
           label="Warehouse receipts"
           rows={receipts.data ?? []}
@@ -220,9 +222,10 @@ export function Items() {
             { key: "by", label: "By", width: 140, render: (s) => s.actor },
             { key: "units", label: "Units", width: 90, align: "right", strong: true, render: (s) => s.units },
           ]}
-          phone={(s) => ({
+          phoneGroup={(s) => ({ key: s.customer?.id ?? "unassigned", label: s.customer?.name ?? "No customer" })}
+          phone={(s, grouped) => ({
             title: s.number,
-            meta: `${s.order?.number ?? "—"} · ${s.customer?.name ?? "No customer"} · ${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
+            meta: `${s.order?.number ?? "—"} · ${grouped ? "" : `${s.customer?.name ?? "No customer"} · `}${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
             aside: <><span className="fig">{s.units}</span><span className="fig-unit">{s.units === 1 ? "unit" : "units"}</span></>,
           })}
         />
@@ -234,6 +237,7 @@ export function Items() {
         {otherTx.error ? <Problem error={otherTx.error} retry={() => otherTx.refetch()} /> : (
         <DataTable
           id="stock-adjustments"
+          phoneInset
           label="Stock adjustments"
           rows={otherTx.data ?? []}
           rowKey={(t) => t.number}

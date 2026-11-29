@@ -115,10 +115,11 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
         { key: "status", label: "Status", width: 120, render: (b) => <StatusBadge status={b.status} /> },
         { key: "amount", label: "Amount", width: 120, align: "right", strong: true, render: (b) => <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} /> },
       ]}
-      phone={(b) => ({
+      phoneGroup={(b) => ({ key: b.vendor?.id ?? "unassigned", label: b.vendor?.name ?? "Vendor not set" })}
+      phone={(b, grouped) => ({
         title: (
           <>
-            {b.vendor?.name ?? "Vendor not set"}
+            {grouped ? b.number : b.vendor?.name ?? "Vendor not set"}
             <Text span c="dimmed" fw={400} size="sm">
               {" "}
               · {KIND[b.kind]}
@@ -127,7 +128,7 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
         ),
         meta: (
           <>
-            {b.number}
+            {!grouped ? b.number : formatDate(b.billDate)}
             {b.vendorInvoiceNumber ? ` · invoice ${b.vendorInvoiceNumber}` : ""}
             {b.status === "DRAFT" ? ` · ${b.source === "SCAN" ? "from the dock, " : ""}${plural(days(b.createdAt), "day")} old` : ` · due ${formatDate(b.dueDate)}`}
             {b.heldUnits ? ` · ${plural(b.heldUnits, "unit")} waiting` : ""}

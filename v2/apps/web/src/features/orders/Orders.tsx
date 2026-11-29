@@ -109,8 +109,9 @@ export function Orders() {
           { key: "receiving", label: "Receiving", width: 190, render: (po) => <ReceivingBadge status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} /> },
           { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (po) => <Money cents={po.totalEstimateCents} /> },
         ]}
-        phone={(po) => ({
-          title: `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
+        phoneGroup={(po) => ({ key: po.vendorId ?? "unassigned", label: po.vendor?.name ?? "Vendor not set" })}
+        phone={(po, grouped) => ({
+          title: grouped ? po.number : `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
           meta: (
             <Stack gap={6} mt={4}>
               <span>

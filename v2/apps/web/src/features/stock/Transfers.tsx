@@ -50,6 +50,7 @@ export function TransferList() {
   return (
     <DataTable
       id="stock-transfers"
+      phoneInset
       label="Transfers"
       rows={list.data ?? []}
       rowKey={(row) => row.id}

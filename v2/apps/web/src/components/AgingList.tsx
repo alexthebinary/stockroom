@@ -39,9 +39,9 @@ export function AgingList({ groups, kind }: { groups: AgingGroup[]; kind: "bill"
     <Stack gap="lg">
       {groups.length === 0 ? <Text c="dimmed">Nothing owed.</Text> : null}
       {groups.map(({ party, totalCents, entries }) => (
-        <Stack key={party.id} component="section" aria-labelledby={`aging-${kind}-${party.id}`} gap="xs">
+        <Stack key={party.id} component="section" className="aging-group" aria-labelledby={`aging-${kind}-${party.id}`} gap="xs">
           <Group justify="space-between" gap="xs">
-            <Title id={`aging-${kind}-${party.id}`} order={2} size="h3">{party.name}</Title>
+            <Title className="phone-group-title" id={`aging-${kind}-${party.id}`} order={2} size="h3">{party.name}</Title>
             <Money cents={totalCents} strong />
           </Group>
           <DataTable
