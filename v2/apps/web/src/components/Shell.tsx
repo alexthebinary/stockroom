@@ -5,7 +5,6 @@ import {
   IconBuilding,
   IconBox,
   IconMenu2,
-  IconCash,
   IconClipboardList,
   IconChartBar,
   IconFileInvoice,
@@ -35,10 +34,8 @@ const SECTIONS: Record<string, Section> = {
   salesOrders: { to: "/sales/orders", label: "Sales Orders", icon: IconReceipt2 },
   invoices: { to: "/sales/invoices", label: "Invoices", icon: IconFileInvoice },
   salesReturns: { to: "/sales/returns", label: "Returns", icon: IconArrowBackUp },
-  receivables: { to: "/sales/receivables", label: "Receivables", icon: IconCash },
   orders: { to: "/orders", label: "Orders", icon: IconReceipt2 },
   bills: { to: "/bills", label: "Bills", icon: IconFileInvoice },
-  payables: { to: "/payables", label: "Payables", icon: IconCash },
   items: { to: "/items", label: "Stock", icon: IconBox },
   stocktake: { to: "/stocktake", label: "Stock count", icon: IconClipboardList },
   reports: { to: "/reports", label: "Reports", icon: IconChartBar },
@@ -50,19 +47,19 @@ const SECTIONS: Record<string, Section> = {
 /** The phone's bottom tabs: the three or four things this job does all day. */
 const TABS: Record<Job, (keyof typeof SECTIONS)[]> = {
   CLERK: ["home", "receive", "items", "stocktake"],
-  ACCOUNTING: ["home", "bills", "payables", "reports"],
+  ACCOUNTING: ["home", "bills", "reports"],
   ADMIN: ["home", "orders", "reports", "settings"],
 };
 
 /** The desktop rail: everything, grouped, the job's own work first. */
 const RAIL: Record<Job, (keyof typeof SECTIONS)[]> = {
-  CLERK: ["home", "salesOrders", "invoices", "salesReturns", "receivables", "receive", "items", "stocktake", "orders", "guide"],
-  ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "receivables", "bills", "payables", "orders", "items", "reports", "receive", "settings", "guide", "feedback"],
-  ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "receivables", "orders", "bills", "payables", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
+  CLERK: ["home", "salesOrders", "invoices", "salesReturns", "orders", "receive", "items", "stocktake", "guide"],
+  ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "items", "reports", "receive", "settings", "guide", "feedback"],
+  ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
 };
 
-const SALES = ["salesOrders", "invoices", "salesReturns", "receivables"];
-const PURCHASES = ["orders", "bills", "payables"];
+const SALES = ["salesOrders", "invoices", "salesReturns"];
+const PURCHASES = ["orders", "bills"];
 const STOCK = ["items", "receive", "stocktake"];
 
 const isActive = (pathname: string, to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));

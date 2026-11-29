@@ -1,5 +1,6 @@
-import { Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { PageHeader } from "../../components/ui";
 
 function Section({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
@@ -73,10 +74,10 @@ export function Guide() {
             <b>Invoices.</b> On the order, hold to create invoice. The due date is the invoice date plus the customer's terms. The total is the goods, plus shipping and handling not already billed, plus tax at the order's rate. The total debits Accounts Receivable. The goods credit Sales Revenue (4000), shipping and handling credits Shipping & Handling Revenue (4100), and tax credits Sales Tax Payable (2100). The invoice debits Cost of Goods Sold and credits Inventory Asset at average landed cost. Void an unpaid invoice with no posted returns to reverse the journal and return unshipped custodial units to stock. The invoice list shows each invoice's open balance.
           </List.Item>
           <List.Item>
-            <b>Returns.</b> Open a posted invoice and choose Return items. Pick the receiving warehouse, date and reason. Enter quantities under From customer custody for units still at the warehouse or From shipped units for goods coming back. You can also credit a proportional share of shipping and sales tax. Choose Save draft, then Hold to post return. The return debits Sales Returns and Allowances (4050 by default) for the returned subtotal and credits Accounts Receivable for the total credit. Any shipping and tax credits debit their original posting roles. The return debits Inventory Asset and credits Cost of Goods Sold at the original invoice cost. If payments exceed the reduced invoice total, the balance shows a customer credit. Returns lists the RMA documents and their status. Hold to void return reverses the journal and stock movements if the stock is still available and no later return depends on it.
+            <b>Returns.</b> Open a posted invoice from Invoices, All. Choose Return items when the invoice has eligible units. Pick the receiving warehouse, date and reason. Enter quantities under From customer custody for units still at the warehouse or From shipped units for goods coming back. You can also credit a proportional share of shipping and sales tax. Choose Save draft, then Hold to post return. The return debits Sales Returns and Allowances (4050 by default) for the returned subtotal and credits Accounts Receivable for the total credit. Any shipping and tax credits debit their original posting roles. The return debits Inventory Asset and credits Cost of Goods Sold at the original invoice cost. If payments exceed the reduced invoice total, the balance shows a customer credit. Returns lists the RMA documents and their status. Hold to void return reverses the journal and stock movements if the stock is still available and no later return depends on it.
           </List.Item>
           <List.Item>
-            <b>Receivables.</b> Posted invoices that still have a balance, grouped by customer. Current means not yet past the due date. 1–30, 31–60, 61–90, and 90+ are days late. Net receivables, Past due, and Customers summarize it. A negative invoice balance is a customer credit. Open an invoice number to record the payment. The list posts nothing.
+            <b>Invoices, Unpaid.</b> Open balances grouped by customer. Past-due rows show a late range of 1–30, 31–60, 61–90, or 90+ days. Net receivables, Past due, and Customers summarize it. A negative invoice balance is a customer credit. Open an invoice number to record the payment. All shows every invoice.
           </List.Item>
           <List.Item>
             <b>Customer payments.</b> On a posted invoice with a balance, enter Amount $ and hold Record payment. The payment number is CP-00001 and up. It debits Bank / Cash and credits Accounts Receivable. The amount cannot be more than what is still open.
@@ -105,7 +106,7 @@ export function Guide() {
             <b>Vendor credits.</b> On a posted inventory bill, choose Vendor credit. Return units, or Price discount. Received units leave on-hand stock at average cost. Units that never arrived reduce inventory in transit. The credit debits Accounts Payable. When its amount differs from the stock cost removed, the difference posts to Vendor Return Variance. A price discount reduces the cost of units still in transit or on hand, or cost of goods sold for units already gone. The credit number is VC-00001 and up. If a credit after payment leaves Vendor owes us, Record vendor refund records the money when it arrives. A credit is not itself a cash refund. Void… on a posted bill reverses the entry and moves landed stock back to awaiting bill with a fresh draft. A bill that is paid, credited, or whose stock was already used cannot be voided.
           </List.Item>
           <List.Item>
-            <b>Payables.</b> Posted unsettled bills, grouped by vendor and due date. We owe, Past due, and Vendors summarize it. Aging uses the same buckets as receivables: current, 1–30, 31–60, 61–90, and 90+. Open a bill and tap Record payment. Enter Amount $, a method (ACH, wire, check, card, bank, or cash), and a date. A full or partial payment debits Accounts Payable and credits Bank / Cash. Number PAY-00001 and up. Open on the bill is the total less what is paid and credited.
+            <b>Bills, Unpaid.</b> Posted unsettled bills, grouped by vendor and due date. We owe, Past due, and Vendors summarize it. Past-due rows show a late range of 1–30, 31–60, 61–90, or 90+ days. Open a bill and tap Record payment. Enter Amount $, a method (ACH, wire, check, card, bank, or cash), and a date. A full or partial payment debits Accounts Payable and credits Bank / Cash. Number PAY-00001 and up. Open on the bill is the total less what is paid and credited.
           </List.Item>
         </List>
       </Section>
@@ -172,7 +173,7 @@ export function Guide() {
             <b>Reorder</b> lists items at or under their minimum, counting what is already on order. <b>Stock value</b> shows on-hand quantity, awaiting bill, average cost, stock value, and the ledger value. Stock value includes units in warehouse transfer. <b>Bundles</b> lists each bundle and its components. <b>Inventory movement</b> lists stock movements, including Transfer out and Transfer in. The Sales group has no reports.
           </List.Item>
           <List.Item>
-            Aging of what customers owe is on Receivables. Aging of what we owe vendors is on Payables. Reports does not have its own aging tab.
+            See customer aging in <Anchor component={Link} to="/sales/invoices?tab=unpaid">Invoices, Unpaid</Anchor> and vendor aging in <Anchor component={Link} to="/bills?tab=unpaid">Bills, Unpaid</Anchor>.
           </List.Item>
           <List.Item>
             <b>CSV exports.</b> Trial balance, Journal entries, Stock value, Bundles, and Inventory movement each have Export to CSV file for the rows on screen. Reorder exports the rows you tick. Books check, Awaiting bill, and To receive do not.

@@ -3,7 +3,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconBug, IconBulb, IconCamera, IconCheck, IconCircleCheckFilled, IconEyeOff, IconHelp, IconList, IconMapPin, IconMessageReport, IconPhoto } from "@tabler/icons-react";
 import { type PointerEvent, useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, parsePath, useLocation, useNavigate } from "react-router-dom";
 import { Chips } from "../../components/onboarding/Onboarding";
 import { toastErr, toastOk } from "../../components/ui";
 import { get, patch, post } from "../../lib/api";
@@ -16,6 +16,17 @@ import "./feedback.css";
 
 export type Kind = "BUG" | "IDEA" | "QUESTION" | "DESIGN";
 export type Note = { id: number; kind: Kind; status: "OPEN" | "DONE" | "WONTFIX"; note: string; path: string; pageTitle: string | null; anchor: Anchor | null; author: string; authorJob: string | null; hasScreenshot: boolean; createdAt: string; context: { viewport?: string; build?: string; errors?: unknown[] }; spec: Spec | null; specState: "NONE" | "PROPOSED" | "CONFIRMED"; autoState: string; autoNote: string | null; autoCommit: string | null; turnCount: number };
+
+// Old notes keep the path where they were captured. Their links open the merged tab.
+const mergedFeedbackPaths = new Map([["/payables", "/bills"], ["/sales/receivables", "/sales/invoices"]]);
+export function feedbackNoteLink(note: Pick<Note, "id" | "path">) {
+  const { pathname = "/", search } = parsePath(note.path);
+  const merged = mergedFeedbackPaths.get(pathname);
+  const params = new URLSearchParams(search);
+  if (merged) params.set("tab", "unpaid");
+  params.set("feedback", String(note.id));
+  return `${merged ?? pathname}?${params}`;
+}
 
 export const KIND_LABEL: Record<Kind, string> = { BUG: "Bug", IDEA: "Idea", QUESTION: "Question", DESIGN: "Operations & logic" };
 const KIND_OPTIONS = [
@@ -87,7 +98,16 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
   const done = useQuery({ queryKey: ["feedback", "done"], queryFn: () => get<Note[]>("/feedback?status=DONE"), enabled: mine.length > 0 });
   const fixed = (done.data ?? []).filter((note) => mine.includes(note.id) && !seen.includes(note.id));
   const [showFixed, setShowFixed] = useState(false);
-  const focus = Number(new URLSearchParams(search).get("feedback")) || null;
+  const params = new URLSearchParams(search);
+  const focus = Number(params.get("feedback")) || null;
+  const originalPath = params.get("tab") === "unpaid"
+    ? [...mergedFeedbackPaths].find(([, path]) => path === pathname)?.[0]
+    : undefined;
+  const originalNotes = useQuery({
+    queryKey: ["feedback", originalPath],
+    queryFn: () => get<Note[]>(`/feedback?path=${encodeURIComponent(originalPath!)}&status=OPEN`),
+    enabled: Boolean(focus && originalPath),
+  });
 
   const [hidden, setHidden] = useState(false);
   const [showPins, setShowPins] = useState(false);
@@ -189,7 +209,8 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
     }
   };
 
-  const open = notes.data ?? [];
+  const originalNote = originalNotes.data?.find((note) => note.id === focus);
+  const open = [...(notes.data ?? []), ...(originalNote ? [originalNote] : [])];
   const canCapture = !phone && typeof navigator.mediaDevices?.getDisplayMedia === "function";
   const draftAt = draft ? locate(draft) : null;
   const trigger = (

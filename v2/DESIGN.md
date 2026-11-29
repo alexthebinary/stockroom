@@ -79,7 +79,7 @@ page wider than the screen and any tight multi-line text.
 - **One list pattern: `DataTable`** (`components/DataTable.tsx`). Stock, Orders, Bills,
   receipts, adjustments and the Reports held/to-receive lists are one-line-per-row tables
   on wide screens (>= 900 px) and two-line `RuledRow`s on phones. The whole row opens its
-  document; the name cell holds the real link or button. Payables and the detail pages use
+  document; the name cell holds the real link or button. The detail pages use
   Mantine tables, styled to match in `theme.css` (caps tracked headers, ink top rule).
 - Status and warning text use `--ok-fg` / `--warn-fg` (and `--ok-bg` / `--warn-bg`); muted
   text is `--text-muted` (also Mantine `dimmed`). Paper and Card sit on `--surface`.

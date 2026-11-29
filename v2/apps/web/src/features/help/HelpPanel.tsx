@@ -7,7 +7,7 @@ import { get } from "../../lib/api";
 import { streamHelp, type HelpMessage, type HelpResult } from "./stream";
 
 type Turn = HelpMessage & { navigate?: HelpResult["navigate"] };
-const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Orders", bills: "Bills", payables: "Payables", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
+const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Orders", bills: "Bills", "sales/orders": "Sales Orders", "sales/invoices": "Invoices", "sales/returns": "Returns", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
 
 /** Route context is sent with each question; no company records or page contents are sent. */
 export function HelpPanel() {
@@ -23,7 +23,8 @@ export function HelpPanel() {
   const inFlight = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const page = PAGE_NAMES[pathname.split("/")[1] ?? ""] ?? "this screen";
+  const [, section = "", subsection] = pathname.split("/");
+  const page = PAGE_NAMES[`${section}/${subsection}`] ?? PAGE_NAMES[section] ?? "this screen";
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     const node = viewport.current;

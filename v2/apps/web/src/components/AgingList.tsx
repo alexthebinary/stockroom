@@ -48,7 +48,7 @@ export function AgingList({ groups, kind }: { groups: AgingGroup[]; kind: "bill"
             columns={columns}
             phone={(entry) => ({
               title: entry.number,
-              meta: <>{entry.vendorInvoiceNumber ? `Invoice ${entry.vendorInvoiceNumber} · ` : ""}{due(entry)}</>,
+              meta: <>{entry.vendorInvoiceNumber ? `Invoice ${entry.vendorInvoiceNumber} · ` : ""}{bills || entry.openCents > 0 ? "Due " : ""}{due(entry)}</>,
               aside: <Money cents={entry.openCents} strong />,
             })}
           />
