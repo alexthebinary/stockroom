@@ -172,7 +172,7 @@ export function NewOrder() {
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
     <Stack gap="lg" maw={880}>
-      <PageHeader back={{ to: "/orders", label: "Orders" }} title="New purchase order" />
+      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title="New purchase order" />
       {loadError ? <Problem error={loadError} retry={() => { void vendors.refetch(); void warehouses.refetch(); void items.refetch(); }} /> : null}
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <Select
@@ -241,7 +241,7 @@ export function OrderDetail() {
   const unbilled = p.lines.some((l) => l.qtyOrdered > l.qtyBilled) && !p.bills.some((b) => b.status === "DRAFT");
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/orders", label: "Orders" }} title={p.number} subtitle={`${p.vendor?.name ?? "Vendor not set"} · to ${p.warehouse.name} · ${p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}`} action={<Axes po={p} />} />
+      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={`${p.vendor?.name ?? "Vendor not set"} · to ${p.warehouse.name} · ${p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}`} action={<Axes po={p} />} />
       {p.notes ? <Text c="dimmed">{p.notes}</Text> : null}
       <Card withBorder className="section">
         <Table.ScrollContainer minWidth={560}>

@@ -18,6 +18,7 @@ type ReceiptRow = { id: number; number: string; state: string; receivedAt: strin
 type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null };
 type OtherTx = { number: string; type: string; date: string; qty: number; lines: number; actor: string };
 type Facets = { brands: string[]; categories: string[] };
+const STOCK_TABS = ["inventory", "receipts", "shipments", "adjustments", "transfers"] as const;
 
 /** One CSV line of the Stock page's "Export CSV". */
 export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
@@ -28,7 +29,8 @@ export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
 export function Items() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = ["receipts", "shipments", "adjustments", "transfers"].includes(searchParams.get("tab") ?? "") ? searchParams.get("tab") : "inventory";
+  const requestedTab = searchParams.get("tab");
+  const tab = STOCK_TABS.find((value) => value === requestedTab) ?? "inventory";
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -59,15 +61,24 @@ export function Items() {
   return (
     <>
       <title>Stock · ProfitIndex</title>
-      <PageHeader title="Stock" subtitle="Items, receipts, adjustments and transfers." action={tab === "transfers" ? (
-        (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} to="/transfers/new">New transfer</Button> : null
-      ) : (
-        <Group gap="xs">
+      <PageHeader title="Stock" subtitle="Items, receipts, adjustments and transfers." action={{
+        inventory: <Group gap="xs">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
           <Button variant="light" onClick={() => setBundleForm("new")}>Create bundle</Button>
           <ItemCsvImport onImported={refreshItems} />
-        </Group>
-      )} />
+        </Group>,
+        receipts: <Button component={Link} to="/receive">Receive</Button>,
+        shipments: null,
+        adjustments: (
+          <Menu position="bottom-end" width={260}>
+            <Menu.Target><Button>New transaction</Button></Menu.Target>
+            <Menu.Dropdown>
+              {(Object.keys(TX_KINDS) as TxKind[]).map((k) => <Menu.Item key={k} onClick={() => setNewTx(k)}>{TX_KINDS[k].label}</Menu.Item>)}
+            </Menu.Dropdown>
+          </Menu>
+        ),
+        transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} to="/transfers/new">New transfer</Button> : null,
+      }[tab]} />
       <Tabs value={tab} onChange={(v) => setSearchParams(v && v !== "inventory" ? { tab: v } : {}, { replace: true })} keepMounted={false}>
       <Tabs.List mb="md">
         <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
@@ -145,6 +156,7 @@ export function Items() {
                 {!i.isBundle && v?.held ? <span className="fig-unit fig-warn">{v.held} awaiting bill</span> : null}
                 {!i.isBundle && v?.transferInTransit ? <span className="fig-unit">{v.transferInTransit} in transfer</span> : null}
                 {i.isBundle ? <Button className="row-action" size="sm" variant="light" onClick={(e) => { e.stopPropagation(); setShipping(i); }} aria-label={`Ship ${i.name}`}>Ship</Button> : null}
+                <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>
               </>
             ),
           };
@@ -217,14 +229,6 @@ export function Items() {
         {otherTx.error ? <Problem error={otherTx.error} retry={() => otherTx.refetch()} /> : (
         <DataTable
           id="stock-adjustments"
-          toolbar={
-            <Menu position="bottom-end" width={260}>
-              <Menu.Target><Button size="compact-md">New transaction</Button></Menu.Target>
-              <Menu.Dropdown>
-                {(Object.keys(TX_KINDS) as TxKind[]).map((k) => <Menu.Item key={k} onClick={() => setNewTx(k)}>{TX_KINDS[k].label}</Menu.Item>)}
-              </Menu.Dropdown>
-            </Menu>
-          }
           label="Stock adjustments"
           rows={otherTx.data ?? []}
           rowKey={(t) => t.number}

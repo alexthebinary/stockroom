@@ -63,7 +63,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await clerk.getByRole("button", { name: "Cal Clerk, Warehouse" }).click();
   await shot(clerk, "04-clerk-home");
   await clerk.getByRole("link", { name: "Receive a delivery" }).click();
-  await clerk.getByText("Main warehouse").click();
+  // Sample setup creates one warehouse, so Receive selects it automatically.
   await clerk.getByRole("combobox", { name: "Or pick the supplier" }).click();
   await clerk.getByRole("option", { name: "Sample Supplier Co." }).click();
   await clerk.getByRole("button", { name: "Start scanning" }).click();
@@ -134,14 +134,15 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await expect(page.getByText("Debits equal credits")).toBeVisible();
   await shot(page, "10-books-check");
   // The general journal: each transaction with its debits and credits.
-  await page.getByRole("tab", { name: "Journal entries" }).click();
+  await page.getByRole("combobox", { name: "Report", exact: true }).selectOption("journal");
   const journal = page.getByRole("table");
   await expect(journal.getByText("Vendor bill – inventory")).toBeVisible();
-  await expect(journal.getByText("Warehouse receipt").first()).toBeVisible();
+  await expect(journal.getByText("Vendor payment", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 entries shown")).toBeVisible();
   await shot(page, "10a-journal");
   await page.getByRole("combobox", { name: "Transaction type" }).click();
   await page.getByRole("option", { name: "Vendor payment" }).click();
-  await expect(page.getByText("1 entry, newest first")).toBeVisible();
+  await expect(page.getByText("1 entry shown")).toBeVisible();
   await expect(page.getByRole("row", { name: /Total shown \$1,100\.00 \$1,100\.00/ })).toBeVisible();
 
   // ── A beta tester pins a note on the page, with a screenshot ──
@@ -162,11 +163,12 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   expect(markdown).toContain("Show the trial balance as a chart too");
   expect(markdown).toContain("`/reports`");
   await page.goto("/feedback");
+  await expect(page.getByRole("tab", { name: "Needs attention (1)", selected: true })).toBeVisible();
   await expect(page.getByText("Show the trial balance as a chart too")).toBeVisible();
   await expect(page.getByAltText("Screenshot for note 1")).toBeVisible();
   await shot(page, "10c-feedback-list");
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(page.getByText(/No open feedback/)).toBeVisible();
+  await expect(page.getByText(/Every open note has a confirmed spec/)).toBeVisible();
   // The device that sent it is told, once, that it's fixed.
   await page.goto("/");
   const fixedBanner = page.getByRole("status").filter({ hasText: "Updated: 1 of your notes is fixed" });
@@ -181,8 +183,10 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await page.getByRole("option", { name: "Sample Freight Lines" }).click();
   await page.getByLabel("Amount $").fill("75.00");
   const continueFreight = page.getByRole("button", { name: "Continue" });
-  await expect(continueFreight, "no order picked yet").toBeDisabled();
-  await page.getByPlaceholder("Pick one or more purchase orders").click();
+  await continueFreight.click();
+  await expect(page.getByText("Choose the orders this freight brought in.")).toBeVisible();
+  await expect(page).toHaveURL(/\/bills\/freight\/new$/);
+  await page.getByRole("combobox", { name: "Orders this freight brought in", exact: true }).fill("PO-");
   await page.getByRole("option", { name: /^PO-/ }).first().click();
   await page.keyboard.press("Escape");
   await continueFreight.click();

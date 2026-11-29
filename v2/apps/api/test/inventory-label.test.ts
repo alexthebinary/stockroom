@@ -36,30 +36,30 @@ function renderInventory() {
   }
 }
 
-describe("feedback #21: Inventory section", () => {
-  it("sets the page title to Inventory", () => {
+describe("Stock section", () => {
+  it("sets the page title to Stock", () => {
     expect(renderInventory()).toContain("<title>Stock · ProfitIndex</title>");
   });
 
-  it("renders the Inventory section heading at the existing /items route", () => {
+  it("renders the Stock section heading at the existing /items route", () => {
     expect(renderInventory()).toMatch(/<h1\b[^>]*>Stock<\/h1>/);
   });
 
-  it("labels desktop and mobile navigation Inventory while retaining /items", () => {
+  it("labels desktop and mobile navigation Stock while retaining /items", () => {
     const html = renderInventory();
     const links = html.match(/<a\b[^>]*href="\/items"[^>]*>[\s\S]*?<\/a>/g) ?? [];
     expect(links.length).toBeGreaterThanOrEqual(2);
     for (const link of links) {
-      expect(link).toMatch(/Stock|Inventory/);
+      expect(link).toMatch(/>Stock</);
       expect(link).not.toMatch(/>Items</);
       expect(link).toContain('aria-current="page"');
     }
   });
 
-  it("uses Inventory in contextual help and help navigation without changing the path", () => {
+  it("uses Stock in contextual help and help navigation without changing the path", () => {
     expect(renderInventory()).toContain("On Stock");
-    expect(goTo("items")).toEqual({ to: "/items", label: "Inventory" });
-    expect(readWiki("items")).toMatch(/^# Inventory\n/);
+    expect(goTo("items")).toEqual({ to: "/items", label: "Stock" });
+    expect(readWiki("items")).toMatch(/^# Stock\n/);
     expect(readWiki("items")).not.toMatch(/\bItems\b/);
   });
 });

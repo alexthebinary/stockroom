@@ -2,7 +2,7 @@
 
 Explain the app and offer screen links. The assistant cannot inspect company records, count stock, post documents, or make changes.
 
-- getting-started.md — first use, choosing a job, Home, Orders and the purchase workflow.
+- getting-started.md — first use, choosing a job, Home, Purchase orders and the purchase workflow.
 - items.md — finding items, quantities, editing, adding and CSV imports.
 - receive.md — scanning a delivery, WH-IN warehouse receipts, serials and awaiting bill.
 - bills-payables.md — reviewing and posting bills, matching a bill to its order, freight, payments and overdue balances.

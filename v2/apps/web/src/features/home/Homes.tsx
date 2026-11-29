@@ -62,7 +62,7 @@ function ClerkHome() {
           {(expected.data ?? []).slice(0, 8).map((po) => (
             <RuledRow key={po.id} to={`/receive?po=${po.id}`} title={po.vendor?.name ?? "Vendor not set"} meta={`${po.number} · ${po.lines.map((l) => `${l.outstanding} × ${l.item.name}`).join(", ")}`} />
           ))}
-          {(expected.data?.length ?? 0) > 8 ? <RuledRow key="more" to="/reports" title={`and ${expected.data!.length - 8} more`} /> : null}
+          {(expected.data?.length ?? 0) > 8 ? <RuledRow key="more" to="/reports?tab=toReceive" title={`and ${expected.data!.length - 8} more`} /> : null}
         </Ruled>
       </Stack>
       <AskHelp />
@@ -115,7 +115,7 @@ function AccountingHome() {
 function AdminHome() {
   const { profile } = useProfile();
   const name = profile?.name.split(" ")[0] ?? "";
-  const reorder = useQuery({ queryKey: ["reorder-count"], queryFn: () => get<unknown[]>("/reports/reorder"), retry: false });
+  const reorder = useQuery({ queryKey: ["reorder-count"], queryFn: () => get<{ rows: unknown[] }>("/reports/reorder"), retry: false });
   const home = useHome();
   const orders = useOrders();
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => get<Setup>("/setup") });
@@ -125,13 +125,14 @@ function AdminHome() {
   const books = home.data.admin;
   const acct = home.data.accounting;
   const openOrders = (orders.data ?? []).filter((o) => o.lifecycle === "OPEN" && o.receivingStatus !== "RECEIVED").length;
+  const reorderCount = reorder.data?.rows.length ?? 0;
   // What needs a person comes first, worst first: broken books, late money, then work waiting.
   const attention = [
-    !books.booksSound ? <RuledRow key="b" to="/reports" title={<Flag>The books need a look</Flag>} meta={books.problems[0]} /> : null,
+    !books.booksSound ? <RuledRow key="b" to="/reports?tab=books" title={<Flag>The books need a look</Flag>} meta={books.problems[0]} /> : null,
     acct.overdueCents > 0 ? <RuledRow key="o" to={unpaidBills} title={<Flag>Bills are overdue</Flag>} meta="Open unpaid bills to review and record payments" aside={<span className="fig fig-warn"><Money cents={acct.overdueCents} /></span>} /> : null,
     acct.draftBills > 0 ? <RuledRow key="d" to="/bills" title={`${plural(acct.draftBills, "bill")} to review`} meta="Drafts from the dock are waiting for accounting" /> : null,
-    acct.heldUnits > 0 ? <RuledRow key="h" to="/reports" title={`${plural(acct.heldUnits, "unit")} awaiting a bill`} meta="Counted at the dock, not yet sellable" /> : null,
-    (reorder.data?.length ?? 0) > 0 ? <RuledRow key="r" to="/reports" title={`${plural(reorder.data!.length, "item")} at or under the reorder minimum`} meta="Open Reports, Purchases, Reorder" /> : null,
+    acct.heldUnits > 0 ? <RuledRow key="h" to="/reports?tab=held" title={`${plural(acct.heldUnits, "unit")} awaiting a bill`} meta="Counted at the dock, not yet sellable" /> : null,
+    reorderCount > 0 ? <RuledRow key="r" to="/reports?tab=reorder" title={`${plural(reorderCount, "item")} at or under the reorder minimum`} meta="Open the Reorder report" /> : null,
   ];
   return (
     <Stack gap="xl">
@@ -163,7 +164,7 @@ function AdminHome() {
           {books.booksSound ? (
             <section aria-labelledby="home-books">
               <h2 className="section-label" id="home-books">Books</h2>
-              <Link to="/reports" className="books-ok">
+              <Link to="/reports?tab=books" className="books-ok">
                 <IconCircleCheck size={20} color="var(--ok-fg)" aria-hidden="true" />
                 <span>
                   <b>The books are sound</b>

@@ -49,10 +49,10 @@ body { font-variant-numeric: tabular-nums; -webkit-tap-highlight-color: transpar
 .stat-value[data-signal="true"]::after { content: ""; display: inline-block; width: 9px; height: 9px; margin-left: 8px; border-radius: 50%; background: var(--signal); vertical-align: middle; }
 
 /* Phone: the bottom tab bar, thumb-sized, above the home indicator. */
-.tabbar { position: fixed; inset: auto 0 0 0; z-index: 200; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+.tabbar { position: fixed; inset: auto 0 0 0; z-index: 200; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   background: var(--surface); border-top: 1px solid var(--surface-border); padding-bottom: env(safe-area-inset-bottom); }
 .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; min-height: 56px;
-  color: var(--text-muted); text-decoration: none; font-size: 11px; }
+  color: var(--text-muted); text-decoration: none; text-align: center; text-wrap: balance; font-size: var(--text-xs); }
 .tabbar a[aria-current="page"] { color: var(--text-strong); }
 .tabbar a[aria-current="page"] svg { color: var(--ink); }
 .tabbar a[aria-current="page"]::before { content: ""; position: absolute; transform: translateY(-8px); width: 28px; height: 3px; border-radius: 2px; background: var(--signal); }
@@ -362,9 +362,6 @@ body:has([role="dialog"]) .fb-tab { display: none; }
 .back-link:hover { color: var(--text-strong); text-decoration: underline; }
 .mantine-Badge-root, .mantine-Badge-label { font-size: var(--text-xs); }
 .mantine-Table-td:last-child .chip, .mantine-Table-td .chip { white-space: nowrap; }
-
-/* Reports: one tab list, groups divided by a hairline. */
-.tab-sep { align-self: center; width: 1px; height: 20px; margin: 0 var(--space-2); background: var(--line); flex: none; }
 
 /* Sections instead of boxed cards: a hairline rule and no frame, like the datasheet rows. */
 .section.mantine-Card-root { background: transparent; border: 0; border-top: 1px solid var(--ink); border-radius: 0; padding: var(--space-4) 0; box-shadow: none; }

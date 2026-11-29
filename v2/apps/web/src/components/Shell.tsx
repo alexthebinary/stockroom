@@ -34,7 +34,7 @@ const SECTIONS: Record<string, Section> = {
   salesOrders: { to: "/sales/orders", label: "Sales Orders", icon: IconReceipt2 },
   invoices: { to: "/sales/invoices", label: "Invoices", icon: IconFileInvoice },
   salesReturns: { to: "/sales/returns", label: "Returns", icon: IconArrowBackUp },
-  orders: { to: "/orders", label: "Orders", icon: IconReceipt2 },
+  orders: { to: "/orders", label: "Purchase orders", icon: IconReceipt2 },
   bills: { to: "/bills", label: "Bills", icon: IconFileInvoice },
   items: { to: "/items", label: "Stock", icon: IconBox },
   stocktake: { to: "/stocktake", label: "Stock count", icon: IconClipboardList },
@@ -48,12 +48,12 @@ const SECTIONS: Record<string, Section> = {
 const TABS: Record<Job, (keyof typeof SECTIONS)[]> = {
   CLERK: ["home", "receive", "items", "stocktake"],
   ACCOUNTING: ["home", "bills", "reports"],
-  ADMIN: ["home", "orders", "reports", "settings"],
+  ADMIN: ["home", "orders", "bills", "reports"],
 };
 
 /** The desktop rail: everything, grouped, the job's own work first. */
 const RAIL: Record<Job, (keyof typeof SECTIONS)[]> = {
-  CLERK: ["home", "salesOrders", "invoices", "salesReturns", "orders", "receive", "items", "stocktake", "guide"],
+  CLERK: ["home", "receive", "stocktake", "items", "salesOrders", "orders"],
   ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "items", "reports", "receive", "settings", "guide", "feedback"],
   ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
 };
@@ -74,14 +74,15 @@ export function Shell({ children }: { children: ReactNode }) {
   const [stockOpened, setStockOpened] = useState(true);
   const [companiesOpen, setCompaniesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const more = RAIL[job].filter((key) => !TABS[job].includes(key));
   const sales = SALES.filter((key) => RAIL[job].includes(key));
   const salesActive = sales.some((key) => isActive(pathname, SECTIONS[key]!.to));
   const purchases = PURCHASES.filter((key) => RAIL[job].includes(key));
   const purchasesActive = purchases.some((key) => isActive(pathname, SECTIONS[key]!.to));
 
-  const sectionLink = (key: keyof typeof SECTIONS, label?: string) => {
+  const sectionLink = (key: keyof typeof SECTIONS) => {
     const s = SECTIONS[key]!;
-    return <NavLink key={key} component={RouterNavLink} to={s.to} label={label ?? s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: 8 }} />;
+    return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: 8 }} />;
   };
   const stockKeys = STOCK.filter((key) => RAIL[job].includes(key));
   const stockGrouped = stockKeys.length > 1;
@@ -148,7 +149,8 @@ export function Shell({ children }: { children: ReactNode }) {
       <AppShell.Navbar p="xs" className="no-print" aria-label="Sections">
         <AppShell.Section grow component={ScrollArea} type="auto" scrollbarSize={8} offsetScrollbars="y">
         <Stack gap={2}>
-          {RAIL[job].filter((key) => key === "home").map((key) => sectionLink(key))}
+          {job === "CLERK" ? RAIL.CLERK.map(sectionLink) : <>
+          {sectionLink("home")}
           {sales.length > 0 && (
             <NavLink label="Sales" leftSection={<IconFileInvoice size={18} />} opened={salesActive || salesOpened} onChange={setSalesOpened} style={{ borderRadius: 8 }}>
               {sales.map((key) => sectionLink(key))}
@@ -160,11 +162,12 @@ export function Shell({ children }: { children: ReactNode }) {
             </NavLink>
           )}
           {stockGrouped ? (
-            <NavLink label="Stock" leftSection={<IconBox size={18} />} opened={stockActive || stockOpened} onChange={setStockOpened} style={{ borderRadius: 8 }}>
-              {stockKeys.map((key) => sectionLink(key, key === "items" ? "Inventory" : undefined))}
+            <NavLink label="Warehouse" leftSection={<IconBox size={18} />} opened={stockActive || stockOpened} onChange={setStockOpened} style={{ borderRadius: 8 }}>
+              {stockKeys.map(sectionLink)}
             </NavLink>
           ) : null}
           {RAIL[job].filter((key) => key !== "home" && !SALES.includes(key) && !PURCHASES.includes(key) && !(stockGrouped && STOCK.includes(key))).map((key) => sectionLink(key))}
+          </>}
         </Stack>
         </AppShell.Section>
       </AppShell.Navbar>
@@ -175,9 +178,9 @@ export function Shell({ children }: { children: ReactNode }) {
         </Box>
       </AppShell.Main>
 
-      <Drawer opened={moreOpen} onClose={() => setMoreOpen(false)} position="bottom" size="min(70dvh, 460px)" title="All sections" hiddenFrom="sm" zIndex={1100} radius="lg">
+      <Drawer opened={moreOpen} onClose={() => setMoreOpen(false)} position="bottom" size="min(70dvh, 460px)" title="More sections" closeButtonProps={{ "aria-label": "Close more sections" }} hiddenFrom="sm" zIndex={1100} radius="lg">
         <Stack gap={2} pb="md">
-          {RAIL[job].filter((key) => key !== "home").map((key) => {
+          {more.map((key) => {
             const s = SECTIONS[key]!;
             return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={20} />} active={isActive(pathname, s.to)} onClick={() => setMoreOpen(false)} style={{ borderRadius: 8, minHeight: 48 }} />;
           })}
@@ -193,7 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
-        {RAIL[job].some((key) => key !== "home" && !TABS[job].includes(key)) ? (
+        {more.length > 0 ? (
           <button type="button" onClick={() => setMoreOpen(true)} aria-haspopup="dialog">
             <IconMenu2 size={24} stroke={1.75} />
             More
