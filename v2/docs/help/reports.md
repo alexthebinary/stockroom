@@ -10,4 +10,4 @@ Reorder lists items whose on hand plus units still to receive on open orders is 
 
 Inventory contains Stock value, showing on-hand quantities, held quantities, average cost, stock value, ledger value and any variance. Average cost is shared across all warehouses for each item. Units awaiting bill are held outside the valued pool. The report compares owned stock value with inventory postings in the ledger for each item. Owned stock includes billed units at the vendor, units in warehouse transfer and units shipped before invoicing.
 
-Payables has the vendor aging view (current, 1–30, 31–60, 61–90 and 90+ days late); open a bill there for payments. The assistant can navigate to Reports or Payables, but cannot read totals, diagnose a specific entry or run a report against your company records.
+Bills, Unpaid shows vendor aging. Invoices, Unpaid shows customer aging. A past-due row shows how late it is (1–30, 31–60, 61–90 or 90+ days). Open a bill or invoice to record payments. The assistant can navigate to Reports or either Unpaid tab. The assistant cannot read totals, diagnose a specific entry or run a report against your company records.

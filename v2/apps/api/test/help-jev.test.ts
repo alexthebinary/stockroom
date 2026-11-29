@@ -15,11 +15,14 @@ describe("instant help cards", () => {
       if (card.screen) expect(Object.keys(SCREENS)).toContain(card.screen);
     }
   });
-  it("returns the chosen card's answer and screen link", async () => {
-    const jev = createJevHelp("k", answering("pay_bill", 0.95));
-    const result = await jev("how do I pay a bill", "/");
-    expect(result?.reply).toBe(HELP_CARDS.find((c) => c.id === "pay_bill")!.answer);
-    expect(result?.navigate?.to).toBe("/payables");
+  it.each([
+    ["pay_bill", "how do I pay a bill", "/bills?tab=unpaid"],
+    ["receivables_aging", "where are overdue customer invoices", "/sales/invoices?tab=unpaid"],
+  ])("links the %s card to its unpaid tab", async (id, question, destination) => {
+    const jev = createJevHelp("k", answering(id, 0.95));
+    const result = await jev(question, "/");
+    expect(result?.reply).toBe(HELP_CARDS.find((c) => c.id === id)!.answer);
+    expect(result?.navigate?.to).toBe(destination);
     expect(result?.unanswered).toBe(false);
   });
   it("falls through on none, low confidence, an unknown card, an HTTP error and a network failure", async () => {
