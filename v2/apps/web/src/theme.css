@@ -472,7 +472,7 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 }
 .page-segments .mantine-SegmentedControl-root { background: var(--surface-sunken); }
 .page-segments[data-scroll] .mantine-SegmentedControl-root { min-width: max-content; }
-.page-segments .mantine-SegmentedControl-label { padding-inline: var(--space-2); }
+.page-segments .mantine-SegmentedControl-label { width: 100%; padding-inline: var(--space-2); }
 
 
 #shell-page-title:empty { display: none; }
