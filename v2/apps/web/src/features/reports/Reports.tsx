@@ -187,7 +187,7 @@ function ExportCsvButton({ filename, header, rows }: { filename: string; header:
       leftSection={<IconDownload size={16} aria-hidden="true" />}
       onClick={() => downloadCsv(filename, toCsv(header, rows))}
     >
-      Export CSV
+      Export to CSV file
     </Button>
   );
 }
@@ -367,7 +367,7 @@ function BooksCheck() {
 }
 
 function TrialBalance() {
-  const wide = useMediaQuery("(min-width: 900px)") ?? true;
+  const wide = useMediaQuery("(min-width: 900px)", true);
   const tb = useQuery({ queryKey: ["tb"], queryFn: () => get<Tb>("/reports/trial-balance") });
   if (tb.error) return <Problem error={tb.error} retry={() => tb.refetch()} />;
   if (!tb.data) return <Loading />;
@@ -492,7 +492,7 @@ const INVENTORY_PART: Record<string, string> = { inventoryOnHand: "on hand", inv
 
 /** The general journal: every entry, newest first, each with its debits and credits. */
 function Journal() {
-  const wide = useMediaQuery("(min-width: 900px)") ?? true;
+  const wide = useMediaQuery("(min-width: 900px)", true);
   const filters = useReportFilters("journal", { event: "", q: "", from: "", to: "" });
   const { event, q, from, to } = filters.values;
   const validRange = !from || !to || from <= to;
@@ -738,6 +738,7 @@ function Journal() {
 }
 
 function InventoryMovementReport() {
+  const wide = useMediaQuery("(min-width: 900px)", true);
   const [defaultRange] = useState(() => periodDates("30d"));
   const filters = useReportFilters("movement", { ...defaultRange, q: "", brand: "", category: "", type: "" });
   const range = { from: filters.values.from, to: filters.values.to };
@@ -762,6 +763,13 @@ function InventoryMovementReport() {
   const totalIn = rows.reduce((sum, r) => sum + r.inboundQty, 0);
   const totalOut = rows.reduce((sum, r) => sum + r.outboundQty, 0);
   const matchedPeriod = matchingPeriod(range.from, range.to);
+  const phoneGroups = new Map<string, { label: string; rows: InventoryMovement["rows"] }>();
+  for (const row of rows) {
+    const key = row.sku || String(row.itemId);
+    const group = phoneGroups.get(key);
+    if (group) group.rows.push(row);
+    else phoneGroups.set(key, { label: row.sku ? `${row.sku} · ${row.name}` : row.name, rows: [row] });
+  }
 
   return (
     <Stack gap="md">
@@ -829,52 +837,100 @@ function InventoryMovementReport() {
           action={<ExportCsvButton filename="inventory-movement.csv" {...movementCsv(rows)} />}
           className="pi-bills-list"
         >
-          <DataTable
-            id="inventory-movement"
-            label="Inventory movement"
-            rows={rows}
-            rowKey={(row) => row.id}
-            empty={filters.active ? "Nothing matches these filters." : "No inventory movements in this date range."}
-            columns={[
-              { key: "date", label: "Date", width: 108, render: (row) => row.transactionDate.slice(0, 10) },
-              { key: "type", label: "Type", width: 150, render: (row) => row.type },
-              {
-                key: "transaction",
-                label: "Transaction",
-                width: 112,
-                render: (row) =>
-                  row.transactionUrl ? (
-                    <Link className="row-link" to={row.transactionUrl} target="_blank" rel="noopener noreferrer">
-                      {row.transaction}
-                    </Link>
-                  ) : (
-                    row.transaction
-                  ),
-              },
-              { key: "sku", label: "SKU", width: 126, mono: true, render: (row) => row.sku },
-              { key: "name", label: "Item", primary: true, minWidth: 130, render: (row) => row.name },
-              { key: "brand", label: "Brand", width: 90, render: (row) => row.brand ?? "—" },
-              { key: "category", label: "Category", width: 96, render: (row) => row.category ?? "—" },
-              { key: "inbound", label: "In", width: 64, align: "right", render: (row) => row.inboundQty },
-              { key: "outbound", label: "Out", width: 64, align: "right", render: (row) => row.outboundQty },
-              { key: "balance", label: "Balance", width: 82, align: "right", strong: true, render: (row) => row.endingBalance },
-            ]}
-            phoneGroup={(row) => ({ key: row.sku || String(row.itemId), label: row.sku ? `${row.sku} · ${row.name}` : row.name })}
-            phone={(row) => ({
-              title: row.type,
-              meta: `${row.transactionDate.slice(0, 10)} · ${row.transaction}`,
-              aside: (
-                <>
-                  <Text fw={600} size="sm" c={row.inboundQty > 0 ? "var(--ok-fg)" : "var(--warn-fg)"}>
-                    {row.inboundQty > 0 ? `+${row.inboundQty}` : `-${row.outboundQty}`}
+          {rows.length === 0 ? (
+            <Ruled label="Inventory movement" empty={filters.active ? "Nothing matches these filters." : "No inventory movements in this date range."} />
+          ) : wide ? (
+            <div className="data-table-scroll" data-variant="card">
+              <table className="data-table" style={{ minWidth: 1022 }}>
+                <caption className="visually-hidden">Inventory movement</caption>
+                <colgroup>
+                  <col style={{ width: 108 }} />
+                  <col style={{ width: 150 }} />
+                  <col style={{ width: 112 }} />
+                  <col style={{ width: 126 }} />
+                  <col />
+                  <col style={{ width: 90 }} />
+                  <col style={{ width: 96 }} />
+                  <col style={{ width: 64 }} />
+                  <col style={{ width: 64 }} />
+                  <col style={{ width: 82 }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Transaction</th>
+                    <th scope="col">SKU</th>
+                    <th scope="col">Item</th>
+                    <th scope="col">Brand</th>
+                    <th scope="col">Category</th>
+                    <th scope="col" className="num">
+                      In
+                    </th>
+                    <th scope="col" className="num">
+                      Out
+                    </th>
+                    <th scope="col" className="num">
+                      Balance
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.transactionDate.slice(0, 10)}</td>
+                      <td>{row.type}</td>
+                      <td>
+                        {row.transactionUrl ? (
+                          <a href={row.transactionUrl} target="_blank" rel="noopener noreferrer">
+                            {row.transaction}
+                          </a>
+                        ) : (
+                          row.transaction
+                        )}
+                      </td>
+                      <td className="mono">{row.sku}</td>
+                      <td className="name">{row.name}</td>
+                      <td>{row.brand ?? "—"}</td>
+                      <td>{row.category ?? "—"}</td>
+                      <td className="num">{row.inboundQty}</td>
+                      <td className="num">{row.outboundQty}</td>
+                      <td className="num strong">{row.endingBalance}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="phone-inset-groups" role="group" aria-label="Inventory movement">
+              {[...phoneGroups].map(([key, group]) => (
+                <section key={key} className="phone-inset">
+                  <Text fw={600} size="sm" className="phone-group-title">
+                    {group.label}
                   </Text>
-                  <Text size="xs" c="dimmed">
-                    Bal {row.endingBalance}
-                  </Text>
-                </>
-              ),
-            })}
-          />
+                  <Ruled label={group.label}>
+                    {group.rows.map((row) => (
+                      <RuledRow
+                        key={row.id}
+                        title={row.type}
+                        meta={`${row.transactionDate.slice(0, 10)} · ${row.transaction}`}
+                        aside={
+                          <>
+                            <Text fw={600} size="sm" c={row.inboundQty > 0 ? "var(--ok-fg)" : "var(--warn-fg)"}>
+                              {row.inboundQty > 0 ? `+${row.inboundQty}` : `-${row.outboundQty}`}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              Bal {row.endingBalance}
+                            </Text>
+                          </>
+                        }
+                      />
+                    ))}
+                  </Ruled>
+                </section>
+              ))}
+            </div>
+          )}
         </Card>
       )}
     </Stack>
@@ -897,7 +953,7 @@ function valueSegments(entries: { label: string; value: number }[]): Segment[] {
 }
 
 function BundlesReport() {
-  const wide = useMediaQuery("(min-width: 900px)") ?? true;
+  const wide = useMediaQuery("(min-width: 900px)", true);
   const filters = useReportFilters("bundles", { q: "", hideZero: "" });
   const v = useQuery({ queryKey: ["bundles-report"], queryFn: () => get<BundleReport>("/reports/bundles") });
   if (v.error) return <Problem error={v.error} retry={() => v.refetch()} />;
@@ -1037,7 +1093,7 @@ function BundlesReport() {
 }
 
 function StockValue() {
-  const wide = useMediaQuery("(min-width: 900px)") ?? true;
+  const wide = useMediaQuery("(min-width: 900px)", true);
   const filters = useReportFilters("stock", { q: "", hideZero: "" });
   const v = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
   if (v.error) return <Problem error={v.error} retry={() => v.refetch()} />;
