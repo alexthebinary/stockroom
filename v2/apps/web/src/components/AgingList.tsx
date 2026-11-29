@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Group, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { DataTable, type Column } from "./DataTable";
+import { StatusPill } from "./StatusPill";
 import { formatDate, Money, Stat, usd } from "./ui";
 
 export type AgingParty = { id: number; name: string };
@@ -22,7 +23,7 @@ export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "b
   );
 }
 
-export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]; kind: "bill" | "invoice"; phoneActions?: (entry: AgingEntry) => ReactNode }) {
+export function AgingList({ groups, kind, phoneActions, status }: { groups: AgingGroup[]; kind: "bill" | "invoice"; phoneActions?: (entry: AgingEntry) => ReactNode; status?: (entry: AgingEntry) => string }) {
   const bills = kind === "bill";
   const document = bills ? "Bill" : "Invoice";
   const due = (entry: AgingEntry) => {
@@ -34,6 +35,7 @@ export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]
     { key: "number", label: document, primary: true, strong: true, width: 130, render: (entry) => entry.number },
     ...(bills ? [{ key: "vendor-invoice", label: "Vendor invoice", render: (entry: AgingEntry) => entry.vendorInvoiceNumber ?? "—" }] : []),
     { key: "due", label: "Due", render: due },
+    ...(status ? [{ key: "status", label: "Status", width: 110, render: status }] : []),
     { key: "open", label: "Open", strong: true, align: "right", width: 120, render: (entry) => <Money cents={entry.openCents} /> },
   ];
   return (
@@ -56,7 +58,7 @@ export function AgingList({ groups, kind, phoneActions }: { groups: AgingGroup[]
             phone={(entry) => ({
               title: entry.number,
               meta: <>{entry.vendorInvoiceNumber ? `Invoice ${entry.vendorInvoiceNumber} · ` : ""}{bills || entry.openCents > 0 ? "Due " : ""}{due(entry)}</>,
-              aside: <Money cents={entry.openCents} strong />,
+              aside: <><Money cents={entry.openCents} strong />{status ? <StatusPill status={status(entry)} /> : null}</>,
             })}
           />
         </Stack>

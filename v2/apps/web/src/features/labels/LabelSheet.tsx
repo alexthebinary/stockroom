@@ -1,4 +1,4 @@
-import { Button, Group, NumberInput, Stack, Text } from "@mantine/core";
+import { Button, Group, NumberInput, Select, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -31,8 +31,9 @@ function Code({ text }: { text: string }) {
 
 /** Item labels: SKU, name and a Code 128 barcode (the item's first barcode, or its SKU). Prints on its own. */
 export function LabelSheet() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const ids = (params.get("items") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const choosing = params.get("choose") === "1" || ids.length === 0;
   const [copies, setCopies] = useState<number | string>(1);
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   if (items.error) return <Problem error={items.error} retry={() => items.refetch()} />;
@@ -43,10 +44,22 @@ export function LabelSheet() {
     <Stack gap="md">
       <div className="no-print">
         <PageHeader title="Labels" subtitle={chosen.length ? `${chosen.length} item${chosen.length === 1 ? "" : "s"}, ${chosen.length * n} label${chosen.length * n === 1 ? "" : "s"}` : undefined} />
-        <Group>
-          <NumberInput label="Copies of each" hideControls min={1} max={50} value={copies} onChange={setCopies} w={140} />
-          <Button mt={24} onClick={() => window.print()} disabled={chosen.length === 0}>Print</Button>
-        </Group>
+        <Stack align="flex-start">
+          {choosing ? <Select searchable label="Item" placeholder="Search by name or SKU"
+            data={items.data.map(({ id, sku, name }) => ({ value: String(id), label: `${sku} · ${name}` }))}
+            value={chosen[0] ? String(chosen[0].id) : null}
+            onChange={(id) => {
+              const next = new URLSearchParams(params);
+              next.set("choose", "1");
+              if (id) next.set("items", id);
+              else next.delete("items");
+              setParams(next, { replace: true });
+            }} /> : null}
+          <Group>
+            <NumberInput label="Copies of each" hideControls min={1} max={50} value={copies} onChange={setCopies} w={140} />
+            <Button mt={24} onClick={() => window.print()} disabled={chosen.length === 0}>Print</Button>
+          </Group>
+        </Stack>
       </div>
       <div className="label-sheet">
         {chosen.flatMap((i) => Array.from({ length: n }, (_, k) => (

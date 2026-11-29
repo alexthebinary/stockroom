@@ -14,6 +14,10 @@ export type HelpCard = {
 };
 
 export const HELP_CARDS: HelpCard[] = [
+  { id: "admin_home", when: "What net position means, how to compare money in and out by period, or how to use the Admin Home dashboard.",
+    answer: "On Admin Home, Net position is receivables less payables. Choose a period on Money in vs out to update the chart and comparisons. Work waiting links to draft bills, unknown items and units awaiting a bill.", screen: "home" },
+  { id: "clerk_home", when: "How to find the Clerk Home quick actions or work waiting.",
+    answer: "On Clerk Home, Quick actions opens Receive, Stock count, Print label and Returns. Print label opens an item picker and a printable preview. Work waiting shows deliveries in progress and orders the dock expects.", screen: "home" },
   { id: "purchase_flow", when: "How the buying process works: purchase order, vendor bill, warehouse receipt, and what order things happen in.",
     answer: "The flow is purchase order, then vendor bill, then warehouse receipt. An order commits to buy and posts no money. The bill posts the cost. The receipt records the boxes arriving.", screen: "guide" },
   { id: "new_order", when: "How to create or place a new purchase order.",
@@ -67,7 +71,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "pay_bill", when: "How to pay a vendor bill or record a full or partial payment.",
     answer: "On Bills, choose Unpaid and open the bill number. Tap Record payment and enter Amount, Method and Date. The bill's Open figure is the total less paid and credited.", screen: "bills_unpaid" },
   { id: "overdue_payables", when: "Where to find payables: what we owe, past due, due dates and vendors.",
-    answer: "Unpaid on Bills lists posted, unsettled bills grouped by vendor and due date. Bills opens on To review when drafts are waiting, otherwise on Unpaid. We owe, Past due and Vendors stay above all tabs. Open a bill number to record a payment.", screen: "bills_unpaid" },
+    answer: "Unpaid on Bills lists posted, unsettled bills grouped by vendor and due date. Bills opens on To review when drafts are waiting, otherwise on Unpaid. We owe, Past due and Vendors stay above all tabs. View on the past-due notice filters Unpaid to overdue bills. Show all unpaid clears that filter. Open a bill number to record a payment.", screen: "bills_unpaid" },
   { id: "void_bill", when: "How to void or undo a posted bill, and why a bill can't be voided.",
     answer: "On a posted bill choose Void and hold to confirm. It reverses the entry and moves the stock back to awaiting bill with a new draft. Paid, credited or already-used stock blocks it. Use a vendor credit instead.", screen: "bills" },
   { id: "vendor_credit", when: "How to return units to a vendor or record a vendor credit or price discount.",
