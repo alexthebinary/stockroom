@@ -19,6 +19,7 @@ export function movementType(m: { register: string; counterType: string; qtyDelt
   if (m.counterType === "SALES_ORDER") return "Sales shipment";
   if (m.counterType === "SALES_RETURN") return m.qtyDelta > 0 ? "Sales return" : "Sales return void";
   if (m.counterType === "CUSTOMER_INVOICE") return m.qtyDelta < 0 ? "Sales invoice" : "Sales invoice void";
+  if (m.counterType === "TRANSFER") return m.qtyDelta < 0 ? "Transfer out" : "Transfer in";
   if (m.register === "WH_OUT") return "Bundle shipped";
   return m.qtyDelta < 0 ? "Inventory adjustment – loss" : "Inventory adjustment – gain";
 }
@@ -61,7 +62,7 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
         transactionDate: movement.createdAt,
         type: movementType(movement),
         transaction: movement.docNumber,
-        transactionUrl: urls.get(movement.docNumber) ?? null,
+        transactionUrl: movement.counterType === "TRANSFER" ? `/transfers/${movement.counterId}` : urls.get(movement.docNumber) ?? null,
         sku: item?.sku ?? "",
         name: item?.name ?? "Unknown item",
         brand: item?.brand ?? null,
@@ -91,7 +92,7 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
 
   /** Owned stock value item by item, against the inventory postings in the ledger. */
   app.get("/api/reports/valuation", async () => {
-    const [items, balances, pools, inbound, legacyOutbound, vendorHeld, gl] = await db.$transaction(async (tx) => {
+    const [items, balances, pools, inbound, legacyOutbound, systemStock, gl] = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       return Promise.all([
         tx.item.findMany({ orderBy: { sku: "asc" } }),
@@ -103,7 +104,7 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
           where: { salesOrder: { OR: [{ billAndHold: false }, { billAndHold: null }] } },
           _sum: { shippedValueCents: true, cogsCents: true },
         }),
-        tx.systemStockBalance.groupBy({ by: ["itemId"], where: { kind: "VENDOR_HELD" }, _sum: { qty: true } }),
+        tx.systemStockBalance.groupBy({ by: ["itemId", "kind"], where: { kind: { in: ["VENDOR_HELD", "TRANSFER_IN_TRANSIT"] } }, _sum: { qty: true } }),
         tx.journalLine.groupBy({
           by: ["itemId", "side"],
           where: { OR: [{ role: { in: [...INVENTORY_ROLES] } }, { account: { code: DEFAULT_ROLE_ACCOUNTS.inventoryOnHand } }] },
@@ -127,14 +128,15 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
           category: item.category,
           onHand: balance?._sum.onHand ?? 0,
           held: balance?._sum.held ?? 0,
-          vendorHeld: vendorHeld.find((row) => row.itemId === item.id)?._sum.qty ?? 0,
+          vendorHeld: systemStock.find((row) => row.itemId === item.id && row.kind === "VENDOR_HELD")?._sum.qty ?? 0,
+          transferInTransit: systemStock.find((row) => row.itemId === item.id && row.kind === "TRANSFER_IN_TRANSIT")?._sum.qty ?? 0,
           valueCents,
           averageCents: pool && pool.qty > 0 ? pool.valueCents / pool.qty : 0,
           glCents,
           varianceCents: glCents - valueCents,
         };
       })
-      .filter((r) => r.onHand || r.held || r.vendorHeld || r.valueCents || r.glCents);
+      .filter((r) => r.onHand || r.held || r.vendorHeld || r.transferInTransit || r.valueCents || r.glCents);
     return { rows, totalValueCents: rows.reduce((s, r) => s + r.valueCents, 0), totalGlCents: rows.reduce((s, r) => s + r.glCents, 0) };
   });
 

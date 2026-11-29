@@ -14,6 +14,7 @@ const FORMATS = {
   JE: (n: number) => `JE-${String(n).padStart(6, "0")}`,
   PAY: (n: number) => `PAY-${String(n).padStart(5, "0")}`,
   VC: (n: number) => `VC-${String(n).padStart(5, "0")}`,
+  TR: (n: number) => `TR-${String(n).padStart(5, "0")}`,
 } as const;
 
 export type DocumentKind = keyof typeof FORMATS;

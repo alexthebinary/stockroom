@@ -63,6 +63,7 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   const pools = await db.costPool.findMany();
   const balances = await db.stockBalance.findMany();
   const custody = await db.systemStockBalance.findMany({ where: { kind: "CUSTODIAL" } });
+  const transferTransit = await db.systemStockBalance.groupBy({ by: ["itemId"], where: { kind: "TRANSFER_IN_TRANSIT" }, _sum: { qty: true } });
   const itemIds = new Set([...glByItem.keys(), ...pools.map((p) => p.itemId)]);
   for (const itemId of itemIds) {
     const gl = glByItem.get(itemId) ?? 0;
@@ -70,7 +71,8 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     if (gl !== (pool?.valueCents ?? 0)) problems.push(`Item ${itemId}: inventory on hand is ${gl} but its stock is valued at ${pool?.valueCents ?? 0}`);
     const onHand = balances.filter((b) => b.itemId === itemId).reduce((s, b) => s + b.onHand, 0);
     const awaitingInvoice = custody.filter((balance) => balance.itemId === itemId).reduce((sum, balance) => sum + balance.uncostedQty, 0);
-    if (onHand + awaitingInvoice !== (pool?.qty ?? 0)) problems.push(`Item ${itemId}: ${onHand} on hand and ${awaitingInvoice} shipped before invoicing but ${pool?.qty ?? 0} units are costed`);
+    const inTransfer = transferTransit.find((balance) => balance.itemId === itemId)?._sum.qty ?? 0;
+    if (onHand + awaitingInvoice + inTransfer !== (pool?.qty ?? 0)) problems.push(`Item ${itemId}: ${onHand} on hand, ${awaitingInvoice} shipped before invoicing, and ${inTransfer} in warehouse transfer but ${pool?.qty ?? 0} units are costed`);
   }
 
   // 3. Inventory in transit equals what bills charged and has not landed, PO line by PO line.

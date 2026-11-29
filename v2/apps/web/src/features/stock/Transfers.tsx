@@ -1,0 +1,235 @@
+import { ActionIcon, Alert, Button, Checkbox, Group, MultiSelect, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { IconTrash } from "@tabler/icons-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { State } from "@pi/domain";
+import { useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { DataTable } from "../../components/DataTable";
+import { useBlurErrors } from "../../components/form";
+import { formatDate, Loading, PageHeader, Problem, StatusBadge } from "../../components/ui";
+import { get, post } from "../../lib/api";
+import { toInputDate } from "../../lib/dates";
+import type { Warehouse } from "../../lib/types";
+
+const stockTransfers = "/items?tab=transfers";
+const transferStatus = State.inventoryTransfer;
+const transferLink = (id: number) => `/transfers/${id}`;
+const itemLabel = (item: { name: string; sku: string }) => `${item.name} · ${item.sku}`;
+const warehouseLabel = (warehouse: Pick<Warehouse, "name" | "code">) => `${warehouse.name} (${warehouse.code})`;
+
+type Transfer = {
+  id: number; number: string; status: string; date: string; notes: string | null; createdBy: string;
+  fromWarehouse: Pick<Warehouse, "name" | "code">;
+  toWarehouse: Pick<Warehouse, "name" | "code">;
+  shippedAt: string | null; receivedAt: string | null;
+};
+type TransferListRow = Transfer & { units: number };
+type TransferDetail = Transfer & { lines: { id: number; item: { sku: string; name: string }; qty: number; serials: string[] }[] };
+type AvailableItem = { id: number; name: string; sku: string; available: number; trackingMode: string; serials: string[] };
+type FormLine = { key: number; itemId: string | null; qty: number | string; serials: string[] };
+const newLine = (key: number): FormLine => ({ key, itemId: null, qty: 1, serials: [] });
+
+function TransferBadge({ status }: { status: string }) {
+  return status === transferStatus.SHIPPED
+    ? <StatusBadge status="OPEN" label="Shipped · in transit" />
+    : <StatusBadge status={status} />;
+}
+
+export function TransferList() {
+  const list = useQuery({ queryKey: ["transfers"], queryFn: () => get<TransferListRow[]>("/transfers") });
+  if (list.error) return <Problem error={list.error} retry={() => list.refetch()} />;
+  return (
+    <DataTable
+      id="stock-transfers"
+      label="Transfers"
+      rows={list.data ?? []}
+      rowKey={(row) => row.id}
+      empty={list.data ? "No transfers yet." : <Loading />}
+      to={(row) => transferLink(row.id)}
+      columns={[
+        { key: "number", label: "Transfer", primary: true, strong: true, render: (row) => row.number },
+        { key: "date", label: "Date", render: (row) => formatDate(row.date) },
+        { key: "from", label: "From", render: (row) => warehouseLabel(row.fromWarehouse) },
+        { key: "to", label: "To", render: (row) => warehouseLabel(row.toWarehouse) },
+        { key: "units", label: "Units", align: "right", render: (row) => row.units },
+        { key: "status", label: "Status", render: (row) => <TransferBadge status={row.status} /> },
+      ]}
+      phone={(row) => ({
+        title: row.number,
+        meta: `${row.fromWarehouse.code} → ${row.toWarehouse.code} · ${formatDate(row.date)} · ${row.units} units`,
+        aside: <TransferBadge status={row.status} />,
+      })}
+    />
+  );
+}
+
+function useTransferRefresh() {
+  const queries = useQueryClient();
+  return (changeStock: boolean) => Promise.all(
+    (changeStock ? ["transfers", "transfer-stock", "valuation", "items", "inventory-movement", "books"] : ["transfers"])
+      .map((key) => queries.invalidateQueries({ queryKey: [key] })),
+  );
+}
+
+export function NewTransfer() {
+  const navigate = useNavigate();
+  const refresh = useTransferRefresh();
+  const form = useBlurErrors();
+  const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
+  const [from, setFrom] = useState<string | null>(null);
+  const [to, setTo] = useState<string | null>(null);
+  const [date, setDate] = useState(() => toInputDate(new Date()));
+  const [notes, setNotes] = useState("");
+  const [receiveNow, setReceiveNow] = useState(false);
+  const [lines, setLines] = useState<FormLine[]>([newLine(0)]);
+  const nextKey = useRef(1);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const stock = useQuery({
+    queryKey: ["transfer-stock", from],
+    queryFn: () => get<AvailableItem[]>(`/transfers/available/${from}`),
+    enabled: from !== null,
+  });
+
+  const fromError = from ? null : "Choose the source warehouse.";
+  const toError = !to ? "Choose the destination warehouse." : to === from ? "Choose a different destination warehouse." : null;
+  const dateError = date ? null : "Enter the transfer date.";
+  const checkedLines = lines.map((line) => {
+    const item = stock.data?.find((entry) => String(entry.id) === line.itemId);
+    const duplicate = line.itemId && lines.some((other) => other.key !== line.key && other.itemId === line.itemId);
+    const itemError = duplicate ? "Use one line per item." : item ? null : "Choose an item available at the source.";
+    const qty = Number(line.qty);
+    const qtyError = !Number.isInteger(qty) || qty <= 0 ? "Enter a positive whole quantity."
+      : item && qty > item.available ? `Enter ${item.available} or less.` : null;
+    const serialError = item?.trackingMode === "SERIAL" && qty > 0 && !qtyError
+      && (line.serials.length !== qty || line.serials.some((serial) => !item.serials.includes(serial)))
+      ? `Select ${qty} serial number(s) from the source warehouse.` : null;
+    return { ...line, item, itemError, qtyError, serialError };
+  });
+  const updateLine = (key: number, values: Partial<FormLine>) =>
+    setLines((current) => current.map((line) => line.key === key ? { ...line, ...values } : line));
+  const save = async () => {
+    if (saving || !form.submit(!fromError && !toError && !dateError && checkedLines.every((line) => !line.itemError && !line.qtyError && !line.serialError))) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      const saved = await post<TransferDetail>("/transfers", {
+        fromWarehouseId: Number(from), toWarehouseId: Number(to), date, notes, receiveNow,
+        lines: lines.map((line) => ({ itemId: Number(line.itemId), qty: Number(line.qty), serials: line.serials })),
+      });
+      await refresh(receiveNow);
+      navigate(transferLink(saved.id));
+    } catch (error) {
+      setSaveError((error as Error).message);
+      await stock.refetch();
+    } finally {
+      setSaving(false);
+    }
+  };
+  const warehouseOptions = warehouses.data?.map((warehouse) => ({ value: String(warehouse.id), label: warehouseLabel(warehouse) })) ?? [];
+  return (
+    <Stack gap="lg">
+      <title>New transfer · ProfitIndex</title>
+      <PageHeader back={{ to: stockTransfers, label: "Stock" }} title="New transfer" />
+      {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
+      {warehouses.data && warehouses.data.length < 2 ? <Alert>Add a second active warehouse in Settings to transfer stock.</Alert> : null}
+      <form onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
+        <Stack gap="md">
+          <SimpleGrid cols={{ base: 1, sm: 2 }}>
+            <Select label="From warehouse" required data={warehouseOptions} value={from}
+              onChange={(value) => { setFrom(value); setLines((current) => current.map((line) => ({ ...line, serials: [] }))); }}
+              onBlur={form.blur("from")} error={form.show("from", fromError)} />
+            <Select label="To warehouse" required data={warehouseOptions} value={to} onChange={setTo}
+              onBlur={form.blur("to")} error={form.show("to", toError)} />
+            <TextInput label="Date" type="date" required value={date} onChange={(event) => setDate(event.currentTarget.value)}
+              onBlur={form.blur("date")} error={form.show("date", dateError)} />
+          </SimpleGrid>
+          {stock.error ? <Problem error={stock.error} retry={() => stock.refetch()} /> : null}
+          {stock.data?.length === 0 ? <Alert>The source warehouse has no available stock to transfer.</Alert> : null}
+          {checkedLines.map((line, index) => (
+            <Stack key={line.key} gap="xs">
+              <Group align="flex-start" wrap="nowrap">
+                <Select flex={2} label={`Item ${index + 1}`} searchable required
+                  placeholder={from ? "Select an item" : "Choose a source first"}
+                  data={stock.data?.map((item) => ({ value: String(item.id), label: itemLabel(item) })) ?? []}
+                  value={line.itemId} onChange={(itemId) => updateLine(line.key, { itemId, serials: [] })}
+                  onBlur={form.blur(`item-${line.key}`)} error={form.show(`item-${line.key}`, line.itemError)} />
+                <NumberInput flex={1} label={`Quantity ${index + 1}`} required hideControls allowDecimal={false} allowNegative={false}
+                  description={line.item ? `${line.item.available} available` : undefined}
+                  value={line.qty} onChange={(qty) => updateLine(line.key, { qty })}
+                  onBlur={form.blur(`qty-${line.key}`)} error={form.show(`qty-${line.key}`, line.qtyError)} />
+                {lines.length > 1 ? <ActionIcon mt="lg" variant="subtle" aria-label={`Remove line ${index + 1}`}
+                  onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}><IconTrash /></ActionIcon> : null}
+              </Group>
+              {line.item?.trackingMode === "SERIAL" ? <MultiSelect label={`Serial numbers for ${line.item.sku}`} searchable required
+                data={line.item.serials} value={line.serials} onChange={(serials) => updateLine(line.key, { serials })}
+                onBlur={form.blur(`serials-${line.key}`)} error={form.show(`serials-${line.key}`, line.serialError)} /> : null}
+            </Stack>
+          ))}
+          <Group><Button variant="light" onClick={() => { const line = newLine(nextKey.current++); setLines((current) => [...current, line]); }}>Add line</Button></Group>
+          <Textarea label="Notes" value={notes} maxLength={2000} onChange={(event) => setNotes(event.currentTarget.value)} />
+          <Checkbox label="Receive now" description="Move stock directly to the destination when you post." checked={receiveNow}
+            onChange={(event) => setReceiveNow(event.currentTarget.checked)} />
+          {saveError ? <Alert color="orange" title="Transfer was not saved">{saveError}</Alert> : null}
+          <Group><Button type="submit" loading={saving}>{receiveNow ? "Post transfer" : "Save draft"}</Button></Group>
+        </Stack>
+      </form>
+    </Stack>
+  );
+}
+
+export function TransferDocument() {
+  const { id } = useParams();
+  const queries = useQueryClient();
+  const refresh = useTransferRefresh();
+  const [working, setWorking] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
+  const queryKey = ["transfer", id];
+  const query = useQuery({ queryKey, queryFn: () => get<TransferDetail>(`/transfers/${id}`) });
+  if (query.error) return <Problem error={query.error} retry={() => query.refetch()} />;
+  if (!query.data) return <Loading />;
+  const transfer = query.data;
+  const move = async (action: "ship" | "receive" | "cancel") => {
+    if (working) return;
+    setWorking(action);
+    setActionError("");
+    try {
+      queries.setQueryData(queryKey, await post<TransferDetail>(`/transfers/${id}/${action}`, {}));
+      await refresh(action !== "cancel");
+    } catch (error) {
+      setActionError((error as Error).message);
+    } finally {
+      setWorking(null);
+    }
+  };
+  return (
+    <Stack gap="lg">
+      <title>{transfer.number} · ProfitIndex</title>
+      <PageHeader back={{ to: stockTransfers, label: "Stock" }} title={transfer.number}
+        subtitle={`${formatDate(transfer.date)} · Created by ${transfer.createdBy}`} action={<TransferBadge status={transfer.status} />} />
+      <Group gap="xl" align="flex-start">
+        <div><div className="stat-label">From</div><Text fw={600}>{warehouseLabel(transfer.fromWarehouse)}</Text></div>
+        <div><div className="stat-label">To</div><Text fw={600}>{warehouseLabel(transfer.toWarehouse)}</Text></div>
+        {transfer.shippedAt ? <div><div className="stat-label">Shipped</div><Text>{formatDate(transfer.shippedAt)}</Text></div> : null}
+        {transfer.receivedAt ? <div><div className="stat-label">Received</div><Text>{formatDate(transfer.receivedAt)}</Text></div> : null}
+      </Group>
+      {transfer.notes ? <Text>{transfer.notes}</Text> : null}
+      <Table>
+        <Table.Thead><Table.Tr><Table.Th>Item</Table.Th><Table.Th ta="right">Quantity</Table.Th><Table.Th>Serial numbers</Table.Th></Table.Tr></Table.Thead>
+        <Table.Tbody>
+          {transfer.lines.map((line) => (
+            <Table.Tr key={line.id}><Table.Td>{itemLabel(line.item)}</Table.Td><Table.Td ta="right">{line.qty}</Table.Td><Table.Td>{line.serials.join(", ") || "—"}</Table.Td></Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {actionError ? <Alert color="orange" title="Transfer was not changed">{actionError}</Alert> : null}
+      {transfer.status === transferStatus.DRAFT ? (
+        <Group>
+          <Button loading={working === "ship"} disabled={working !== null && working !== "ship"} onClick={() => void move("ship")}>Ship</Button>
+          <Button variant="default" loading={working === "cancel"} disabled={working !== null && working !== "cancel"} onClick={() => void move("cancel")}>Cancel draft</Button>
+        </Group>
+      ) : null}
+      {transfer.status === transferStatus.SHIPPED ? <Group><Button loading={working === "receive"} onClick={() => void move("receive")}>Receive</Button></Group> : null}
+    </Stack>
+  );
+}

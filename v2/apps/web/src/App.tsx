@@ -20,6 +20,7 @@ import { Stocktake } from "./features/stocktake/Stocktake";
 import { LabelSheet } from "./features/labels/LabelSheet";
 import { Items } from "./features/settings/Items";
 import { AdjustmentDetail, ReceiptDetail } from "./features/stock/Documents";
+import { NewTransfer, TransferDocument } from "./features/stock/Transfers";
 import { get } from "./lib/api";
 
 // Screens a clerk's phone rarely or never opens load on demand.
@@ -99,6 +100,8 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/labels" element={<LabelSheet />} />
         <Route path="/receipts/:id" element={<ReceiptDetail />} />
         <Route path="/adjustments/:number" element={<AdjustmentDetail />} />
+        <Route path="/transfers/new" element={<NewTransfer />} />
+        <Route path="/transfers/:id" element={<TransferDocument />} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/guide" element={<Guide />} />
