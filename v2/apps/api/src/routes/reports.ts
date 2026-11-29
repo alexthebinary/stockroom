@@ -17,6 +17,7 @@ export function movementType(m: { register: string; counterType: string; qtyDelt
   if (m.counterType === "VENDOR_CREDIT") return "Purchase return";
   if (m.counterType === "BILL" || m.counterType === "PO") return m.qtyDelta < 0 ? "Receipt reversal" : "Warehouse receipt";
   if (m.counterType === "SALES_ORDER") return "Sales shipment";
+  if (m.counterType === "SALES_RETURN") return m.qtyDelta > 0 ? "Sales return" : "Sales return void";
   if (m.counterType === "CUSTOMER_INVOICE") return m.qtyDelta < 0 ? "Sales invoice" : "Sales invoice void";
   if (m.register === "WH_OUT") return "Bundle shipped";
   return m.qtyDelta < 0 ? "Inventory adjustment – loss" : "Inventory adjustment – gain";
@@ -39,13 +40,15 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     const byId = new Map(items.map((item) => [item.id, item]));
     // Source documents that have a page: receipts open their order, vendor credits open their bill.
     const docNumbers = [...new Set(movements.map((m) => m.docNumber))];
-    const [receipts, credits] = await Promise.all([
+    const [receipts, credits, returns] = await Promise.all([
       db.warehouseReceipt.findMany({ where: { number: { in: docNumbers } }, select: { number: true, poId: true } }),
       db.vendorCredit.findMany({ where: { number: { in: docNumbers } }, select: { number: true, billId: true } }),
+      db.salesReturn.findMany({ where: { number: { in: docNumbers } }, select: { number: true, id: true } }),
     ]);
     const urls = new Map<string, string>([
       ...receipts.map((r): [string, string] => [r.number, `/orders/${r.poId}`]),
       ...credits.map((c): [string, string] => [c.number, `/bills/${c.billId}`]),
+      ...returns.map((doc): [string, string] => [doc.number, `/sales/returns/${doc.id}`]),
     ]);
     const balances = new Map(opening.map((row) => [row.itemId, row._sum?.qtyDelta ?? 0]));
     const rows = movements.map((movement) => {

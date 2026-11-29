@@ -13,6 +13,7 @@ import {
   IconMessageReport,
   IconMoon,
   IconReceipt2,
+  IconArrowBackUp,
   IconRefresh,
   IconSettings,
   IconSun,
@@ -35,6 +36,7 @@ const SECTIONS: Record<string, Section> = {
   receive: { to: "/receive", label: "Receive", icon: IconBarcode },
   salesOrders: { to: "/sales/orders", label: "Sales Orders", icon: IconReceipt2 },
   invoices: { to: "/sales/invoices", label: "Invoices", icon: IconFileInvoice },
+  salesReturns: { to: "/sales/returns", label: "Returns", icon: IconArrowBackUp },
   receivables: { to: "/sales/receivables", label: "Receivables", icon: IconCash },
   orders: { to: "/orders", label: "Orders", icon: IconReceipt2 },
   bills: { to: "/bills", label: "Bills", icon: IconFileInvoice },
@@ -56,12 +58,12 @@ const TABS: Record<Job, (keyof typeof SECTIONS)[]> = {
 
 /** The desktop rail: everything, grouped, the job's own work first. */
 const RAIL: Record<Job, (keyof typeof SECTIONS)[]> = {
-  CLERK: ["home", "salesOrders", "invoices", "receivables", "receive", "items", "stocktake", "orders", "guide"],
-  ACCOUNTING: ["home", "salesOrders", "invoices", "receivables", "bills", "payables", "orders", "items", "reports", "receive", "settings", "guide", "feedback"],
-  ADMIN: ["home", "salesOrders", "invoices", "receivables", "orders", "bills", "payables", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
+  CLERK: ["home", "salesOrders", "invoices", "salesReturns", "receivables", "receive", "items", "stocktake", "orders", "guide"],
+  ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "receivables", "bills", "payables", "orders", "items", "reports", "receive", "settings", "guide", "feedback"],
+  ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "receivables", "orders", "bills", "payables", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
 };
 
-const SALES = ["salesOrders", "invoices", "receivables"];
+const SALES = ["salesOrders", "invoices", "salesReturns", "receivables"];
 const PURCHASES = ["orders", "bills", "payables"];
 const STOCK = ["items", "receive", "stocktake"];
 

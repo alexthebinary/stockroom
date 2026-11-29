@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+
+async function sale({ qty = 4, unitCostCents = 500, shippingCents = 200, taxRatePct = 10, ship = false } = {}) {
+  const { admin, ids } = await sampleCompany();
+  const db = testDb();
+  const item = ok(await admin.post("/api/items", { sku: "RETURN-1", name: "Return item" })).body;
+  const customer = ok(await admin.post("/api/customers", { name: "Returns customer" })).body;
+  const stock = { itemId: item.id, warehouseId: ids.warehouse };
+  ok(await admin.post("/api/adjustments", { ...stock, qty, unitCostCents, reason: "Initial stock" }));
+  const order = ok(await admin.post("/api/sales-orders", {
+    customerId: customer.id, warehouseId: ids.warehouse, shippingCents, taxRatePct,
+    lines: [{ itemId: item.id, qtyOrdered: qty, unitPriceCents: 1200 }],
+  })).body;
+  const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+  const route = `/api/customer-invoices/${invoice.id}`;
+  const shipOrder = (qty?: number) => admin.post(`/api/sales-orders/${order.id}/ship`, qty ? {
+    lines: [{ lineId: order.lines[0].id, qty }],
+  } : undefined);
+  if (ship) ok(await shipOrder());
+  const draft = (qty: number, extra: { warehouseId?: number; refundCharges?: boolean; qtyFromCustody?: number; serials?: string[] } = {}) => {
+    const { warehouseId = ids.warehouse, refundCharges, qtyFromCustody, serials } = extra;
+    return admin.post(`${route}/returns`, {
+      warehouseId, refundCharges, reason: "Customer requested return",
+      lines: [{ invoiceLineId: invoice.lines[0].id, qty, qtyFromCustody, serials }],
+    });
+  };
+  const post = (id: number) => admin.post(`/api/sales-returns/${id}/post`);
+  const voidReturn = (id: number) => admin.post(`/api/sales-returns/${id}/void`);
+  const custody = () => db.systemStockBalance.findUniqueOrThrow({
+    where: { itemId_warehouseId_kind: { ...stock, kind: "CUSTODIAL" } },
+  });
+  return { admin, ids, db, item, customer, stock, order, invoice, route, shipOrder, draft, post, voidReturn, custody };
+}
+
+describe("Sales Returns", () => {
+  it("returns unshipped units from custody at the invoice cost and voids by restoring custody", async () => {
+    const { admin, db, stock, order, route, shipOrder, draft, post, voidReturn, custody } = await sale();
+    const saved = ok(await draft(2, { refundCharges: true })).body;
+    expect(saved).toMatchObject({ number: "RMA-00001", status: "DRAFT", subtotalCents: 2400, shippingCents: 100, taxCents: 250, totalCents: 2750 });
+    expect(await custody()).toMatchObject({ qty: 4 });
+    const posted = ok(await post(saved.id)).body;
+    expect(posted).toMatchObject({ status: "POSTED", lines: [{ qty: 2, qtyFromCustody: 2, costCents: 1000 }] });
+    expect(await custody()).toMatchObject({ qty: 2, uncostedQty: 0 });
+    expect(await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: stock } })).toMatchObject({ onHand: 2 });
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: stock.itemId } })).toMatchObject({ qty: 2, valueCents: 1000 });
+
+    const journal = ok(await admin.get(`/api/journal?sourceType=SALES_RETURN&sourceId=${saved.id}`)).body;
+    expect(journal).toHaveLength(1);
+    expect(journal[0]).toMatchObject({ event: "SALES_RETURN", date: saved.returnDate });
+    expect(journal[0].lines.map((l: { account: { code: string }; side: string; amountCents: number }) => [l.account.code, l.side, l.amountCents])).toEqual(expect.arrayContaining([
+      ["4050", "DEBIT", 2400], ["4100", "DEBIT", 100], ["2100", "DEBIT", 250], ["1100", "CREDIT", 2750],
+      ["1200", "DEBIT", 1000], ["5000", "CREDIT", 1000],
+    ]));
+    expect(journal[0].lines).toHaveLength(6);
+    expect(journal[0].lines.find((l: { role: string }) => l.role === "inventoryOnHand")).toMatchObject({ itemId: stock.itemId, soLineId: order.lines[0].id });
+    const map = ok(await admin.get("/api/transaction-map")).body;
+    expect(map.documents).toEqual(expect.arrayContaining([expect.objectContaining({
+      eventType: "SALES_RETURN", name: "Sales Return", class: "POSTING",
+      lines: expect.arrayContaining([expect.objectContaining({ role: "salesReturns", side: "DEBIT", account: expect.objectContaining({ code: "4050" }) })]),
+    })]));
+    expect((await admin.post(`${route}/void`)).status).toBe(409);
+    expect((await draft(3)).status).toBe(409);
+    await expectBooksSound();
+
+    const shipped = ok(await shipOrder()).body;
+    expect(shipped.lines).toMatchObject([{ qty: 2 }]);
+    expect((await shipOrder()).status).toBe(409);
+    await expectBooksSound();
+    expect(ok(await voidReturn(saved.id)).body.status).toBe("VOID");
+    expect(await custody()).toMatchObject({ qty: 2 });
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: stock.itemId } })).toMatchObject({ qty: 0, valueCents: 0 });
+    const reversal = await db.journalEntry.findFirstOrThrow({ where: { event: "SALES_RETURN_REVERSAL" } });
+    expect(reversal.reversesId).toBe(journal[0].id);
+    expect(ok(await admin.get(route)).body.openCents).toBe(5500);
+    await expectBooksSound();
+  });
+
+  it("receives a shipped return into the chosen warehouse and shows the overpayment as credit", async () => {
+    const { admin, db, stock, item, customer, invoice, route, draft, post, voidReturn } = await sale({ ship: true });
+    const warehouse = ok(await admin.post("/api/warehouses", { code: "RMA", name: "Returns dock" })).body;
+    ok(await admin.post(`${route}/payments`, { amountCents: invoice.totalCents }));
+    ok(await admin.post("/api/adjustments", { ...stock, qty: 2, unitCostCents: 900, reason: "Current cost differs" }));
+    const saved = ok(await draft(1, { warehouseId: warehouse.id })).body;
+    const returned = ok(await post(saved.id)).body;
+    expect(returned).toMatchObject({ status: "POSTED", totalCents: 1200, shippingCents: 0, taxCents: 0, lines: [{ qtyFromCustody: 0, costCents: 500 }] });
+    expect(await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: { ...stock, warehouseId: warehouse.id } } })).toMatchObject({ onHand: 1 });
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: item.id } })).toMatchObject({ qty: 3, valueCents: 2300 });
+    expect(ok(await admin.get(route)).body.openCents).toBe(-1200);
+    expect(ok(await admin.get("/api/customer-invoices")).body[0].openCents).toBe(-1200);
+    const aging = ok(await admin.get("/api/reports/ar-aging")).body;
+    expect(aging.customers).toMatchObject([{ customer: { id: customer.id }, totalCents: -1200 }]);
+    expect((await admin.post(`${route}/payments`, { amountCents: 1 })).status).toBe(409);
+    const day = new Date().toISOString().slice(0, 10);
+    const movements = ok(await admin.get(`/api/reports/inventory-movement?from=${day}&to=${day}`)).body;
+    expect(movements.rows).toEqual(expect.arrayContaining([expect.objectContaining({ transaction: saved.number, type: "Sales return", transactionUrl: `/sales/returns/${saved.id}` })]));
+    await expectBooksSound();
+
+    ok(await admin.post("/api/adjustments", { itemId: item.id, warehouseId: warehouse.id, qty: -1, reason: "Used returned stock" }));
+    expect((await voidReturn(saved.id)).status).toBe(409);
+    expect(ok(await admin.get(`/api/sales-returns/${saved.id}`)).body.status).toBe("POSTED");
+    await expectBooksSound();
+  });
+
+  it("rechecks competing drafts and preserves rounding cents across partial returns", async () => {
+    const { admin, db, stock, order, route, draft, post, voidReturn } = await sale({ qty: 3, unitCostCents: 0, shippingCents: 2, taxRatePct: 0, ship: true });
+    const a = ok(await draft(2, { refundCharges: true })).body;
+    const b = ok(await draft(2, { refundCharges: true })).body;
+    const responses = await Promise.all([post(a.id), post(b.id)]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const first = responses.find((response) => response.status === 200)!.body;
+    expect(first.shippingCents).toBe(1);
+    expect((await admin.post(`${route}/payments`, { amountCents: 1202 })).status).toBe(409);
+    const c = ok(await draft(1, { refundCharges: true })).body;
+    expect(ok(await post(c.id)).body.shippingCents).toBe(1);
+    expect((await voidReturn(first.id)).status).toBe(409);
+    expect(ok(await admin.get(route)).body.openCents).toBe(0);
+    expect(ok(await admin.get(`/api/sales-orders/${order.id}`)).body.paymentStatus).toBe("PAID");
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: stock.itemId } })).toMatchObject({ qty: 3, valueCents: 0 });
+    await expectBooksSound();
+  });
+
+  it("requires serials on historical serial-tracked invoice lines and refuses bundles", async () => {
+    const { db, item, stock, draft, post, voidReturn } = await sale({ ship: true });
+    await db.item.update({ where: { id: item.id }, data: { isBundle: true } });
+    const bundled = await draft(1);
+    expect(bundled.status).toBe(400);
+    expect(JSON.stringify(bundled.body)).toContain("Bundles cannot be returned");
+    // The current order flow rejects serial-tracked sales. Model a historical invoice line.
+    await db.item.update({ where: { id: item.id }, data: { isBundle: false, trackingMode: "SERIAL" } });
+    expect((await draft(1)).status).toBe(400);
+    expect((await draft(2, { serials: ["S-1", "S-1"] })).status).toBe(400);
+    const saved = ok(await draft(1, { serials: ["S-1"] })).body;
+    const posted = ok(await post(saved.id)).body;
+    const unit = await db.serialUnit.findUniqueOrThrow({ where: { itemId_serial: { itemId: item.id, serial: "S-1" } } });
+    expect(unit).toMatchObject({ warehouseId: stock.warehouseId, lotId: posted.lines[0].receivedLotId, state: "IN_STOCK" });
+    const duplicate = ok(await draft(1, { serials: ["S-1"] })).body;
+    expect((await post(duplicate.id)).status).toBe(409);
+    await expectBooksSound();
+    ok(await voidReturn(saved.id));
+    expect(await db.serialUnit.count({ where: { itemId: item.id } })).toBe(0);
+    await expectBooksSound();
+  });
+});

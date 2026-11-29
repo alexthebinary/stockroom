@@ -285,6 +285,8 @@ function Journal() {
       case "BILL":
       case "BILL_VOID":
         return `/bills/${entry.sourceId}`;
+      case "SALES_RETURN":
+        return `/sales/returns/${entry.sourceId}`;
       case "PAYMENT":
         return entry.billId ? `/bills/${entry.billId}` : null;
       case "RECEIPT": {

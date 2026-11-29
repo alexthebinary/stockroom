@@ -180,6 +180,8 @@ model Warehouse {
   name     String
   isActive Boolean @default(true)
   isSample Boolean @default(false)
+  salesReturns SalesReturn[]
+
 }
 
 /// kind: SUPPLIER | CARRIER (a carrier bills freight-in / freight-out)
@@ -335,6 +337,8 @@ model InventoryLot {
   createdAt     DateTime @default(now())
 
   customerCustody CustomerInvoiceStock[]
+
+  salesReturnLine SalesReturnLine?
 
   @@index([itemId, qtyRemaining])
   @@index([poLineId])
@@ -773,6 +777,8 @@ model SalesOrderLine {
   qtyCosted         Int @default(0)
   shippedValueCents Int @default(0)
   preInvoiceShippedQty Int @default(0)
+  /// Invoiced units returned before delivery. They are removed from qtyInvoiced and the fulfillment target.
+  qtyReturnedFromCustody Int @default(0)
   cogsCents         Int @default(0)
 
   salesOrder   SalesOrder            @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
@@ -813,6 +819,7 @@ model CustomerInvoice {
   salesOrder SalesOrder?           @relation(fields: [salesOrderId], references: [id])
   lines      CustomerInvoiceLine[]
   payments   CustomerPayment[]
+  salesReturns SalesReturn[]
 
   @@index([status])
   @@index([customerId])
@@ -836,6 +843,7 @@ model CustomerInvoiceLine {
   salesOrderLine SalesOrderLine? @relation(fields: [salesOrderLineId], references: [id])
 
   custodialStock CustomerInvoiceStock[]
+  salesReturnLines SalesReturnLine[]
 
   @@index([invoiceId])
 }
@@ -853,6 +861,7 @@ model CustomerInvoiceStock {
   invoiceLine    CustomerInvoiceLine? @relation(fields: [invoiceLineId], references: [id], onDelete: Cascade)
   salesOrderLine SalesOrderLine?       @relation(fields: [salesOrderLineId], references: [id], onDelete: Cascade)
   lot            InventoryLot          @relation(fields: [lotId], references: [id])
+  salesReturnAllocations SalesReturnCustody[]
 
   @@index([invoiceLineId, id])
   @@index([salesOrderLineId, id])
@@ -877,4 +886,64 @@ model CustomerPayment {
   invoice  CustomerInvoice @relation(fields: [invoiceId], references: [id])
 
   @@index([invoiceId])
+}
+
+/// status: DRAFT | POSTED | VOID (salesReturn).
+model SalesReturn {
+  id                  Int      @id @default(autoincrement())
+  number              String   @unique
+  status              String   @default("DRAFT")
+  invoiceId           Int
+  warehouseId         Int
+  returnDate          DateTime @db.Date
+  reason              String
+  refundCharges       Boolean  @default(false)
+  subtotalCents       Int
+  shippingCents       Int      @default(0)
+  taxCents            Int      @default(0)
+  totalCents          Int
+  createdBy           String
+  createdAt           DateTime @default(now())
+  postedAt            DateTime?
+  postedBy            String?
+  voidedAt            DateTime?
+  voidedBy            String?
+
+  invoice CustomerInvoice @relation(fields: [invoiceId], references: [id])
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+  lines SalesReturnLine[]
+
+  @@index([invoiceId, status])
+}
+
+model SalesReturnLine {
+  id             Int      @id @default(autoincrement())
+  salesReturnId  Int
+  invoiceLineId  Int
+  qty            Int
+  qtyFromCustody Int
+  serials        String[] @default([])
+  amountCents    Int
+  costCents      Int
+  receivedLotId  Int?     @unique
+
+  salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
+  invoiceLine CustomerInvoiceLine @relation(fields: [invoiceLineId], references: [id])
+  receivedLot InventoryLot? @relation(fields: [receivedLotId], references: [id])
+  custody SalesReturnCustody[]
+
+  @@unique([salesReturnId, invoiceLineId])
+  @@index([invoiceLineId])
+}
+
+model SalesReturnCustody {
+  salesReturnLineId Int
+  invoiceStockId    Int
+  qty               Int
+
+  salesReturnLine SalesReturnLine @relation(fields: [salesReturnLineId], references: [id], onDelete: Cascade)
+  invoiceStock CustomerInvoiceStock @relation(fields: [invoiceStockId], references: [id])
+
+  @@id([salesReturnLineId, invoiceStockId])
+  @@index([invoiceStockId])
 }
