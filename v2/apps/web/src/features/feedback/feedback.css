@@ -11,8 +11,24 @@
   border: 0; border-radius: var(--mantine-radius-default); background: transparent; color: var(--ink); cursor: pointer; }
 .fb-header-button:hover { background: var(--surface-sunken); }
 .fb-header-button .fb-tab-count { position: absolute; top: 0; right: 0; }
-[data-mantine-color-scheme] .feedback-attention { background: var(--warn-bg); color: var(--warn-fg); }
-.feedback-attention .mantine-Alert-message { color: var(--text); }
+button.pi-card-link { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: inherit; }
+.pi-feedback-list .phone-inset { background: transparent; border: 0; }
+.pi-feedback-list .phone-group-title { padding-inline: 0; }
+.fb-attention { box-shadow: inset 3px 0 0 var(--warn-fg); }
+.fb-quote { white-space: pre-wrap; line-height: 1.4; border-inline-start: 3px solid var(--warn-fg); background: var(--surface-sunken); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); }
+.fb-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; }
+.fb-note-shot { width: 140px; max-height: 100px; object-fit: cover; object-position: top; border-radius: var(--radius-control); border: 1px solid var(--line); }
+.pi-card.pi-help-user { background: var(--surface-sunken); }
+.pi-card.pi-help-assistant { background: var(--surface); }
+@media (max-width: 640px) {
+  .fb-note { grid-template-columns: minmax(0, 1fr); }
+  .pi-feedback,
+  .pi-feedback .mantine-Stack-root,
+  .pi-feedback-list,
+  .pi-feedback .page-segments { min-width: 0; max-width: 100%; }
+  .pi-feedback .page-header { flex-wrap: wrap; }
+  .pi-feedback .page-header > .mantine-Group-root { flex-wrap: wrap; max-width: 100%; }
+}
 @media (max-width: 359px) {
   body:has(.fb-header-button) .brand-link .mantine-Text-root { display: none; }
 }
@@ -42,19 +58,14 @@
 .fb-shot button { position: absolute; top: 6px; right: 6px; background: var(--surface); }
 
 /* "Fixed for you": a tester's notes that went live since they last looked. */
-.fb-fixed { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 1003; width: min(460px, calc(100vw - 32px));
-  padding: 10px 10px 10px 14px; border-radius: 16px; background: var(--ink); color: var(--surface); box-shadow: 0 18px 36px -18px rgba(0, 0, 0, 0.6); font-size: 14px; }
-.fb-fixed-head { display: flex; align-items: center; gap: 10px; font-weight: 600; }
-.fb-fixed-head span { flex: 1; min-width: 0; }
-.fb-fixed-icon { color: var(--signal); flex: none; }
-.fb-fixed-list { margin: 10px 0 2px; padding: 0 0 0 32px; display: grid; gap: 6px; font-weight: 400; max-height: 40vh; overflow: auto; }
-.fb-fixed-list b { color: var(--signal); font-weight: 600; margin-right: 4px; }
+.fb-fixed { position: fixed; top: calc(var(--space-3) + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 1003; width: min(460px, calc(100vw - var(--space-6))); display: grid; gap: var(--space-2); }
+.fb-fixed-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); max-height: 40vh; overflow: auto; }
 
 /* The tab has its own gutter beside the desktop content. */
 @media (min-width: 900px) {
   body:has(.fb-tab) .mantine-AppShell-main { padding-inline-end: calc(var(--app-shell-padding) + var(--space-7)); }
 }
 
-.fb-turn { background: var(--mantine-color-default-hover); max-width: 85%; }
-.fb-turn-me { margin-left: auto; background: var(--mantine-color-lime-light); }
-.fb-spec { border-color: var(--mantine-color-lime-6); }
+.pi-card.fb-turn { max-width: 85%; padding: var(--space-3); background: var(--surface); }
+.pi-card.fb-turn-me { margin-inline-start: auto; background: var(--surface-sunken); }
+.pi-card.fb-spec { border-color: var(--signal); }

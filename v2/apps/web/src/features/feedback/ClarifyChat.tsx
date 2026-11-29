@@ -1,6 +1,7 @@
-import { Button, Group, Loader, Paper, Stack, Text, Textarea } from "@mantine/core";
+import { Button, Group, Loader, Stack, Text, Textarea } from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Card } from "../../components/Card";
 import { toastErr, toastOk } from "../../components/ui";
 import { post } from "../../lib/api";
 
@@ -50,15 +51,16 @@ export function ClarifyChat({ noteId, mode = "page", onDone }: { noteId: number;
 
   return (
     <Stack gap="sm">
-      {(state?.turns ?? []).map((t, i) => (
-        <Paper key={i} className={t.role === "user" ? "fb-turn fb-turn-me" : "fb-turn"} p="xs" radius="md">
-          <Text size="sm">{t.content}</Text>
-        </Paper>
+      {(state?.turns ?? []).map((turn, i) => (
+        <Card key={i} className={turn.role === "user" ? "fb-turn fb-turn-me" : "fb-turn"}>
+          <Text size="xs" fw={600} c="dimmed">{turn.role === "user" ? "You" : "Help"}</Text>
+          <Text size="sm">{turn.content}</Text>
+        </Card>
       ))}
       {state?.unavailable ? <Text size="sm" c="dimmed">{mode === "compose" ? "I'll ask you later — your note is saved." : state.text}</Text> : null}
       {busy ? <Loader size="sm" /> : null}
       {state?.spec && state.specState !== "NONE" ? (
-        <Paper withBorder p="sm" radius="md" className="fb-spec">
+        <Card title="Spec" className="fb-spec">
           <Stack gap={4}>
             <Text size="sm"><b>Problem:</b> {state.spec.problem}</Text>
             <Text size="sm"><b>What should happen:</b> {state.spec.expected}</Text>
@@ -70,7 +72,7 @@ export function ClarifyChat({ noteId, mode = "page", onDone }: { noteId: number;
           ) : (
             <Text mt="sm" size="sm" c="dimmed">Confirmed. It will be built in the next daily run.</Text>
           )}
-        </Paper>
+        </Card>
       ) : null}
       {!composeUnavailable ? <Textarea placeholder={state?.spec ? "Anything to change?" : "Your answer"} autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} disabled={busy} /> : null}
       <Group justify="space-between">

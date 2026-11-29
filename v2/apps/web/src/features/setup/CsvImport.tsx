@@ -1,5 +1,6 @@
-import { Alert, Button, FileButton, Group, Stack, Table, Text, Textarea } from "@mantine/core";
+import { Button, FileButton, Group, Stack, Table, Text, Textarea } from "@mantine/core";
 import { useState } from "react";
+import { AlertBanner, Card } from "../../components/Card";
 import { toastErr, toastOk } from "../../components/ui";
 import { post } from "../../lib/api";
 
@@ -47,22 +48,31 @@ export function CsvImport({ kind, columns, example, onDone }: { kind: "vendors" 
           Use an example
         </Button>
       </Group>
-      <Textarea value={csv} onChange={(e) => setCsv(e.currentTarget.value)} autosize minRows={3} maxRows={10} placeholder={example} styles={{ input: { fontFamily: "monospace", fontSize: 13 } }} />
+      <Textarea value={csv} onChange={(e) => setCsv(e.currentTarget.value)} autosize minRows={3} maxRows={10} placeholder={example} styles={{ input: { fontFamily: "ui-monospace, monospace", fontSize: "var(--text-xs)" } }} />
       {rows && bad.length > 0 ? (
-        <Alert color="orange" title={`${bad.length} row(s) need fixing`}>
-          <Table>
-            <Table.Tbody>
-              {bad.map((r) => (
-                <Table.Tr key={r.row}>
-                  <Table.Td>Row {r.row}</Table.Td>
-                  <Table.Td>{r.error}</Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Alert>
+        <>
+          <AlertBanner tone="warn" action={<span>{bad.length === 1 ? "1 row" : `${bad.length} rows`}</span>}>
+            {bad.length === 1 ? "1 row needs fixing before import." : `${bad.length} rows need fixing before import.`}
+          </AlertBanner>
+          <Card title="Rows to fix">
+            <Table>
+              <Table.Tbody>
+                {bad.map((r) => (
+                  <Table.Tr key={r.row}>
+                    <Table.Td>Row {r.row}</Table.Td>
+                    <Table.Td>{r.error}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Card>
+        </>
       ) : null}
-      {rows && bad.length === 0 ? <Text size="sm">All {rows.length} rows look right.</Text> : null}
+      {rows && bad.length === 0 ? (
+        <AlertBanner tone="ok" action={<span>{rows.length}</span>}>
+          All {rows.length} rows look right.
+        </AlertBanner>
+      ) : null}
       <Group>
         <Button variant="light" onClick={() => check(false)} loading={busy} disabled={!csv.trim()}>
           Check
