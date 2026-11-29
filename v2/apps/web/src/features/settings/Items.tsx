@@ -61,7 +61,7 @@ export function Items() {
   return (
     <>
       <title>Stock · ProfitIndex</title>
-      <PageHeader title="Stock" subtitle="Items, receipts, adjustments and transfers." action={{
+      <PageHeader title="Stock" action={{
         inventory: <Group gap="xs">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
           <Button variant="light" onClick={() => setBundleForm("new")}>Create bundle</Button>

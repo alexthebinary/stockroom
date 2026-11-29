@@ -95,7 +95,7 @@ for (const { former, to, label, stats, api, json } of [
     await page.getByRole("link", { name: `Take me there · ${label} · Unpaid` }).click();
     await expect(page).toHaveURL(to);
     await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Unpaid", selected: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Unpaid 0", selected: true })).toBeVisible();
     await expect(page.getByText(stats, { exact: true })).toBeVisible();
     await page.goto(former);
     await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();

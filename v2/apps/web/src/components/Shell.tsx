@@ -31,7 +31,7 @@ type Section = { to: string; label: string; icon: typeof IconHome };
 const SECTIONS: Record<string, Section> = {
   home: { to: "/", label: "Home", icon: IconHome },
   receive: { to: "/receive", label: "Receive", icon: IconBarcode },
-  salesOrders: { to: "/sales/orders", label: "Sales Orders", icon: IconReceipt2 },
+  salesOrders: { to: "/sales/orders", label: "Sales orders", icon: IconReceipt2 },
   invoices: { to: "/sales/invoices", label: "Invoices", icon: IconFileInvoice },
   salesReturns: { to: "/sales/returns", label: "Returns", icon: IconArrowBackUp },
   orders: { to: "/orders", label: "Purchase orders", icon: IconReceipt2 },

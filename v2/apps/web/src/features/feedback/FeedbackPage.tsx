@@ -143,7 +143,7 @@ export function FeedbackPage() {
     <>
       <PageHeader
         title="Feedback"
-        subtitle="Notes testers pinned in the app. Copy the open ones into Claude to fix them."
+        subtitle="Notes pinned to pages."
         action={
           <Group gap="xs">
             <Button variant="default" leftSection={<IconCopy size={18} />} onClick={copy}>

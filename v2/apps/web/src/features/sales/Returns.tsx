@@ -160,7 +160,7 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
   const invoiceLink = { to: `/sales/invoices/${invoice.id}`, label: invoice.number };
   return (
     <Stack gap="lg">
-      <PageHeader title="Return items" back={invoiceLink} subtitle={`Source invoice ${invoice.number}`} />
+      <PageHeader title="Return items" back={invoiceLink} subtitle={`Invoice ${invoice.number}`} />
       {eligible.length === 0 ? <Text c="dimmed">This invoice has no units available to return. <Anchor component={Link} to="/sales/invoices?tab=all">Browse invoices</Anchor></Text> : (
         <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <Stack gap="lg">
@@ -256,8 +256,9 @@ export function SalesReturnDetail() {
     <Stack gap="lg">
       <title>{doc.number} · ProfitIndex</title>
       <PageHeader title={doc.number} back={{ to: "/sales/returns", label: "Returns" }}
-        subtitle={`${doc.invoice.customer.name} · ${formatDate(doc.returnDate)} · ${doc.warehouse.name}`}
+        subtitle={`Returned ${formatDate(doc.returnDate)}`}
         action={<StatusBadge status={doc.status} />} />
+      <Text size="sm" c="dimmed">{doc.invoice.customer.name} · {doc.warehouse.name}</Text>
       <div className="detail-grid">
         <aside className="detail-aside" aria-label="Return summary">
           <div>

@@ -56,7 +56,6 @@ export function Orders() {
     <>
       <PageHeader
         title="Purchase orders"
-        subtitle="An order commits to buy; it posts nothing. Its bill posts the money, and its receipts bring the stock in."
         action={
           <Button component={Link} to="/orders/new" leftSection={<IconPlus size={18} />}>
             New
@@ -244,7 +243,8 @@ export function OrderDetail() {
   const unbilled = p.lines.some((l) => l.qtyOrdered > l.qtyBilled) && !p.bills.some((b) => b.status === "DRAFT");
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={`${p.vendor?.name ?? "Vendor not set"} · to ${p.warehouse.name} · ${p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}`} action={<Axes po={p} />} />
+      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={p.vendor?.name ?? "Vendor not set"} action={<Axes po={p} />} />
+      <Text size="sm" c="dimmed">To {p.warehouse.name} · {p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}</Text>
       {p.notes ? <Text c="dimmed">{p.notes}</Text> : null}
       <Card withBorder className="section">
         <Table.ScrollContainer minWidth={560}>

@@ -43,7 +43,7 @@ export function BillPage() {
   const { id } = useParams();
   const [params] = useSearchParams();
   const tab = params.get("tab");
-  const listUrl = tab === "unpaid" || tab === "all" ? `/bills?tab=${tab}` : "/bills";
+  const listUrl = tab === "unpaid" || tab === "all" || tab === "review" ? `/bills?tab=${tab}` : "/bills";
   const bill = useQuery({ queryKey: ["bill", id], queryFn: () => get<FullBill>(`/bills/${id}`) });
   if (bill.error) return <Problem error={bill.error} retry={bill.refetch} />;
   if (!bill.data) return <Loading />;
@@ -158,7 +158,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         title={`Review ${bill.number}`}
         subtitle={
           <>
-            {bill.source === "SCAN" ? "Drafted from what the dock received" : "Drafted from the purchase order"}
+            {bill.source === "SCAN" ? "Drafted from the delivery" : "Drafted from the purchase order"}
             {bill.po ? (
               <>
                 {" · "}
@@ -367,7 +367,7 @@ function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }
   };
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Added to the cost of the goods it brought in (GAAP: freight-in is part of inventory cost)." : "Shipping to customers: an expense, not inventory."} action={<StatusBadge status="DRAFT" />} />
+      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Adds to the cost of stock." : "Records a customer shipping expense."} action={<StatusBadge status="DRAFT" />} />
       <Card withBorder className="section">
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select label="Carrier" data={(carriers.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={form.vendorId} onChange={(v) => setForm({ ...form, vendorId: v })} searchable />
@@ -443,7 +443,7 @@ export function NewFreightBill() {
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void create(); }}>
     <Stack maw={520}>
-      <PageHeader title="Freight bill" subtitle="A carrier's invoice for shipping." />
+      <PageHeader title="Freight bill" />
       <SegmentedControl value={kind} onChange={setKind} data={[{ value: "FREIGHT_IN", label: "Bringing stock in" }, { value: "FREIGHT_OUT", label: "Shipping to customers" }]} />
       <Select
         label="Carrier" withAsterisk
@@ -514,9 +514,10 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
       <PageHeader
         back={{ to: listUrl, label: "Bills" }}
         title={bill.number}
-        subtitle={`${bill.vendor?.name ?? ""} · invoice ${bill.vendorInvoiceNumber ?? "—"} · billed ${formatDate(bill.billDate)} · due ${formatDate(bill.dueDate)}`}
+        subtitle={`Due ${formatDate(bill.dueDate)}`}
         action={<StatusBadge status={bill.status} />}
       />
+      <Text size="sm" c="dimmed">{bill.vendor?.name} · Invoice {bill.vendorInvoiceNumber ?? "—"} · Billed {formatDate(bill.billDate)}</Text>
       <div className="detail-grid">
       <aside className="detail-aside" aria-label="Bill summary and actions">
       <SimpleGrid cols={2} spacing="md">

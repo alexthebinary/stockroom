@@ -69,8 +69,8 @@ export function SalesTotals({ subtotalCents, shippingCents, taxRatePct, taxCents
   return (
     <Stack gap={4} maw={360} ml="auto" aria-label="Order totals">
       <Group justify="space-between"><Text>Subtotal</Text><Money cents={subtotalCents} /></Group>
-      <Group justify="space-between"><Text>Shipping &amp; Handling</Text><Money cents={shippingCents} /></Group>
-      <Group justify="space-between"><Text>Sales Tax ({taxRatePct}%)</Text><Money cents={taxCents} /></Group>
+      <Group justify="space-between"><Text>Shipping &amp; handling</Text><Money cents={shippingCents} /></Group>
+      <Group justify="space-between"><Text>Sales tax ({taxRatePct}%)</Text><Money cents={taxCents} /></Group>
       <Group justify="space-between"><Text fw={700}>Total</Text><Text fw={700}><Money cents={totalCents} /></Text></Group>
     </Stack>
   );
@@ -162,7 +162,6 @@ export function SalesOrders() {
     <>
       <PageHeader
         title="Sales orders"
-        subtitle="An order commits to sell. Ship takes the stock out, and the invoice posts what the customer owes."
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
       <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
@@ -316,7 +315,7 @@ export function NewSalesOrder() {
         </Stack>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <NumberInput label="Shipping & Handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
-          <NumberInput label="Sales Tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
+          <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
         </SimpleGrid>
         <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
         {failed ? <Alert role="alert" color="orange" title="The order was not created">{failed} Nothing was saved.</Alert> : null}
@@ -395,7 +394,8 @@ export function SalesOrderDetail() {
   }, `${current.number} saved`);
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={`${current.customer?.name ?? "Customer not set"} · from ${current.warehouse?.name ?? "warehouse"} · by ${current.createdBy}`} action={<Axes order={current} />} />
+      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={current.customer?.name ?? "Customer not set"} action={<Axes order={current} />} />
+      <Text size="sm" c="dimmed">From {current.warehouse?.name ?? "warehouse"} · by {current.createdBy}</Text>
       <Card withBorder className="section">
         <Table.ScrollContainer minWidth={640}>
           <Table>
@@ -444,7 +444,7 @@ export function SalesOrderDetail() {
         {open ? (
           <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
             <NumberInput label="Shipping & Handling $" value={shipping} min={0} decimalScale={2} hideControls onChange={(v) => setShipping(Number(v) || 0)} />
-            <NumberInput label="Sales Tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls onChange={(v) => setTaxRate(Number(v) || 0)} />
+            <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls onChange={(v) => setTaxRate(Number(v) || 0)} />
           </SimpleGrid>
         ) : null}
         <Group mt="md" justify="flex-end"><SalesTotals {...current} /></Group>
@@ -495,7 +495,7 @@ export function Invoices() {
   const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
   return (
     <>
-      <PageHeader title="Invoices" subtitle="Posted from a sales order. A payment clears what the customer still owes." />
+      <PageHeader title="Invoices" subtitle="Track what customers owe." />
       <AgingSummary kind="invoice" groups={groups} />
       <PageTabs tabs={tabs} {...selection} label="Invoice views">
         <Tabs.Panel value="unpaid" className="tab-fade">
@@ -539,7 +539,7 @@ function AllInvoices({ rows }: { rows: Invoice[] }) {
 export function InvoiceDetail() {
   const { id } = useParams();
   const [params] = useSearchParams();
-  const listUrl = params.get("tab") === "all" ? "/sales/invoices?tab=all" : "/sales/invoices";
+  const listUrl = params.get("tab") === "all" ? "/sales/invoices?tab=all" : "/sales/invoices?tab=unpaid";
   const queryClient = useQueryClient();
   const invoice = useQuery({ queryKey: ["customer-invoice", id], queryFn: () => get<Invoice>(`/customer-invoices/${id}`) });
   const eligibility = useReturnableInvoice(id, invoice.data?.status === "POSTED");
@@ -576,7 +576,7 @@ export function InvoiceDetail() {
       <PageHeader
         back={{ to: listUrl, label: "Invoices" }}
         title={current.number}
-        subtitle={`${current.customer?.name ?? "Customer"} · due ${formatDate(current.dueDate)}${current.salesOrder ? ` · ${current.salesOrder.number}` : ""}`}
+        subtitle={`Due ${formatDate(current.dueDate)}`}
         action={<Group>
           <StatusBadge status={current.status} />
           {current.status === "POSTED" && eligibility.isSuccess ? <>
@@ -585,6 +585,7 @@ export function InvoiceDetail() {
           </> : null}
         </Group>}
       />
+      <Text size="sm" c="dimmed">{current.customer?.name ?? "Customer"}{current.salesOrder ? ` · ${current.salesOrder.number}` : ""}</Text>
       <SimpleGrid cols={{ base: 2, sm: 3 }}>
         <Card withBorder className="section"><Text size="sm" c="dimmed">Total</Text><Money cents={current.totalCents} /></Card>
         <Card withBorder className="section"><Text size="sm" c="dimmed">{current.openCents < 0 ? "Customer credit" : "Open"}</Text><Money cents={current.openCents} /></Card>

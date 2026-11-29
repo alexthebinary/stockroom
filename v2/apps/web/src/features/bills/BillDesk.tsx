@@ -60,7 +60,7 @@ export function BillDesk() {
     <>
       <PageHeader
         title="Bills"
-        subtitle="Vendor bills are the only purchase documents that post money. Review what the dock received, then post."
+        subtitle="Bills from vendors. Review, then post."
         action={
           <Button component={Link} to="/bills/freight/new" leftSection={<IconTruck size={18} />} variant="light">
             Freight bill
@@ -100,7 +100,7 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
             downloadCsv("bills-detail.csv", toCsv(header, rows));
           }}
         >
-          Export CSV Detail
+          Export CSV detail
         </Button>
       )}
       empty={review ? "Nothing to review. When the dock receives a delivery that isn't billed yet, its draft bill appears here." : "Nothing here."}

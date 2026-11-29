@@ -104,7 +104,7 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/settings" element={<Settings />} />
         <Route path="/guide" element={<Guide />} />
         <Route path="/feedback" element={<FeedbackPage />} />
-        <Route path="*" element={<PageHeader title="Page not found" action={<Button component={Link} to="/">Go to Home</Button>} />} />
+        <Route path="*" element={<PageHeader title="Page not found" action={<Button component={Link} to="/">Go to home</Button>} />} />
       </Routes>
       </Suspense>
     </Shell>

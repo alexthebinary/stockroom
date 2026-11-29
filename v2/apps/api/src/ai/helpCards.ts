@@ -67,7 +67,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "pay_bill", when: "How to pay a vendor bill or record a full or partial payment.",
     answer: "On Bills, choose Unpaid and open the bill number. Tap Record payment and enter Amount, Method and Date. The bill's Open figure is the total less paid and credited.", screen: "bills_unpaid" },
   { id: "overdue_payables", when: "Where to find payables: what we owe, past due, due dates and vendors.",
-    answer: "Unpaid on Bills lists posted, unsettled bills grouped by vendor and due date. We owe, Past due and Vendors summarize the list. Open a bill number to record a payment.", screen: "bills_unpaid" },
+    answer: "Unpaid on Bills lists posted, unsettled bills grouped by vendor and due date. Bills opens on To review when drafts are waiting, otherwise on Unpaid. We owe, Past due and Vendors stay above all tabs. Open a bill number to record a payment.", screen: "bills_unpaid" },
   { id: "void_bill", when: "How to void or undo a posted bill, and why a bill can't be voided.",
     answer: "On a posted bill choose Void and hold to confirm. It reverses the entry and moves the stock back to awaiting bill with a new draft. Paid, credited or already-used stock blocks it. Use a vendor credit instead.", screen: "bills" },
   { id: "vendor_credit", when: "How to return units to a vendor or record a vendor credit or price discount.",
@@ -97,7 +97,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "sales_return", when: "How to return items from a customer invoice, credit shipping or tax, or void a sales return.",
     answer: "In Invoices, select All to find a posted invoice. Choose Return items if it has eligible units. Enter the warehouse, date, reason and quantities from custody or shipment, with one serial per tracked unit. Tick the box to credit shipping and tax. Choose Save draft, then Hold to post return. To void, the stock must still be available and no later return can depend on it.", screen: "sales_returns" },
   { id: "receivables_aging", when: "Where to find receivables, or how customer aging and overdue invoices work.",
-    answer: "Unpaid on Invoices groups open balances by customer. Due dates show the late range when past due. A negative balance is customer credit from a return. Open an invoice number to record a payment.", screen: "invoices_unpaid" },
+    answer: "Invoices opens on Unpaid when there are open balances, otherwise on All. Unpaid groups open balances by customer. Due dates show the late range when past due. A negative balance is customer credit from a return. Open an invoice number to record a payment.", screen: "invoices_unpaid" },
   { id: "help_limits", when: "What the help assistant can and cannot do.",
     answer: "I can explain how ProfitIndex works and offer links to screens. I can't see your company records, post documents or change anything. Open the screen to look at your own data.", screen: "guide" },
 ];
