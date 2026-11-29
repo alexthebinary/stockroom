@@ -32,7 +32,7 @@ const bill = (over: object) => ({
   ...over,
 });
 
-describe("feedback #50: Export CSV Detail on Bills", () => {
+describe("feedback #50: Export CSV detail on Bills", () => {
   it("keeps the detail export out of the page header (it sits in the selection bar beside Export CSV)", async () => {
     const render = () => {
       const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -50,7 +50,7 @@ describe("feedback #50: Export CSV Detail on Bills", () => {
       }
     };
     await vi.waitFor(() => expect(render()).toContain("Freight bill"));
-    expect(render()).not.toContain("Export CSV Detail");
+    expect(render()).not.toContain("Export CSV detail");
   });
 
   it("writes one row per product and service line with the related documents", () => {

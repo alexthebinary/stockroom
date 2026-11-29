@@ -13,15 +13,14 @@
 .fb-header-button .fb-tab-count { position: absolute; top: 0; right: 0; }
 [data-mantine-color-scheme] .feedback-attention { background: var(--warn-bg); color: var(--warn-fg); }
 .feedback-attention .mantine-Alert-message { color: var(--text); }
-@media (max-width: 899px) {
-  .feedback-views .mantine-Tabs-tab { padding-inline: var(--space-3); }
-}
 @media (max-width: 359px) {
   body:has(.fb-header-button) .brand-link .mantine-Text-root { display: none; }
 }
-/* Setup and profile selection have no shell header. */
+/* Keep the phone button just above the bottom navigation. */
 @media (max-width: 640px) {
-  .fb-tab { top: auto; bottom: calc(76px + env(safe-area-inset-bottom)); right: 12px; transform: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  .fb-tab { top: auto; bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); right: var(--space-3); transform: none; width: 44px; height: 44px; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  #shell-phone-feedback { position: absolute; inset: auto var(--space-3) calc(100% + var(--space-2)) auto; }
+  #shell-phone-feedback .fb-tab { position: relative; inset: auto; }
   .fb-tab:hover { padding-right: 0; }
   .fb-tab-label { display: none; }
   .fb-tab-count { position: absolute; top: -4px; right: -4px; }
@@ -51,8 +50,10 @@
 .fb-fixed-list { margin: 10px 0 2px; padding: 0 0 0 32px; display: grid; gap: 6px; font-weight: 400; max-height: 40vh; overflow: auto; }
 .fb-fixed-list b { color: var(--signal); font-weight: 600; margin-right: 4px; }
 
-/* Keep the page's right edge (amounts in a Credit column, say) clear of the tab. */
-@media (min-width: 900px) { .mantine-AppShell-main { padding-right: 52px; } }
+/* The tab has its own gutter beside the desktop content. */
+@media (min-width: 900px) {
+  body:has(.fb-tab) .mantine-AppShell-main { padding-inline-end: calc(var(--app-shell-padding) + var(--space-7)); }
+}
 
 .fb-turn { background: var(--mantine-color-default-hover); max-width: 85%; }
 .fb-turn-me { margin-left: auto; background: var(--mantine-color-lime-light); }

@@ -50,6 +50,7 @@ export function TransferList() {
   return (
     <DataTable
       id="stock-transfers"
+      phoneInset
       label="Transfers"
       rows={list.data ?? []}
       rowKey={(row) => row.id}
@@ -127,7 +128,7 @@ export function NewTransfer() {
         lines: lines.map((line) => ({ itemId: Number(line.itemId), qty: Number(line.qty), serials: line.serials })),
       });
       await refresh(receiveNow);
-      navigate(transferLink(saved.id));
+      navigate(transferLink(saved.id), { replace: true });
     } catch (error) {
       setSaveError((error as Error).message);
       await stock.refetch();
@@ -138,8 +139,6 @@ export function NewTransfer() {
   const warehouseOptions = warehouses.data?.map((warehouse) => ({ value: String(warehouse.id), label: warehouseLabel(warehouse) })) ?? [];
   return (
     <Stack gap="lg">
-      <title>New transfer · ProfitIndex</title>
-      <PageHeader back={{ to: stockTransfers, label: "Stock" }} title="New transfer" />
       {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : !warehouses.data ? <Loading /> : warehouses.data.length < 2 ? <TransferWarehouseNotice /> : (
         <form onSubmit={(event) => { event.preventDefault(); void save(); }} noValidate>
           <Stack gap="md">

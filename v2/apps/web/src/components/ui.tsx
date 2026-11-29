@@ -2,8 +2,10 @@ import { formatUsd } from "@pi/domain";
 import { Alert, Button, Group, Skeleton, Stack, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertTriangle, IconBan, IconCheck, IconCircleDashed, IconClockHour4 } from "@tabler/icons-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
+import { usePhone } from "../lib/phone";
 import { isCalendarDay, toInputDate } from "../lib/dates";
 
 export { toInputDate };
@@ -57,8 +59,25 @@ export function Stat({ label, value, signal, hint, tone }: { label: string; valu
 }
 
 export function PageHeader({ title, subtitle, action, back }: { title: string; subtitle?: ReactNode; action?: ReactNode; back?: { to: string; label: string } }) {
+  const phone = usePhone();
+  const marker = useRef<HTMLSpanElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    const anchor = marker.current;
+    const bar = document.getElementById("shell-page-title")?.closest("header");
+    if (!phone || !anchor || !bar || typeof IntersectionObserver === "undefined") return;
+    const height = bar.getBoundingClientRect().bottom;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setCollapsed(entry.boundingClientRect.bottom <= height);
+    }, { rootMargin: `-${height}px 0px 0px` });
+    observer.observe(anchor);
+    return () => observer.disconnect();
+  }, [phone]);
+  const slot = phone && collapsed ? document.getElementById("shell-page-title") : null;
   return (
     <Group className="page-header" justify="space-between" align="flex-start" gap="sm">
+      {phone ? <span ref={marker} className="page-title-marker" aria-hidden="true" /> : null}
+      {slot ? createPortal(<span className="shell-page-title">{title}</span>, slot) : null}
       <Stack gap={4} style={{ minWidth: 0, flex: "1 1 260px" }}>
         {back ? <Link to={back.to} className="back-link">← {back.label}</Link> : null}
         <Title order={1}>{title}</Title>

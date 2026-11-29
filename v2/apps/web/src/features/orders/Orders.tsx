@@ -4,6 +4,8 @@ import { IconAdjustmentsHorizontal, IconPlus, IconTrash } from "@tabler/icons-re
 import { useMediaQuery } from "@mantine/hooks";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { orderLifecycleTabs, PageTabs } from "../../components/PageTabs";
+import { PullToRefresh } from "../../components/PhoneList";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
 import { formatDate, Loading, Money, PageHeader, Problem, ReceivingBadge, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
@@ -41,25 +43,27 @@ export function Orders() {
     return next;
   });
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
-  const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length + (filters.lifecycle !== "OPEN" ? 1 : 0);
+  const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
+  if (orders.error) return <><PageHeader title="Purchase orders" /><Problem error={orders.error} retry={orders.refetch} /></>;
   if (!orders.data) return <><PageHeader title="Purchase orders" /><Loading /></>;
   const filtered = filterOrders(orders.data, filters);
+  const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const vendors = [...new Map(orders.data.flatMap((po) => po.vendor ? [[String(po.vendor.id), po.vendor.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <>
+    <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
         title="Purchase orders"
-        subtitle="An order commits to buy; it posts nothing. Its bill posts the money, and its receipts bring the stock in."
         action={
           <Button component={Link} to="/orders/new" leftSection={<IconPlus size={18} />}>
             New
           </Button>
         }
       />
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
       <Stack gap="sm" mb="lg">
         <TextInput label="Search orders" placeholder="PO number, vendor, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
         <Group>
@@ -73,7 +77,6 @@ export function Orders() {
           <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
           <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
           <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
-          <Select label="Lifecycle" data={orderFilterOptions.lifecycle} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} allowDeselect={false} />
           <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
           <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
         </SimpleGrid>
@@ -107,8 +110,9 @@ export function Orders() {
           { key: "receiving", label: "Receiving", width: 190, render: (po) => <ReceivingBadge status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} /> },
           { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (po) => <Money cents={po.totalEstimateCents} /> },
         ]}
-        phone={(po) => ({
-          title: `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
+        phoneGroup={(po) => ({ key: po.vendorId ?? "unassigned", label: po.vendor?.name ?? "Vendor not set" })}
+        phone={(po, grouped) => ({
+          title: grouped ? po.number : `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
           meta: (
             <Stack gap={6} mt={4}>
               <span>
@@ -121,7 +125,7 @@ export function Orders() {
           aside: <Text fw={600}><Money cents={po.totalEstimateCents} /></Text>,
         })}
       />
-    </>
+    </PullToRefresh>
   );
 }
 
@@ -241,7 +245,8 @@ export function OrderDetail() {
   const unbilled = p.lines.some((l) => l.qtyOrdered > l.qtyBilled) && !p.bills.some((b) => b.status === "DRAFT");
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={`${p.vendor?.name ?? "Vendor not set"} · to ${p.warehouse.name} · ${p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}`} action={<Axes po={p} />} />
+      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={p.vendor?.name ?? "Vendor not set"} action={<Axes po={p} />} />
+      <Text size="sm" c="dimmed">To {p.warehouse.name} · {p.source === "SCAN" ? "opened at the dock" : `by ${p.createdBy}`}</Text>
       {p.notes ? <Text c="dimmed">{p.notes}</Text> : null}
       <Card withBorder className="section">
         <Table.ScrollContainer minWidth={560}>

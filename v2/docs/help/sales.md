@@ -1,8 +1,8 @@
 # Sales
 
-Sales sits above Purchases. Its screens are Sales Orders, Invoices and Returns.
+Sales sits above Purchases. Its screens are Sales orders, Invoices and Returns.
 
-A sales order commits to sell and posts no money by itself. Open Sales orders and tap New. Choose the customer and the warehouse the goods leave from, add each item with a quantity and a price, then Create order. Numbers run SO-00001, SO-00002, and so on. The list has the same tools as purchase orders: search, filters, saved views, a column chooser, row checkboxes and a CSV of the rows you tick.
+A sales order commits to sell and posts no money by itself. Open Sales orders and tap New. Choose the customer and the warehouse the goods leave from, add each item with a quantity and a price, then Create order. Numbers run SO-00001, SO-00002, and so on. Use Open, Closed / cancelled, or All to switch between order lists. Both order pages also have search, filters, saved views, a column chooser and CSV export.
 
 Each order shows three statuses. Invoicing is not invoiced, part invoiced or invoiced. Payment is unpaid, part paid, paid or credit due. Shipping is not shipped, part shipped or shipped. Open an order to change lines while it is still open. A line that has shipped or been invoiced cannot drop below that quantity, and an invoiced line keeps its price.
 
@@ -20,6 +20,6 @@ Open a posted invoice and choose **Return items**. Choose the receiving warehous
 
 Posting debits Sales Returns and Allowances (4050), credits Accounts Receivable, and reverses the original inventory cost against Cost of Goods Sold. The journal and Transaction Map show the Sales Return entry. If the customer paid more than the new balance, the invoice and Invoices, Unpaid show a negative balance as customer credit. A posted return can be voided while the returned stock is still available and no later activity depends on the return.
 
-Invoices opens on Unpaid, which groups posted invoices with a balance by customer. Past-due rows show a late range of 1–30, 31–60, 61–90 or 90+ days. Open an invoice number to record the payment. Choose All to browse every invoice, including paid invoices that may still have eligible units to return.
+Invoices opens on Unpaid when there are open balances and on All otherwise. Unpaid groups open balances by customer. Net receivables, Past due and Customers stay above both tabs. Past-due rows show a late range of 1–30, 31–60, 61–90 or 90+ days. Open an invoice number to record the payment. Choose All to browse every invoice, including paid invoices that may still have eligible units to return.
 
 Cancel an order only before anything has shipped and before a posted invoice exists. Cancelling again leaves it cancelled. The assistant can explain these steps but cannot ship, invoice, take a payment or read a customer's balance.

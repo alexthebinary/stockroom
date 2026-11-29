@@ -25,6 +25,7 @@ import { IconPaperclip } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
+import { useFormLink } from "../../components/FormSheet";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
 import { useBlurErrors } from "../../components/form";
 import { del, get, patch, post } from "../../lib/api";
@@ -43,7 +44,7 @@ export function BillPage() {
   const { id } = useParams();
   const [params] = useSearchParams();
   const tab = params.get("tab");
-  const listUrl = tab === "unpaid" || tab === "all" ? `/bills?tab=${tab}` : "/bills";
+  const listUrl = tab === "unpaid" || tab === "all" || tab === "review" ? `/bills?tab=${tab}` : "/bills";
   const bill = useQuery({ queryKey: ["bill", id], queryFn: () => get<FullBill>(`/bills/${id}`) });
   if (bill.error) return <Problem error={bill.error} retry={bill.refetch} />;
   if (!bill.data) return <Loading />;
@@ -67,6 +68,7 @@ function useRules() {
  * that posts them, so what you see is exactly what will be booked.
  */
 function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
+  const formLink = useFormLink();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const account = useRules();
@@ -158,7 +160,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         title={`Review ${bill.number}`}
         subtitle={
           <>
-            {bill.source === "SCAN" ? "Drafted from what the dock received" : "Drafted from the purchase order"}
+            {bill.source === "SCAN" ? "Drafted from the delivery" : "Drafted from the purchase order"}
             {bill.po ? (
               <>
                 {" · "}
@@ -255,7 +257,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
           </div>
         </SimpleGrid>
         <Text size="sm" c="dimmed" mt="xs">
-          A separate carrier's invoice? Post it as a <Anchor component={Link} to={`/bills/freight/new?po=${bill.poId}`}>freight bill</Anchor> against this order instead.
+          A separate carrier's invoice? Post it as a <Anchor component={Link} {...formLink(`/bills/freight/new?po=${bill.poId}`)}>freight bill</Anchor> against this order instead.
         </Text>
       </Card>
 
@@ -367,7 +369,7 @@ function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }
   };
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Added to the cost of the goods it brought in (GAAP: freight-in is part of inventory cost)." : "Shipping to customers: an expense, not inventory."} action={<StatusBadge status="DRAFT" />} />
+      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Adds to the cost of stock." : "Records a customer shipping expense."} action={<StatusBadge status="DRAFT" />} />
       <Card withBorder className="section">
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select label="Carrier" data={(carriers.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={form.vendorId} onChange={(v) => setForm({ ...form, vendorId: v })} searchable />
@@ -412,7 +414,7 @@ function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }
 
 export function NewFreightBill() {
   const navigate = useNavigate();
-  const params = new URLSearchParams(window.location.search);
+  const [params] = useSearchParams();
   const carriers = useQuery({ queryKey: ["vendors", "CARRIER"], queryFn: () => get<Vendor[]>("/vendors?kind=CARRIER") });
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
   const [kind, setKind] = useState("FREIGHT_IN");
@@ -432,7 +434,7 @@ export function NewFreightBill() {
     setFailed("");
     try {
       const bill = await post<Bill>("/freight-bills", { kind, vendorId: Number(vendorId), amountCents: cents(amount), targetPoIds: inbound ? targets.map(Number) : [] });
-      navigate(`/bills/${bill.id}`);
+      navigate(`/bills/${bill.id}`, { replace: true });
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error));
       toastErr(error);
@@ -443,7 +445,6 @@ export function NewFreightBill() {
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void create(); }}>
     <Stack maw={520}>
-      <PageHeader title="Freight bill" subtitle="A carrier's invoice for shipping." />
       <SegmentedControl value={kind} onChange={setKind} data={[{ value: "FREIGHT_IN", label: "Bringing stock in" }, { value: "FREIGHT_OUT", label: "Shipping to customers" }]} />
       <Select
         label="Carrier" withAsterisk
@@ -492,9 +493,12 @@ export function NewFreightBill() {
 function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
   const queryClient = useQueryClient();
   const journal = useQuery({ queryKey: ["journal", bill.id], queryFn: () => get<{ id: number; number: string; event: string; date: string; lines: { side: string; amountCents: number; account: { code: string; name: string } }[] }[]>(`/journal?sourceType=BILL&sourceId=${bill.id}`) });
-  const [modal, setModal] = useState<"pay" | "refund" | "credit" | null>(null);
-  const [voiding, setVoiding] = useState(false);
+  const [params] = useSearchParams();
   const open = bill.openCents ?? 0;
+  const [modal, setModal] = useState<"pay" | "refund" | "credit" | null>(() =>
+    params.get("action") === "pay" && bill.status === "POSTED" && open > 0 ? "pay" : null);
+  const [voiding, setVoiding] = useState(() =>
+    params.get("action") === "void" && bill.status === "POSTED" && bill.paidCents === 0 && bill.creditedCents === 0);
   const toReceive = [...new Map(bill.lines.flatMap((l) => (l.poLine ? [[l.poLine.id, l.poLine] as const] : []))).values()].reduce((s, p) => s + Math.max(0, p.qtyOrdered - p.qtyReceived), 0);
   const refresh = () => queryClient.invalidateQueries();
   const act = async (fn: () => Promise<unknown>, message: string) => {
@@ -514,9 +518,10 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
       <PageHeader
         back={{ to: listUrl, label: "Bills" }}
         title={bill.number}
-        subtitle={`${bill.vendor?.name ?? ""} · invoice ${bill.vendorInvoiceNumber ?? "—"} · billed ${formatDate(bill.billDate)} · due ${formatDate(bill.dueDate)}`}
+        subtitle={`Due ${formatDate(bill.dueDate)}`}
         action={<StatusBadge status={bill.status} />}
       />
+      <Text size="sm" c="dimmed">{bill.vendor?.name} · Invoice {bill.vendorInvoiceNumber ?? "—"} · Billed {formatDate(bill.billDate)}</Text>
       <div className="detail-grid">
       <aside className="detail-aside" aria-label="Bill summary and actions">
       <SimpleGrid cols={2} spacing="md">

@@ -19,7 +19,7 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
-import { Link, NavLink as RouterNavLink, useLocation } from "react-router-dom";
+import { Link, NavLink as RouterNavLink } from "react-router-dom";
 import { CompaniesModal } from "../features/settings/Companies";
 import type { Job } from "../lib/api";
 import { JOB_LABEL, useProfile } from "../lib/profile";
@@ -31,7 +31,7 @@ type Section = { to: string; label: string; icon: typeof IconHome };
 const SECTIONS: Record<string, Section> = {
   home: { to: "/", label: "Home", icon: IconHome },
   receive: { to: "/receive", label: "Receive", icon: IconBarcode },
-  salesOrders: { to: "/sales/orders", label: "Sales Orders", icon: IconReceipt2 },
+  salesOrders: { to: "/sales/orders", label: "Sales orders", icon: IconReceipt2 },
   invoices: { to: "/sales/invoices", label: "Invoices", icon: IconFileInvoice },
   salesReturns: { to: "/sales/returns", label: "Returns", icon: IconArrowBackUp },
   orders: { to: "/orders", label: "Purchase orders", icon: IconReceipt2 },
@@ -64,29 +64,28 @@ const STOCK = ["items", "receive", "stocktake"];
 
 const isActive = (pathname: string, to: string) => (to === "/" ? pathname === "/" : pathname.startsWith(to));
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
   const { profile, choose } = useProfile();
-  const { pathname } = useLocation();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const job = profile?.job ?? "CLERK";
-  const [salesOpened, setSalesOpened] = useState(true);
-  const [purchasesOpened, setPurchasesOpened] = useState(true);
-  const [stockOpened, setStockOpened] = useState(true);
   const [companiesOpen, setCompaniesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const more = RAIL[job].filter((key) => !TABS[job].includes(key));
   const sales = SALES.filter((key) => RAIL[job].includes(key));
-  const salesActive = sales.some((key) => isActive(pathname, SECTIONS[key]!.to));
   const purchases = PURCHASES.filter((key) => RAIL[job].includes(key));
-  const purchasesActive = purchases.some((key) => isActive(pathname, SECTIONS[key]!.to));
 
   const sectionLink = (key: keyof typeof SECTIONS) => {
     const s = SECTIONS[key]!;
     return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: 8 }} />;
   };
+  const sectionGroup = (heading: string, keys: string[]) => keys.length > 0 && (
+    <Stack component="section" aria-label={heading} gap={2} mt="xs">
+      <Text component="h2" size="xs" fw={600} c="dimmed" px="xs">{heading}</Text>
+      {keys.map(sectionLink)}
+    </Stack>
+  );
   const stockKeys = STOCK.filter((key) => RAIL[job].includes(key));
   const stockGrouped = stockKeys.length > 1;
-  const stockActive = stockKeys.some((key) => isActive(pathname, SECTIONS[key]!.to));
 
   return (
     <>
@@ -94,6 +93,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <AppShell header={{ height: 56 }} navbar={{ width: 232, breakpoint: "sm", collapsed: { mobile: true } }} padding="md">
       <AppShell.Header className="no-print">
         <Group h="100%" px="md" justify="space-between" wrap="nowrap">
+          <div className="shell-identity">
           <Link to="/" className="brand-link" aria-label="ProfitIndex, home">
             <Group gap={8} wrap="nowrap">
               <img src="/icon.svg" width={28} height={28} alt="" style={{ borderRadius: 7 }} />
@@ -102,6 +102,8 @@ export function Shell({ children }: { children: ReactNode }) {
               </Text>
             </Group>
           </Link>
+          <div id="shell-page-title" aria-hidden="true" />
+          </div>
           <Group gap={4} wrap="nowrap">
             <GlobalSearch />
             <HelpPanel />
@@ -146,26 +148,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />
       </AppShell.Header>
 
-      <AppShell.Navbar p="xs" className="no-print" aria-label="Sections">
+      <AppShell.Navbar visibleFrom="sm" p="xs" className="no-print" aria-label="Sections">
         <AppShell.Section grow component={ScrollArea} type="auto" scrollbarSize={8} offsetScrollbars="y">
         <Stack gap={2}>
           {job === "CLERK" ? RAIL.CLERK.map(sectionLink) : <>
           {sectionLink("home")}
-          {sales.length > 0 && (
-            <NavLink label="Sales" leftSection={<IconFileInvoice size={18} />} opened={salesActive || salesOpened} onChange={setSalesOpened} style={{ borderRadius: 8 }}>
-              {sales.map((key) => sectionLink(key))}
-            </NavLink>
-          )}
-          {purchases.length > 0 && (
-            <NavLink label="Purchases" leftSection={<IconReceipt2 size={18} />} opened={purchasesActive || purchasesOpened} onChange={setPurchasesOpened} style={{ borderRadius: 8 }}>
-              {purchases.map((key) => sectionLink(key))}
-            </NavLink>
-          )}
-          {stockGrouped ? (
-            <NavLink label="Warehouse" leftSection={<IconBox size={18} />} opened={stockActive || stockOpened} onChange={setStockOpened} style={{ borderRadius: 8 }}>
-              {stockKeys.map(sectionLink)}
-            </NavLink>
-          ) : null}
+          {sectionGroup("Sales", sales)}
+          {sectionGroup("Purchases", purchases)}
+          {stockGrouped ? sectionGroup("Warehouse", stockKeys) : null}
           {RAIL[job].filter((key) => key !== "home" && !SALES.includes(key) && !PURCHASES.includes(key) && !(stockGrouped && STOCK.includes(key))).map((key) => sectionLink(key))}
           </>}
         </Stack>
@@ -202,6 +192,7 @@ export function Shell({ children }: { children: ReactNode }) {
             More
           </button>
         ) : null}
+        <div id="shell-phone-feedback" />
       </Box>
     </AppShell>
     </>

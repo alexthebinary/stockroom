@@ -1,9 +1,11 @@
-import { Button, Checkbox, Group, Menu, Text } from "@mantine/core";
+import { Button, Checkbox, Group, Menu, Text, Title } from "@mantine/core";
 import { IconColumns3 } from "@tabler/icons-react";
 import { useLocalStore } from "../lib/localStore";
 import { useMediaQuery } from "@mantine/hooks";
 import { type ReactNode, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { usePhone } from "../lib/phone";
+import { SwipeRow } from "./PhoneList";
 import { Ruled, RuledRow } from "./Ruled";
 
 export type Column<T> = {
@@ -56,7 +58,11 @@ type Props<T> = {
   onOpen?: (row: T) => void;
   empty: ReactNode;
   /** The two-line version for phones. */
-  phone: (row: T) => { title: ReactNode; meta?: ReactNode; aside?: ReactNode };
+  phone: (row: T, grouped: boolean) => { title: ReactNode; meta?: ReactNode; aside?: ReactNode };
+  /** Group compact rows by their vendor or customer on phones. */
+  phoneGroup?: (row: T) => { key: string | number; label: string };
+  phoneInset?: boolean;
+  phoneActions?: (row: T) => ReactNode;
   selectable?: Selectable<T>;
   /** Names this table so each person can choose which columns show (kept in this browser). */
   id?: string;
@@ -69,7 +75,8 @@ type Props<T> = {
 };
 
 /** One list pattern for every document and item list: a one-line-per-row table on wide screens, ruled rows on phones. */
-export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onOpen, empty, phone, selectable, id, prefetch, toolbar, selectionActions }: Props<T>) {
+export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, phoneActions, selectable, id, prefetch, toolbar, selectionActions }: Props<T>) {
+  const isPhone = usePhone();
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
   const navigate = useNavigate();
   const [hidden, setHidden] = useLocalStore<string[]>(`pi.cols.${id ?? "_"}`, []);
@@ -86,18 +93,37 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
   if (rows.length === 0) return <Ruled label={label} empty={empty} />;
 
   if (!wide) {
-    return (
-      <Ruled label={label}>
-        {rows.map((row) => {
-          const { title, meta, aside } = phone(row);
-          return onOpen && !to ? (
-            <RuledRow key={rowKey(row)} title={<button type="button" className="row-open" onClick={() => onOpen(row)}>{title}</button>} meta={meta} aside={aside} />
-          ) : (
-            <RuledRow key={rowKey(row)} to={to?.(row)} title={title} meta={meta} aside={aside} />
-          );
-        })}
-      </Ruled>
-    );
+    const grouped = isPhone && phoneGroup != null;
+    const renderRow = (row: T) => {
+      const { title, meta, aside } = phone(row, grouped);
+      const actions = isPhone && phoneActions?.(row);
+      const content = (
+        <RuledRow key={rowKey(row)} to={to?.(row)} meta={meta} aside={aside}
+          title={onOpen && !to ? <button type="button" className="row-open" onClick={() => onOpen(row)}>{title}</button> : title} />
+      );
+      return actions ? <SwipeRow key={rowKey(row)} actions={actions} label={typeof title === "string" ? title : rowName(row)}>{content}</SwipeRow> : content;
+    };
+    if (grouped) {
+      const groups = new Map<string | number, { label: string; rows: T[] }>();
+      for (const row of rows) {
+        const { key, label: groupLabel } = phoneGroup(row);
+        const group = groups.get(key);
+        if (group) group.rows.push(row);
+        else groups.set(key, { label: groupLabel, rows: [row] });
+      }
+      return (
+        <div className="phone-inset-groups" role="group" aria-label={label}>
+          {[...groups].map(([key, group]) => (
+            <section key={key} className="phone-inset">
+              <Title order={2} className="phone-group-title">{group.label}</Title>
+              <Ruled label={group.label}>{group.rows.map(renderRow)}</Ruled>
+            </section>
+          ))}
+        </div>
+      );
+    }
+    const list = <Ruled label={label}>{rows.map(renderRow)}</Ruled>;
+    return isPhone && phoneInset ? <div className="phone-inset">{list}</div> : list;
   }
 
   const open = (row: T) => (to ? navigate(to(row)) : onOpen?.(row));
@@ -138,6 +164,7 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
         </Group>
       </Group>
     ) : null}
+    <div className="data-table-scroll">
     <table className="data-table">
       <caption className="visually-hidden">{label}</caption>
       <colgroup>
@@ -186,6 +213,7 @@ export function DataTable<T>({ rows, rowKey, columns: allColumns, label, to, onO
         ))}
       </tbody>
     </table>
+    </div>
     </>
   );
 }

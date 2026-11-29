@@ -1,10 +1,13 @@
-import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Button, Card, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AgingList, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { useFormLink } from "../../components/FormSheet";
+import { PullToRefresh } from "../../components/PhoneList";
+import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -63,13 +66,13 @@ type Invoice = InvoiceSummary & {
   payments: { id: number; number: string; amountCents: number; paidAt: string; method: string }[];
 };
 
-/** Subtotal, Shipping & Handling, Sales Tax (rate and amount), Total: always in this order, Total last. */
+/** Subtotal, Shipping & handling, Sales tax (rate and amount), Total: always in this order, Total last. */
 export function SalesTotals({ subtotalCents, shippingCents, taxRatePct, taxCents, totalCents }: { subtotalCents: number; shippingCents: number; taxRatePct: number; taxCents: number; totalCents: number }) {
   return (
     <Stack gap={4} maw={360} ml="auto" aria-label="Order totals">
       <Group justify="space-between"><Text>Subtotal</Text><Money cents={subtotalCents} /></Group>
-      <Group justify="space-between"><Text>Shipping &amp; Handling</Text><Money cents={shippingCents} /></Group>
-      <Group justify="space-between"><Text>Sales Tax ({taxRatePct}%)</Text><Money cents={taxCents} /></Group>
+      <Group justify="space-between"><Text>Shipping &amp; handling</Text><Money cents={shippingCents} /></Group>
+      <Group justify="space-between"><Text>Sales tax ({taxRatePct}%)</Text><Money cents={taxCents} /></Group>
       <Group justify="space-between"><Text fw={700}>Total</Text><Text fw={700}><Money cents={totalCents} /></Text></Group>
     </Stack>
   );
@@ -148,21 +151,22 @@ export function SalesOrders() {
     return next;
   });
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
-  const activeCount = (["customerId", "invoicingStatus", "paymentStatus", "shippingStatus", "from", "to"] as const).filter((key) => filters[key]).length + (filters.lifecycle !== "OPEN" ? 1 : 0);
+  const activeCount = (["customerId", "invoicingStatus", "paymentStatus", "shippingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["sales-orders", "ALL"], queryFn: () => get<SalesOrder[]>("/sales-orders?lifecycle=ALL") });
   if (orders.error) return <><PageHeader title="Sales orders" /><Problem error={orders.error} retry={() => void orders.refetch()} /></>;
   if (!orders.data) return <><PageHeader title="Sales orders" /><Loading /></>;
   const filtered = filterOrders(orders.data, filters);
+  const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const customers = [...new Map(orders.data.flatMap((order) => order.customer ? [[String(order.customer.id), order.customer.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <>
+    <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
         title="Sales orders"
-        subtitle="An order commits to sell. Ship takes the stock out, and the invoice posts what the customer owes."
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
       <Stack gap="sm" mb="lg">
         <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
         <Group>
@@ -176,7 +180,6 @@ export function SalesOrders() {
             <Select label="Invoicing" placeholder="All invoicing statuses" data={filterOptions.invoicingStatus} value={filters.invoicingStatus || null} onChange={(value) => updateFilter("invoicingStatus", value)} clearable />
             <Select label="Payment" placeholder="All payment statuses" data={filterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
             <Select label="Shipping" placeholder="All shipping statuses" data={filterOptions.shippingStatus} value={filters.shippingStatus || null} onChange={(value) => updateFilter("shippingStatus", value)} clearable />
-            <Select label="Lifecycle" data={filterOptions.lifecycle} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} allowDeselect={false} />
             <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
             <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
           </SimpleGrid>
@@ -210,13 +213,14 @@ export function SalesOrders() {
           { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusBadge status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
           { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (order) => <Money cents={order.totalCents} /> },
         ]}
-        phone={(order) => ({
-          title: `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
+        phoneGroup={(order) => ({ key: order.customerId ?? "unassigned", label: order.customer?.name ?? "Customer not set" })}
+        phone={(order, grouped) => ({
+          title: grouped ? order.number : `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
           meta: <Stack gap={6} mt={4}><span>By {order.createdBy} · {formatDate(order.createdAt)}{order.lifecycle !== "OPEN" ? ` · ${order.lifecycle.toLowerCase()}` : ""}</span><Axes order={order} /></Stack>,
           aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
         })}
       />
-    </>
+    </PullToRefresh>
   );
 }
 
@@ -313,8 +317,8 @@ export function NewSalesOrder() {
           <Group><Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button></Group>
         </Stack>
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <NumberInput label="Shipping & Handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
-          <NumberInput label="Sales Tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
+          <NumberInput label="Shipping & handling $" value={shipping} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setShipping(Number(v) || 0)} />
+          <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setTaxRate(Number(v) || 0)} />
         </SimpleGrid>
         <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
         {failed ? <Alert role="alert" color="orange" title="The order was not created">{failed} Nothing was saved.</Alert> : null}
@@ -393,7 +397,8 @@ export function SalesOrderDetail() {
   }, `${current.number} saved`);
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={`${current.customer?.name ?? "Customer not set"} · from ${current.warehouse?.name ?? "warehouse"} · by ${current.createdBy}`} action={<Axes order={current} />} />
+      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={current.customer?.name ?? "Customer not set"} action={<Axes order={current} />} />
+      <Text size="sm" c="dimmed">From {current.warehouse?.name ?? "warehouse"} · by {current.createdBy}</Text>
       <Card withBorder className="section">
         <Table.ScrollContainer minWidth={640}>
           <Table>
@@ -441,8 +446,8 @@ export function SalesOrderDetail() {
         ) : null}
         {open ? (
           <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
-            <NumberInput label="Shipping & Handling $" value={shipping} min={0} decimalScale={2} hideControls onChange={(v) => setShipping(Number(v) || 0)} />
-            <NumberInput label="Sales Tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls onChange={(v) => setTaxRate(Number(v) || 0)} />
+            <NumberInput label="Shipping & handling $" value={shipping} min={0} decimalScale={2} hideControls onChange={(v) => setShipping(Number(v) || 0)} />
+            <NumberInput label="Sales tax rate %" value={taxRate} min={0} max={100} decimalScale={2} hideControls onChange={(v) => setTaxRate(Number(v) || 0)} />
           </SimpleGrid>
         ) : null}
         <Group mt="md" justify="flex-end"><SalesTotals {...current} /></Group>
@@ -482,37 +487,45 @@ export function SalesOrderDetail() {
 }
 
 export function Invoices() {
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "all" ? "all" : "unpaid";
+  const invoices = useQuery({ queryKey: ["customer-invoices"], queryFn: () => get<Invoice[]>("/customer-invoices") });
+  const aging = useQuery({ queryKey: ["ar-aging"], queryFn: () => get<ReceivablesAging>("/reports/ar-aging") });
+  const groups = aging.data?.customers.map(({ customer, totalCents, invoices }) => ({ party: customer, totalCents, entries: invoices }));
+  const unpaid = groups?.reduce((sum, group) => sum + group.entries.length, 0);
+  const tabs = [
+    { value: "unpaid", label: "Unpaid", count: unpaid },
+    { value: "all", label: "All", count: invoices.data?.length },
+  ];
+  const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
   return (
-    <>
-      <PageHeader title="Invoices" subtitle="Posted from a sales order. A payment clears what the customer still owes." />
-      <Tabs value={tab} onChange={(value) => setParams((previous) => {
-        const next = new URLSearchParams(previous);
-        if (value === "all") next.set("tab", value);
-        else next.delete("tab");
-        return next;
-      }, { replace: true })} keepMounted={false}>
-        <Tabs.List mb="md">
-          <Tabs.Tab value="unpaid">Unpaid</Tabs.Tab>
-          <Tabs.Tab value="all">All</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="unpaid" className="tab-fade"><UnpaidInvoices /></Tabs.Panel>
-        <Tabs.Panel value="all" className="tab-fade"><AllInvoices /></Tabs.Panel>
-      </Tabs>
-    </>
+    <PullToRefresh onRefresh={() => Promise.all([invoices.refetch(), aging.refetch()])}>
+      <PageHeader title="Invoices" subtitle="Track what customers owe." />
+      <AgingSummary kind="invoice" groups={groups} />
+      <PageTabs tabs={tabs} {...selection} label="Invoice views">
+        <PageTabPanel value="unpaid" className="tab-fade">
+          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
+        </PageTabPanel>
+        <PageTabPanel value="all" className="tab-fade">
+          {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
+        </PageTabPanel>
+      </PageTabs>
+    </PullToRefresh>
   );
 }
 
-function AllInvoices() {
-  const invoices = useQuery({ queryKey: ["customer-invoices"], queryFn: () => get<Invoice[]>("/customer-invoices") });
-  if (invoices.error) return <Problem error={invoices.error} retry={invoices.refetch} />;
-  if (!invoices.data) return <Loading />;
+function invoicePaymentAction(id: number, tab: string) {
+  return (
+    <Button component={Link} to={`/sales/invoices/${id}?tab=${tab}#record-payment`} size="compact-md">
+      Record payment
+    </Button>
+  );
+}
+
+function AllInvoices({ rows }: { rows: Invoice[] }) {
   return (
     <DataTable
       id="customer-invoices"
       label="Invoices"
-      rows={invoices.data}
+      rows={rows}
       rowKey={(invoice) => invoice.id}
       to={(invoice) => `/sales/invoices/${invoice.id}?tab=all`}
       selectable={{ filename: "invoices-selected.csv", csv: (invoice) => ({ Invoice: invoice.number, Customer: invoice.customer?.name, Order: invoice.salesOrder?.number, Status: invoice.status, Due: formatDate(invoice.dueDate), Total: (invoice.totalCents / 100).toFixed(2), Open: (invoice.openCents / 100).toFixed(2) }) }}
@@ -525,8 +538,10 @@ function AllInvoices() {
         { key: "status", label: "Status", width: 110, render: (invoice) => <StatusBadge status={invoice.status} /> },
         { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
       ]}
-      phone={(invoice) => ({
-        title: `${invoice.number} · ${invoice.customer?.name ?? ""}`,
+      phoneActions={(invoice) => invoice.status === "POSTED" && invoice.openCents > 0 ? invoicePaymentAction(invoice.id, "all") : null}
+      phoneGroup={(invoice) => ({ key: invoice.customer?.id ?? "unassigned", label: invoice.customer?.name ?? "Customer not set" })}
+      phone={(invoice, grouped) => ({
+        title: grouped ? invoice.number : `${invoice.number} · ${invoice.customer?.name ?? ""}`,
         meta: <span>Due {formatDate(invoice.dueDate)} · {invoice.status.toLowerCase()}</span>,
         aside: <Text fw={600}><Money cents={invoice.openCents} /></Text>,
       })}
@@ -535,9 +550,13 @@ function AllInvoices() {
 }
 
 export function InvoiceDetail() {
+  const formLink = useFormLink();
   const { id } = useParams();
+  const { hash } = useLocation();
+  const paymentForm = useRef<HTMLDivElement>(null);
   const [params] = useSearchParams();
-  const listUrl = params.get("tab") === "all" ? "/sales/invoices?tab=all" : "/sales/invoices";
+  const tab = params.get("tab");
+  const listUrl = tab === "all" || tab === "unpaid" ? `/sales/invoices?tab=${tab}` : "/sales/invoices";
   const queryClient = useQueryClient();
   const invoice = useQuery({ queryKey: ["customer-invoice", id], queryFn: () => get<Invoice>(`/customer-invoices/${id}`) });
   const eligibility = useReturnableInvoice(id, invoice.data?.status === "POSTED");
@@ -552,6 +571,13 @@ export function InvoiceDetail() {
   useEffect(() => {
     if (invoice.data) setAmount(invoice.data.openCents / 100);
   }, [invoice.data]);
+  const canPay = invoice.data?.status === "POSTED" && invoice.data.openCents > 0;
+  useEffect(() => {
+    if (!canPay || hash !== "#record-payment") return;
+    const target = paymentForm.current;
+    target?.scrollIntoView?.({ block: "start" });
+    target?.focus({ preventScroll: true });
+  }, [canPay, hash, id]);
   if (invoice.error) return <Problem error={invoice.error} retry={() => void invoice.refetch()} />;
   if (!invoice.data) return <Loading />;
   const current = invoice.data;
@@ -574,15 +600,16 @@ export function InvoiceDetail() {
       <PageHeader
         back={{ to: listUrl, label: "Invoices" }}
         title={current.number}
-        subtitle={`${current.customer?.name ?? "Customer"} · due ${formatDate(current.dueDate)}${current.salesOrder ? ` · ${current.salesOrder.number}` : ""}`}
+        subtitle={`Due ${formatDate(current.dueDate)}`}
         action={<Group>
           <StatusBadge status={current.status} />
           {current.status === "POSTED" && eligibility.isSuccess ? <>
             <Text size="sm" c="dimmed">{eligibleQty > 0 ? `${plural(eligibleQty, "unit")} available to return` : "No units available to return"}</Text>
-            {eligibleQty > 0 ? <Button component={Link} to={`/sales/invoices/${current.id}/return`}>Return items</Button> : null}
+            {eligibleQty > 0 ? <Button component={Link} {...formLink(`/sales/invoices/${current.id}/return`)}>Return items</Button> : null}
           </> : null}
         </Group>}
       />
+      <Text size="sm" c="dimmed">{current.customer?.name ?? "Customer"}{current.salesOrder ? ` · ${current.salesOrder.number}` : ""}</Text>
       <SimpleGrid cols={{ base: 2, sm: 3 }}>
         <Card withBorder className="section"><Text size="sm" c="dimmed">Total</Text><Money cents={current.totalCents} /></Card>
         <Card withBorder className="section"><Text size="sm" c="dimmed">{current.openCents < 0 ? "Customer credit" : "Open"}</Text><Money cents={current.openCents} /></Card>
@@ -625,8 +652,8 @@ export function InvoiceDetail() {
           ))}
         </Card>
       ) : null}
-      {current.status === "POSTED" && current.openCents > 0 ? (
-        <Card withBorder className="section">
+      {canPay ? (
+        <Card withBorder className="section record-payment" id="record-payment" ref={paymentForm} tabIndex={-1}>
           <Title order={3} mb="xs">Record payment</Title>
           <Group align="flex-end">
             <NumberInput
@@ -674,10 +701,3 @@ export function InvoiceDetail() {
 }
 
 type ReceivablesAging = { customers: { customer: AgingParty; totalCents: number; invoices: AgingEntry[] }[] };
-
-function UnpaidInvoices() {
-  const aging = useQuery({ queryKey: ["ar-aging"], queryFn: () => get<ReceivablesAging>("/reports/ar-aging") });
-  if (aging.error) return <Problem error={aging.error} retry={aging.refetch} />;
-  if (!aging.data) return <Loading />;
-  return <AgingList kind="invoice" groups={aging.data.customers.map(({ customer, totalCents, invoices }) => ({ party: customer, totalCents, entries: invoices }))} />;
-}

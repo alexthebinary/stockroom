@@ -31,7 +31,7 @@ function renderAt(path: string, route: string, key: unknown[], data: unknown, el
   }
 }
 
-const labelOrder = (html: string) => ["Subtotal", "Shipping &amp; Handling", "Sales Tax (", "Total"].map((l) => html.lastIndexOf(l));
+const labelOrder = (html: string) => ["Subtotal", "Shipping &amp; handling", "Sales tax (", "Total"].map((l) => html.lastIndexOf(l));
 
 describe("feedback #54: subtotal, shipping & handling, sales tax, total", () => {
   it("computes the order's subtotal, tax on (subtotal + shipping), and total", async () => {
@@ -91,7 +91,7 @@ describe("feedback #54: subtotal, shipping & handling, sales tax, total", () => 
     expect(sub).toBeLessThan(ship);
     expect(ship).toBeLessThan(tax);
     expect(tax).toBeLessThan(total);
-    expect(html).toContain("Sales Tax (8.25%)");
+    expect(html).toContain("Sales tax (8.25%)");
     expect(html).toContain("$48.71");
     expect(html).toContain("$15.00");
     expect(html).toContain("$3.71");

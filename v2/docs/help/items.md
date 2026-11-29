@@ -30,7 +30,7 @@ Transit units stay in inventory value at the item's company-wide average cost. T
 
 ## Stock adjustments and counts
 
-For a single opening stock entry, gain, loss or reclassification, open Stock → Stock adjustments and choose New transaction at the top of the page.
+For a single opening stock entry, gain, loss or reclassification, open Stock → Stock adjustments and choose New adjustment at the top of the page.
 
 For a shelf count, open Stock count. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.
 
@@ -42,4 +42,4 @@ Review lists only the lines whose count differs from on hand. Anything you did n
 
 ## Labels
 
-In Stock → Inventory, use Print label on an item row on your phone. On a larger screen, tick one or more items and choose Print labels. Each label has the SKU, the name and a barcode (the item's first barcode, or its SKU). Choose how many copies of each, then Print. Labels print alone, 4 by 2 inches.
+In Stock → Inventory, swipe an item row left or open its actions menu, then choose Print label. On a larger screen, tick one or more items and choose Print labels. Each label has the SKU, the name and a barcode (the item's first barcode, or its SKU). Choose how many copies of each, then Print. Labels print alone, 4 by 2 inches.

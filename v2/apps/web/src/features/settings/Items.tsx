@@ -1,13 +1,17 @@
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconPencil, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBlurErrors } from "../../components/form";
+import { useFormLink } from "../../components/FormSheet";
+import { PullToRefresh } from "../../components/PhoneList";
+import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { Loading, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
+import { usePhone } from "../../lib/phone";
 import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
@@ -18,7 +22,13 @@ type ReceiptRow = { id: number; number: string; state: string; receivedAt: strin
 type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null };
 type OtherTx = { number: string; type: string; date: string; qty: number; lines: number; actor: string };
 type Facets = { brands: string[]; categories: string[] };
-const STOCK_TABS = ["inventory", "receipts", "shipments", "adjustments", "transfers"] as const;
+const STOCK_TABS = [
+  { value: "inventory", label: "Inventory" },
+  { value: "receipts", label: "Warehouse receipts" },
+  { value: "shipments", label: "Sales shipments" },
+  { value: "adjustments", label: "Stock adjustments" },
+  { value: "transfers", label: "Transfers" },
+] as const;
 
 /** One CSV line of the Stock page's "Export CSV". */
 export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
@@ -27,10 +37,12 @@ export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
 
 /** Find an item: what's on the shelf, what's waiting for a bill, and its codes. Filter by brand and category. */
 export function Items() {
+  const formLink = useFormLink();
+  const phone = usePhone();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
-  const tab = STOCK_TABS.find((value) => value === requestedTab) ?? "inventory";
+  const tab = STOCK_TABS.find(({ value }) => value === requestedTab)?.value ?? "inventory";
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
@@ -39,8 +51,8 @@ export function Items() {
   const [bundleForm, setBundleForm] = useState<Item | "new" | null>(null);
   const [bundleSeed, setBundleSeed] = useState<Row[] | null>(null);
   const [shipping, setShipping] = useState<Item | null>(null);
-  const [newTx, setNewTx] = useState<TxKind | null>(null);
   const [debounced] = useDebouncedValue(search, 250);
+  const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors"), enabled: phone && tab === "inventory" });
   const facets = useQuery({ queryKey: ["item-facets"], queryFn: () => get<Facets>("/items/facets") });
   const query = new URLSearchParams();
   if (debounced) query.set("search", debounced);
@@ -58,10 +70,18 @@ export function Items() {
       queryClient.invalidateQueries({ queryKey: ["item-facets"] }),
     ]);
   };
+  const refreshList = {
+    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch(), vendors.refetch()]),
+    receipts: receipts.refetch,
+    shipments: shipments.refetch,
+    adjustments: otherTx.refetch,
+    transfers: () => Promise.all([transferWarehouses.refetch(), queryClient.refetchQueries({ queryKey: ["transfers"], type: "active" })]),
+  }[tab];
   return (
     <>
       <title>Stock · ProfitIndex</title>
-      <PageHeader title="Stock" subtitle="Items, receipts, adjustments and transfers." action={{
+      <PullToRefresh onRefresh={refreshList}>
+      <PageHeader title="Stock" action={{
         inventory: <Group gap="xs">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
           <Button variant="light" onClick={() => setBundleForm("new")}>Create bundle</Button>
@@ -69,25 +89,16 @@ export function Items() {
         </Group>,
         receipts: <Button component={Link} to="/receive">Receive</Button>,
         shipments: null,
-        adjustments: (
-          <Menu position="bottom-end" width={260}>
-            <Menu.Target><Button>New transaction</Button></Menu.Target>
-            <Menu.Dropdown>
-              {(Object.keys(TX_KINDS) as TxKind[]).map((k) => <Menu.Item key={k} onClick={() => setNewTx(k)}>{TX_KINDS[k].label}</Menu.Item>)}
-            </Menu.Dropdown>
-          </Menu>
-        ),
-        transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} to="/transfers/new">New transfer</Button> : null,
+        adjustments: <Button component={Link} {...formLink("/adjustments/new")}>New adjustment</Button>,
+        transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} {...formLink("/transfers/new")}>New transfer</Button> : null,
       }[tab]} />
-      <Tabs value={tab} onChange={(v) => setSearchParams(v && v !== "inventory" ? { tab: v } : {}, { replace: true })} keepMounted={false}>
-      <Tabs.List mb="md">
-        <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
-        <Tabs.Tab value="receipts">Warehouse receipts</Tabs.Tab>
-        <Tabs.Tab value="shipments">Sales shipments</Tabs.Tab>
-        <Tabs.Tab value="adjustments">Stock adjustments</Tabs.Tab>
-        <Tabs.Tab value="transfers">Transfers</Tabs.Tab>
-      </Tabs.List>
-      <Tabs.Panel value="inventory" className="tab-fade">
+      <PageTabs tabs={[...STOCK_TABS]} value={tab} label="Stock views" onChange={(v) => setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        if (v === "inventory") next.delete("tab");
+        else next.set("tab", v);
+        return next;
+      }, { replace: true })}>
+      <PageTabPanel value="inventory" className="tab-fade">
       <Stack gap="xs" mb="md">
         <TextInput aria-label="Search stock" placeholder="Search name, SKU, brand or barcode" value={search} onChange={(e) => setSearch(e.currentTarget.value)} size="md" />
         <SavedViews
@@ -136,6 +147,11 @@ export function Items() {
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
         ]}
+        phoneActions={(i) => <Button size="compact-md" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>}
+        phoneGroup={(i) => {
+          const vendor = vendors.data?.find((entry) => entry.id === i.defaultVendorId);
+          return { key: vendor?.id ?? "unassigned", label: vendor?.name ?? "Vendor not set" };
+        }}
         phone={(i) => {
           const v = valuation.data?.rows.find((r) => r.itemId === i.id);
           const detail = [
@@ -156,19 +172,20 @@ export function Items() {
                 {!i.isBundle && v?.held ? <span className="fig-unit fig-warn">{v.held} awaiting bill</span> : null}
                 {!i.isBundle && v?.transferInTransit ? <span className="fig-unit">{v.transferInTransit} in transfer</span> : null}
                 {i.isBundle ? <Button className="row-action" size="sm" variant="light" onClick={(e) => { e.stopPropagation(); setShipping(i); }} aria-label={`Ship ${i.name}`}>Ship</Button> : null}
-                <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>
+                {!phone ? <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button> : null}
               </>
             ),
           };
         }}
       />
       )}
-      </Tabs.Panel>
-      <Tabs.Panel value="receipts" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="receipts" className="tab-fade">
       <section aria-label="Warehouse receipts">
         {receipts.error ? <Problem error={receipts.error} retry={() => receipts.refetch()} /> : (
         <DataTable
           id="stock-receipts"
+          phoneInset
           prefetch={(r) => void queryClient.prefetchQuery({ queryKey: ["receipt", String(r.id)], queryFn: () => get(`/receipts/${r.id}`), staleTime: 30_000 })}
           label="Warehouse receipts"
           rows={receipts.data ?? []}
@@ -195,8 +212,8 @@ export function Items() {
         />
         )}
       </section>
-      </Tabs.Panel>
-      <Tabs.Panel value="shipments" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="shipments" className="tab-fade">
       <section aria-label="Sales shipments">
         {shipments.error ? <Problem error={shipments.error} retry={() => shipments.refetch()} /> : (
         <DataTable
@@ -215,20 +232,22 @@ export function Items() {
             { key: "by", label: "By", width: 140, render: (s) => s.actor },
             { key: "units", label: "Units", width: 90, align: "right", strong: true, render: (s) => s.units },
           ]}
-          phone={(s) => ({
+          phoneGroup={(s) => ({ key: s.customer?.id ?? "unassigned", label: s.customer?.name ?? "No customer" })}
+          phone={(s, grouped) => ({
             title: s.number,
-            meta: `${s.order?.number ?? "—"} · ${s.customer?.name ?? "No customer"} · ${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
+            meta: `${s.order?.number ?? "—"} · ${grouped ? "" : `${s.customer?.name ?? "No customer"} · `}${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
             aside: <><span className="fig">{s.units}</span><span className="fig-unit">{s.units === 1 ? "unit" : "units"}</span></>,
           })}
         />
         )}
       </section>
-      </Tabs.Panel>
-      <Tabs.Panel value="adjustments" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="adjustments" className="tab-fade">
       <section aria-label="Stock adjustments">
         {otherTx.error ? <Problem error={otherTx.error} retry={() => otherTx.refetch()} /> : (
         <DataTable
           id="stock-adjustments"
+          phoneInset
           label="Stock adjustments"
           rows={otherTx.data ?? []}
           rowKey={(t) => t.number}
@@ -250,15 +269,16 @@ export function Items() {
         />
         )}
       </section>
-      </Tabs.Panel>
-      <Tabs.Panel value="transfers" className="tab-fade">
+      </PageTabPanel>
+      <PageTabPanel value="transfers" className="tab-fade">
         <Stack gap="md">
           {transferWarehouses.error ? <Problem error={transferWarehouses.error} retry={() => transferWarehouses.refetch()} /> : null}
           {transferWarehouses.data && transferWarehouses.data.length < 2 ? <TransferWarehouseNotice /> : null}
           <TransferList />
         </Stack>
-      </Tabs.Panel>
-      </Tabs>
+      </PageTabPanel>
+      </PageTabs>
+      </PullToRefresh>
       <Modal opened={adding || editing != null} onClose={() => { setEditing(null); setAdding(false); }} title={itemModalTitle(editing != null)} size="lg">
         {adding || editing ? (
           <EditItem
@@ -289,19 +309,6 @@ export function Items() {
           />
         ) : null}
       </Modal>
-      <Modal opened={newTx != null} onClose={() => setNewTx(null)} title={newTx ? TX_KINDS[newTx].label : ""} size="lg">
-        {newTx ? (
-          <NewTransaction
-            key={newTx}
-            kind={newTx}
-            onPosted={async (docNumber) => {
-              setNewTx(null);
-              toastOk(`Posted ${docNumber}`);
-              await Promise.all([refreshItems(), queryClient.invalidateQueries({ queryKey: ["valuation"] }), queryClient.invalidateQueries({ queryKey: ["other-transactions"] })]);
-            }}
-          />
-        ) : null}
-      </Modal>
       <Modal opened={shipping != null} onClose={() => setShipping(null)} title={shipping ? `Ship ${shipping.name}` : "Ship bundle"}>
         {shipping ? (
           <ShipBundle
@@ -323,12 +330,29 @@ export const TX_KINDS = {
   OPENING: { label: "Opening stock", entry: "Dr Inventory asset · Cr Opening balance equity" },
   GAIN: { label: "Inventory adjustment gain", entry: "Dr Inventory asset · Cr Inventory adjustment gain" },
   LOSS: { label: "Inventory adjustment loss", entry: "Dr Inventory adjustment loss · Cr Inventory asset" },
-  RECLASS: { label: "Inventory Reclassification", entry: "Moves quantity and cost to a new item; the inventory asset total does not change" },
+  RECLASS: { label: "Inventory reclassification", entry: "Moves quantity and cost to a new item; the inventory asset total does not change" },
 } as const;
 type TxKind = keyof typeof TX_KINDS;
+const TX_CHOICES = (Object.keys(TX_KINDS) as TxKind[]).map((value) => ({ value, label: TX_KINDS[value].label }));
+
+export function NewAdjustment({ onClose }: { onClose: () => void }) {
+  const [params] = useSearchParams();
+  const queryClient = useQueryClient();
+  const [kind, setKind] = useState(() => TX_CHOICES.find(({ value }) => value === params.get("kind")?.toUpperCase())?.value ?? "GAIN");
+  return <NewTransaction key={kind} kind={kind} onChangeKind={setKind} onPosted={async (docNumber) => {
+    toastOk(`Posted ${docNumber}`);
+    await Promise.all(["items", "item-facets", "valuation", "other-transactions"]
+      .map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+    onClose();
+  }} />;
+}
 
 /** Opening stock, or a found (gain) / lost (loss) adjustment: one item line, posted to stock and the journal together. */
-export function NewTransaction({ kind, onPosted }: { kind: TxKind; onPosted: (docNumber: string) => Promise<void> }) {
+export function NewTransaction({ kind, onChangeKind, onPosted }: {
+  kind: TxKind;
+  onChangeKind?: (kind: TxKind) => void;
+  onPosted: (docNumber: string) => Promise<void>;
+}) {
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const valuation = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
@@ -377,6 +401,8 @@ export function NewTransaction({ kind, onPosted }: { kind: TxKind; onPosted: (do
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void post_(); }}>
     <Stack>
+      {onChangeKind ? <Select label="Transaction type" value={kind} data={TX_CHOICES} disabled={busy}
+        allowDeselect={false} onChange={(value) => { if (value) onChangeKind(value as TxKind); }} /> : null}
       <Text size="sm" c="dimmed">{TX_KINDS[kind].entry}. Posting is final; fix a mistake with a reversing adjustment.</Text>
       <Select
         label="Item" withAsterisk searchable

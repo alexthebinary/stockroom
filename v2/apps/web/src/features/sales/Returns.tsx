@@ -3,6 +3,8 @@ import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
+import { PullToRefresh } from "../../components/PhoneList";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -17,7 +19,7 @@ type ReturnSummary = {
   status: string;
   returnDate: string;
   totalCents: number;
-  invoice: { id: number; number: string; customer: { name: string } };
+  invoice: { id: number; number: string; customer: { id: number; name: string } };
   warehouse: { name: string };
 };
 type ReturnDetail = ReturnSummary & {
@@ -30,17 +32,30 @@ type ReturnDetail = ReturnSummary & {
 
 export function SalesReturns() {
   const returns = useQuery({ queryKey: ["sales-returns"], queryFn: () => get<ReturnSummary[]>("/sales-returns") });
+  const tabs = [
+    { value: "all", label: "All" },
+    { value: "draft", label: "Draft" },
+    { value: "posted", label: "Posted" },
+    { value: "void", label: "Void" },
+  ].map((tab) => ({
+    ...tab,
+    count: returns.data?.filter((doc) => tab.value === "all" || doc.status.toLowerCase() === tab.value).length,
+  }));
+  const selection = usePageTab(tabs, "all");
   return (
+    <PullToRefresh onRefresh={returns.refetch}>
     <Stack>
       <PageHeader title="Returns" />
+      <PageTabs tabs={tabs} {...selection} label="Return views">
+      <PageTabPanel value={selection.value} className="tab-fade">
       {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : !returns.data ? <Loading /> : (
         <DataTable
           id="sales-returns"
           label="Sales returns"
-          rows={returns.data}
+          rows={returns.data.filter((doc) => selection.value === "all" || doc.status.toLowerCase() === selection.value)}
           rowKey={(doc) => doc.id}
           to={(doc) => `/sales/returns/${doc.id}`}
-          empty={<>No returns yet. Open a posted invoice from <Anchor component={Link} to="/sales/invoices?tab=all">Invoices</Anchor> and choose Return items.</>}
+          empty={selection.value !== "all" ? "No returns in this view." : <>No returns yet. Open a posted invoice from <Anchor component={Link} to="/sales/invoices?tab=all">Invoices</Anchor> and choose Return items.</>}
           columns={[
             { key: "number", label: "Return", primary: true, strong: true, render: (doc) => doc.number },
             { key: "invoice", label: "Invoice", render: (doc) => doc.invoice.number },
@@ -49,14 +64,18 @@ export function SalesReturns() {
             { key: "status", label: "Status", render: (doc) => <StatusBadge status={doc.status} /> },
             { key: "credit", label: "Credit", align: "right", render: (doc) => <Money cents={doc.totalCents} /> },
           ]}
-          phone={(doc) => ({
-            title: `${doc.number} · ${doc.invoice.customer.name}`,
+          phoneGroup={(doc) => ({ key: doc.invoice.customer.id, label: doc.invoice.customer.name })}
+          phone={(doc, grouped) => ({
+            title: grouped ? doc.number : `${doc.number} · ${doc.invoice.customer.name}`,
             meta: <span>{formatDate(doc.returnDate)} · {doc.status.toLowerCase()}</span>,
             aside: <Money cents={doc.totalCents} />,
           })}
         />
       )}
+      </PageTabPanel>
+      </PageTabs>
     </Stack>
+    </PullToRefresh>
   );
 }
 
@@ -135,17 +154,16 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
       });
       await queryClient.invalidateQueries({ queryKey: ["sales-returns"] });
       await queryClient.invalidateQueries({ queryKey: ["customer-invoice", String(invoice.id)] });
-      navigate(`/sales/returns/${doc.id}`);
+      navigate(`/sales/returns/${doc.id}`, { replace: true });
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
   };
-  const invoiceLink = { to: `/sales/invoices/${invoice.id}`, label: invoice.number };
   return (
     <Stack gap="lg">
-      <PageHeader title="Return items" back={invoiceLink} subtitle={`Source invoice ${invoice.number}`} />
+      <Text c="dimmed" size="sm">Invoice {invoice.number}</Text>
       {eligible.length === 0 ? <Text c="dimmed">This invoice has no units available to return. <Anchor component={Link} to="/sales/invoices?tab=all">Browse invoices</Anchor></Text> : (
         <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <Stack gap="lg">
@@ -241,8 +259,9 @@ export function SalesReturnDetail() {
     <Stack gap="lg">
       <title>{doc.number} · ProfitIndex</title>
       <PageHeader title={doc.number} back={{ to: "/sales/returns", label: "Returns" }}
-        subtitle={`${doc.invoice.customer.name} · ${formatDate(doc.returnDate)} · ${doc.warehouse.name}`}
+        subtitle={`Returned ${formatDate(doc.returnDate)}`}
         action={<StatusBadge status={doc.status} />} />
+      <Text size="sm" c="dimmed">{doc.invoice.customer.name} · {doc.warehouse.name}</Text>
       <div className="detail-grid">
         <aside className="detail-aside" aria-label="Return summary">
           <div>
