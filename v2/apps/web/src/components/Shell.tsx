@@ -69,24 +69,24 @@ export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const job = profile?.job ?? "CLERK";
-  const [salesOpened, setSalesOpened] = useState(true);
-  const [purchasesOpened, setPurchasesOpened] = useState(true);
-  const [stockOpened, setStockOpened] = useState(true);
   const [companiesOpen, setCompaniesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const more = RAIL[job].filter((key) => !TABS[job].includes(key));
   const sales = SALES.filter((key) => RAIL[job].includes(key));
-  const salesActive = sales.some((key) => isActive(pathname, SECTIONS[key]!.to));
   const purchases = PURCHASES.filter((key) => RAIL[job].includes(key));
-  const purchasesActive = purchases.some((key) => isActive(pathname, SECTIONS[key]!.to));
 
   const sectionLink = (key: keyof typeof SECTIONS) => {
     const s = SECTIONS[key]!;
     return <NavLink key={key} component={RouterNavLink} to={s.to} label={s.label} leftSection={<s.icon size={18} />} active={isActive(pathname, s.to)} style={{ borderRadius: 8 }} />;
   };
+  const sectionGroup = (heading: string, keys: string[]) => keys.length > 0 && (
+    <Stack component="section" aria-label={heading} gap={2} mt="xs">
+      <Text component="h2" size="xs" fw={600} c="dimmed" px="xs">{heading}</Text>
+      {keys.map(sectionLink)}
+    </Stack>
+  );
   const stockKeys = STOCK.filter((key) => RAIL[job].includes(key));
   const stockGrouped = stockKeys.length > 1;
-  const stockActive = stockKeys.some((key) => isActive(pathname, SECTIONS[key]!.to));
 
   return (
     <>
@@ -151,21 +151,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <Stack gap={2}>
           {job === "CLERK" ? RAIL.CLERK.map(sectionLink) : <>
           {sectionLink("home")}
-          {sales.length > 0 && (
-            <NavLink label="Sales" leftSection={<IconFileInvoice size={18} />} opened={salesActive || salesOpened} onChange={setSalesOpened} style={{ borderRadius: 8 }}>
-              {sales.map((key) => sectionLink(key))}
-            </NavLink>
-          )}
-          {purchases.length > 0 && (
-            <NavLink label="Purchases" leftSection={<IconReceipt2 size={18} />} opened={purchasesActive || purchasesOpened} onChange={setPurchasesOpened} style={{ borderRadius: 8 }}>
-              {purchases.map((key) => sectionLink(key))}
-            </NavLink>
-          )}
-          {stockGrouped ? (
-            <NavLink label="Warehouse" leftSection={<IconBox size={18} />} opened={stockActive || stockOpened} onChange={setStockOpened} style={{ borderRadius: 8 }}>
-              {stockKeys.map(sectionLink)}
-            </NavLink>
-          ) : null}
+          {sectionGroup("Sales", sales)}
+          {sectionGroup("Purchases", purchases)}
+          {stockGrouped ? sectionGroup("Warehouse", stockKeys) : null}
           {RAIL[job].filter((key) => key !== "home" && !SALES.includes(key) && !PURCHASES.includes(key) && !(stockGrouped && STOCK.includes(key))).map((key) => sectionLink(key))}
           </>}
         </Stack>
