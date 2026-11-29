@@ -98,8 +98,9 @@ export function useReturnableInvoice(id: string | undefined, enabled = true) {
   return useQuery({ queryKey: ["returnable", id], queryFn: () => get<Returnable>(`/customer-invoices/${id}/returnable`), enabled: Boolean(id) && enabled });
 }
 
-export function NewSalesReturn({ invoiceId }: { invoiceId: string }) {
-  const invoice = useReturnableInvoice(invoiceId);
+export function NewSalesReturn() {
+  const { id } = useParams();
+  const invoice = useReturnableInvoice(id);
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const error = invoice.error ?? warehouses.error;
   if (error) return <Problem error={error} retry={() => { void invoice.refetch(); void warehouses.refetch(); }} />;

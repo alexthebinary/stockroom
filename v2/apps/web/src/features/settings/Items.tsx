@@ -52,6 +52,7 @@ export function Items() {
   const [bundleSeed, setBundleSeed] = useState<Row[] | null>(null);
   const [shipping, setShipping] = useState<Item | null>(null);
   const [debounced] = useDebouncedValue(search, 250);
+  const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors"), enabled: phone && tab === "inventory" });
   const facets = useQuery({ queryKey: ["item-facets"], queryFn: () => get<Facets>("/items/facets") });
   const query = new URLSearchParams();
   if (debounced) query.set("search", debounced);
@@ -70,7 +71,7 @@ export function Items() {
     ]);
   };
   const refreshList = {
-    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch()]),
+    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch(), vendors.refetch()]),
     receipts: receipts.refetch,
     shipments: shipments.refetch,
     adjustments: otherTx.refetch,
@@ -147,15 +148,18 @@ export function Items() {
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
         ]}
         phoneActions={(i) => <Button size="compact-md" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>}
-        phoneGroup={(i) => ({ key: i.category ?? "", label: i.category || "Uncategorized" })}
-        phone={(i, grouped) => {
+        phoneGroup={(i) => {
+          const vendor = vendors.data?.find((entry) => entry.id === i.defaultVendorId);
+          return { key: vendor?.id ?? "unassigned", label: vendor?.name ?? "Vendor not set" };
+        }}
+        phone={(i) => {
           const v = valuation.data?.rows.find((r) => r.itemId === i.id);
           const detail = [
             i.isBundle ? "Bundle" : null,
             i.sku + (i.isBundle ? ` · ${i.components?.map((c) => `${c.qty}× ${c.name}`).join(" + ")}` : ""),
             i.barcodes?.length ? i.barcodes.map((b) => b.raw).join(", ") : null,
             formatMeasurements(i),
-            [i.brand, grouped ? null : i.category].filter(Boolean).join(" · ") || null,
+            [i.brand, i.category].filter(Boolean).join(" · ") || null,
           ].filter(Boolean).join(" · ");
           const count = i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0);
           return {

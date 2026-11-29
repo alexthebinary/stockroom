@@ -1,5 +1,5 @@
 import { Alert, Button, Center, Loader, Stack } from "@mantine/core";
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, type Location, matchPath, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { FormSheet } from "./components/FormSheet";
@@ -75,19 +75,19 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
   const navigate = useNavigate();
   const returnInvoice = matchPath("/sales/invoices/:id/return", pathname)?.params.id;
   const origin = (location.state as { formFrom?: Location } | null)?.formFrom;
-  const close = () => {
+  const staticForms = {
+    "/bills/freight/new": "/bills",
+    "/transfers/new": "/items?tab=transfers",
+    "/adjustments/new": "/items?tab=adjustments",
+  };
+  const formBackground = returnInvoice
+    ? `/sales/invoices/${returnInvoice}`
+    : Object.entries(staticForms).find(([route]) => matchPath(route, pathname))?.[1];
+  const closeForm = () => {
     if (origin) navigate(-1);
-    else if (form) navigate(form.background, { replace: true });
+    else if (formBackground) navigate(formBackground, { replace: true });
   };
-  const forms: Record<string, { title: string; background: string; body: ReactNode }> = {
-    "/bills/freight/new": { title: "Freight bill", background: "/bills", body: <NewFreightBill /> },
-    "/transfers/new": { title: "New transfer", background: "/items?tab=transfers", body: <NewTransfer /> },
-    "/adjustments/new": { title: "New adjustment", background: "/items?tab=adjustments", body: <NewAdjustment onClose={close} /> },
-  };
-  const form = returnInvoice
-    ? { title: "Return items", background: `/sales/invoices/${returnInvoice}`, body: <NewSalesReturn invoiceId={returnInvoice} /> }
-    : forms[pathname];
-  const background = form ? origin ?? form.background : location;
+  const background = formBackground ? origin ?? formBackground : location;
   const pagePath = typeof background === "string" ? background.split("?")[0]! : background.pathname;
   if (required || pathname === "/setup") return <Suspense fallback={spinner}><SetupWizard /></Suspense>;
   if (!profile) return <ProfilePicker />;
@@ -122,7 +122,14 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/feedback" element={<FeedbackPage />} />
         <Route path="*" element={<PageHeader title="Page not found" action={<Button component={Link} to="/">Go to home</Button>} />} />
       </Routes>
-      {form ? <FormSheet key={pathname} title={form.title} onClose={close}>{form.body}</FormSheet> : null}
+      {formBackground ? (
+        <Routes>
+          <Route path="/bills/freight/new" element={<FormSheet title="Freight bill" onClose={closeForm}><NewFreightBill /></FormSheet>} />
+          <Route path="/sales/invoices/:id/return" element={<FormSheet title="Return items" onClose={closeForm}><NewSalesReturn /></FormSheet>} />
+          <Route path="/transfers/new" element={<FormSheet title="New transfer" onClose={closeForm}><NewTransfer /></FormSheet>} />
+          <Route path="/adjustments/new" element={<FormSheet title="New adjustment" onClose={closeForm}><NewAdjustment onClose={closeForm} /></FormSheet>} />
+        </Routes>
+      ) : null}
       </Suspense>
     </Shell>
   );

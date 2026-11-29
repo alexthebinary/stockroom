@@ -59,7 +59,7 @@ type Props<T> = {
   empty: ReactNode;
   /** The two-line version for phones. */
   phone: (row: T, grouped: boolean) => { title: ReactNode; meta?: ReactNode; aside?: ReactNode };
-  /** Group compact rows by their party or stock category on phones. */
+  /** Group compact rows by their vendor or customer on phones. */
   phoneGroup?: (row: T) => { key: string | number; label: string };
   phoneInset?: boolean;
   phoneActions?: (row: T) => ReactNode;
