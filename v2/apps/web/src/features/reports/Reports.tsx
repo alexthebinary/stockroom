@@ -510,7 +510,7 @@ function BundlesReport() {
           <Table>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Bundle name</Table.Th>
+                <Table.Th>Bundle Name</Table.Th>
                 <Table.Th>Bundle SKU</Table.Th>
                 <Table.Th ta="right">Qty per bundle</Table.Th>
                 <Table.Th ta="right">On hand</Table.Th>
