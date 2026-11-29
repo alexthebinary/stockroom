@@ -81,7 +81,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "team_settings", when: "How to add or remove people, manage the team, warehouses or vendors in settings.",
     answer: "Settings has Team, Warehouses & vendors, Accounts and Company. People add themselves from Who's working? Remove deactivates a profile. The setup link on Warehouses & vendors is where more are added.", screen: "settings" },
   { id: "chart_of_accounts", when: "How to add an account, change account assignment, or what the default accounts are.",
-    answer: "Settings, Accounts has Account assignment and the Chart of accounts. Enter Code, Name and type to add a posting account. Changing an unlocked assignment affects new entries only. Inventory 1200 has three locked roles: on hand, billed in transit, and shipped but not yet invoiced.", screen: "settings" },
+    answer: "Settings, Accounts has Account assignment and the Chart of accounts. Enter Code, Name and type to add a posting account. Inventory roles start on 1200 Inventory Asset and can use any active asset posting account. Set the default in Account assignment or choose a specific account for a document in Settings, Transaction map. Changes affect new entries only.", screen: "settings" },
   { id: "test_company", when: "How to try the app with a test company or fake data.",
     answer: "Open Settings, Company, Test companies, type a name and choose Create and open. A test company starts empty and doesn't touch your main books. An orange button at the bottom takes you back. Deleting a test company can't be undone.", screen: "settings" },
   { id: "sales_order", when: "How to create a sales order, ship it, or what a sales order does to stock.",

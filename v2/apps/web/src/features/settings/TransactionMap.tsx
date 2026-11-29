@@ -1,14 +1,14 @@
+import { isInventoryRole } from "@pi/domain";
 import { Alert, Badge, Button, Group, Modal, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { get, post, put } from "../../lib/api";
-import { formatAccount } from "./accountAssignments";
+import { formatAccount, postingAccountOptions, type PostingAccount as Account } from "./accountAssignments";
 
 type DocumentClass = "POSTING" | "NON_POSTING";
 type Side = "DEBIT" | "CREDIT";
-type Account = { id: number; code: string; name: string; isHeader: boolean; isActive: boolean };
 type LineInput = { side: Side; role: string; label: string; accountId: number | null };
-type MapLine = LineInput & { id: number; account: Account | null; defaultAccount: Account | null; locked: boolean };
+type MapLine = LineInput & { id: number; account: Account | null; defaultAccount: Account | null };
 type MapDocument = { id: number; name: string; class: DocumentClass; builtIn: boolean; lines: MapLine[] };
 type TransactionMapData = { accounts: Account[]; documents: MapDocument[] };
 
@@ -37,7 +37,7 @@ function AccountLines({ lines, side }: { lines: MapLine[]; side: Side }) {
   );
 }
 
-type DraftLine = LineInput & { key: number; locked?: boolean; defaultAccount?: Account | null; account?: Account | null };
+type DraftLine = LineInput & { key: number; defaultAccount?: Account | null };
 
 function blankLine(side: Side, key: number): DraftLine {
   return { key, side, role: `line-${key}`, label: "", accountId: null };
@@ -51,10 +51,6 @@ function DocumentEditor({ document, accounts, close }: { document: MapDocument |
     blankLine("DEBIT", 1), blankLine("CREDIT", 2),
   ]);
   const nextKey = useRef(Math.max(2, ...lines.map((line) => line.key)) + 1);
-  const inventoryIds = new Set(accounts.filter((account) => account.code === "1200").map((account) => account.id));
-  const options = accounts
-    .filter((account) => !account.isHeader && account.isActive && (!document?.builtIn || !inventoryIds.has(account.id)))
-    .map((account) => ({ value: String(account.id), label: formatAccount(account) }));
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -86,14 +82,16 @@ function DocumentEditor({ document, accounts, close }: { document: MapDocument |
             label="Document class" data={classes} value={documentClass}
             onChange={(value) => { if (value) setClass(value as DocumentClass); }} allowDeselect={false}
           />
+          {documentClass === "POSTING" && document?.builtIn && lines.some((line) => isInventoryRole(line.role)) && (
+            <Text size="sm" c="dimmed">Changing an inventory account affects new entries only.</Text>
+          )}
           {documentClass === "POSTING" && sides.map(({ value: side, label }) => (
             <Stack key={side} gap="xs">
               <Text fw={600}>{label}</Text>
-              {lines.filter((line) => line.side === side).map((line, index) => (
-                <Stack key={line.key} gap="xs">
-                  {line.locked ? (
-                    <Text size="sm">{line.account ? formatAccount(line.account) : line.label} · locked</Text>
-                  ) : (
+              {lines.filter((line) => line.side === side).map((line, index) => {
+                const options = postingAccountOptions(accounts, document?.builtIn ? line.role : undefined);
+                return (
+                  <Stack key={line.key} gap="xs">
                     <Select
                       label={document?.builtIn ? line.label : `${label} account ${index + 1}`}
                       data={document?.builtIn && line.defaultAccount
@@ -103,15 +101,15 @@ function DocumentEditor({ document, accounts, close }: { document: MapDocument |
                       onChange={(value) => editLine(line.key, { accountId: value && value !== defaultOption ? Number(value) : null })}
                       searchable allowDeselect={!document?.builtIn}
                     />
-                  )}
-                  {!document?.builtIn && (
-                    <Group align="end" wrap="nowrap">
-                      <TextInput label={`${label} purpose ${index + 1}`} value={line.label} onChange={(event) => editLine(line.key, { label: event.currentTarget.value })} maxLength={160} flex={1} />
-                      <Button variant="subtle" aria-label={`Remove ${label.toLowerCase()} line ${index + 1}`} onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Remove</Button>
-                    </Group>
-                  )}
-                </Stack>
-              ))}
+                    {!document?.builtIn && (
+                      <Group align="end" wrap="nowrap">
+                        <TextInput label={`${label} purpose ${index + 1}`} value={line.label} onChange={(event) => editLine(line.key, { label: event.currentTarget.value })} maxLength={160} flex={1} />
+                        <Button variant="subtle" aria-label={`Remove ${label.toLowerCase()} line ${index + 1}`} onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}>Remove</Button>
+                      </Group>
+                    )}
+                  </Stack>
+                );
+              })}
               {!document?.builtIn && <Button variant="default" w="fit-content" onClick={() => {
                 const line = blankLine(side, nextKey.current++);
                 setLines((current) => [...current, line]);
