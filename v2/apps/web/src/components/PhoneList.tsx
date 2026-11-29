@@ -51,10 +51,6 @@ export function SwipeRow({ children, actions, label }: PropsWithChildren<{ actio
         event.preventDefault();
         event.stopPropagation();
       }}>
-      <div ref={tray} id={id} className="swipe-row-actions" inert={!open} data-swipe-control
-        data-open={open || undefined} data-dragging={offset !== null || undefined}>
-        {actions}
-      </div>
       <div className="swipe-row-main" data-dragging={offset !== null || undefined}
         style={{ transform: `translateX(${offset ?? (open ? -width() : 0)}px)` }}>
         <div inert={open}>{children}</div>
@@ -63,6 +59,10 @@ export function SwipeRow({ children, actions, label }: PropsWithChildren<{ actio
           onClick={() => setOpen(!open)}>
           <IconDots size={19} aria-hidden="true" />
         </ActionIcon>
+      </div>
+      <div ref={tray} id={id} className="swipe-row-actions" inert={!open} data-swipe-control
+        data-open={open || undefined} data-dragging={offset !== null || undefined}>
+        {actions}
       </div>
     </div>
   );
