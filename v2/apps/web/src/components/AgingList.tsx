@@ -4,16 +4,26 @@ import { formatDate, Money, Stat, usd } from "./ui";
 
 export type AgingParty = { id: number; name: string };
 export type AgingEntry = { id: number; number: string; dueDate: string; openCents: number; bucket: string; vendorInvoiceNumber?: string | null };
-type AgingGroup = { party: AgingParty; totalCents: number; entries: AgingEntry[] };
+export type AgingGroup = { party: AgingParty; totalCents: number; entries: AgingEntry[] };
+
+export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "bill" | "invoice" }) {
+  const bills = kind === "bill";
+  const total = groups?.reduce((sum, group) => sum + group.totalCents, 0);
+  const late = groups?.flatMap((group) => group.entries)
+    .filter((entry) => entry.bucket !== "current" && (bills || entry.openCents > 0))
+    .reduce((sum, entry) => sum + entry.openCents, 0);
+  return (
+    <SimpleGrid cols={3} spacing={{ base: "xs", sm: "lg" }} mb="lg">
+      <Stat label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
+      <Stat label="Past due" value={usd(late)} tone={late && late > 0 ? "warn" : undefined} />
+      <Stat label={bills ? "Vendors" : "Customers"} value={groups?.length ?? "—"} />
+    </SimpleGrid>
+  );
+}
 
 export function AgingList({ groups, kind }: { groups: AgingGroup[]; kind: "bill" | "invoice" }) {
   const bills = kind === "bill";
   const document = bills ? "Bill" : "Invoice";
-  const parties = bills ? "Vendors" : "Customers";
-  const total = groups.reduce((sum, group) => sum + group.totalCents, 0);
-  const late = groups.flatMap((group) => group.entries)
-    .filter((entry) => entry.bucket !== "current" && (bills || entry.openCents > 0))
-    .reduce((sum, entry) => sum + entry.openCents, 0);
   const due = (entry: AgingEntry) => {
     if (!bills && entry.openCents < 0) return "Customer credit";
     if (entry.bucket === "current") return formatDate(entry.dueDate);
@@ -27,11 +37,6 @@ export function AgingList({ groups, kind }: { groups: AgingGroup[]; kind: "bill"
   ];
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="lg">
-        <Stat label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
-        <Stat label="Past due" value={usd(late)} tone={late > 0 ? "warn" : undefined} />
-        <Stat label={parties} value={groups.length} />
-      </SimpleGrid>
       {groups.length === 0 ? <Text c="dimmed">Nothing owed.</Text> : null}
       {groups.map(({ party, totalCents, entries }) => (
         <Stack key={party.id} component="section" aria-labelledby={`aging-${kind}-${party.id}`} gap="xs">

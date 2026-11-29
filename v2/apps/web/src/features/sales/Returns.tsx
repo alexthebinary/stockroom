@@ -1,8 +1,9 @@
-import { Alert, Anchor, Button, Card, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Table, Tabs, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -30,17 +31,29 @@ type ReturnDetail = ReturnSummary & {
 
 export function SalesReturns() {
   const returns = useQuery({ queryKey: ["sales-returns"], queryFn: () => get<ReturnSummary[]>("/sales-returns") });
+  const tabs = [
+    { value: "all", label: "All" },
+    { value: "draft", label: "Draft" },
+    { value: "posted", label: "Posted" },
+    { value: "void", label: "Void" },
+  ].map((tab) => ({
+    ...tab,
+    count: returns.data?.filter((doc) => tab.value === "all" || doc.status.toLowerCase() === tab.value).length,
+  }));
+  const selection = usePageTab(tabs, "all");
   return (
     <Stack>
       <PageHeader title="Returns" />
+      <PageTabs tabs={tabs} {...selection} label="Return views">
+      <Tabs.Panel value={selection.value} className="tab-fade">
       {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : !returns.data ? <Loading /> : (
         <DataTable
           id="sales-returns"
           label="Sales returns"
-          rows={returns.data}
+          rows={returns.data.filter((doc) => selection.value === "all" || doc.status.toLowerCase() === selection.value)}
           rowKey={(doc) => doc.id}
           to={(doc) => `/sales/returns/${doc.id}`}
-          empty={<>No returns yet. Open a posted invoice from <Anchor component={Link} to="/sales/invoices?tab=all">Invoices</Anchor> and choose Return items.</>}
+          empty={selection.value !== "all" ? "No returns in this view." : <>No returns yet. Open a posted invoice from <Anchor component={Link} to="/sales/invoices?tab=all">Invoices</Anchor> and choose Return items.</>}
           columns={[
             { key: "number", label: "Return", primary: true, strong: true, render: (doc) => doc.number },
             { key: "invoice", label: "Invoice", render: (doc) => doc.invoice.number },
@@ -56,6 +69,8 @@ export function SalesReturns() {
           })}
         />
       )}
+      </Tabs.Panel>
+      </PageTabs>
     </Stack>
   );
 }

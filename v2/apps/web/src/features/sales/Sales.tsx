@@ -4,7 +4,8 @@ import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, Ic
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AgingList, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { orderLifecycleTabs, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -148,12 +149,13 @@ export function SalesOrders() {
     return next;
   });
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
-  const activeCount = (["customerId", "invoicingStatus", "paymentStatus", "shippingStatus", "from", "to"] as const).filter((key) => filters[key]).length + (filters.lifecycle !== "OPEN" ? 1 : 0);
+  const activeCount = (["customerId", "invoicingStatus", "paymentStatus", "shippingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["sales-orders", "ALL"], queryFn: () => get<SalesOrder[]>("/sales-orders?lifecycle=ALL") });
   if (orders.error) return <><PageHeader title="Sales orders" /><Problem error={orders.error} retry={() => void orders.refetch()} /></>;
   if (!orders.data) return <><PageHeader title="Sales orders" /><Loading /></>;
   const filtered = filterOrders(orders.data, filters);
+  const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const customers = [...new Map(orders.data.flatMap((order) => order.customer ? [[String(order.customer.id), order.customer.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
@@ -163,6 +165,7 @@ export function SalesOrders() {
         subtitle="An order commits to sell. Ship takes the stock out, and the invoice posts what the customer owes."
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
       <Stack gap="sm" mb="lg">
         <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
         <Group>
@@ -176,7 +179,6 @@ export function SalesOrders() {
             <Select label="Invoicing" placeholder="All invoicing statuses" data={filterOptions.invoicingStatus} value={filters.invoicingStatus || null} onChange={(value) => updateFilter("invoicingStatus", value)} clearable />
             <Select label="Payment" placeholder="All payment statuses" data={filterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
             <Select label="Shipping" placeholder="All shipping statuses" data={filterOptions.shippingStatus} value={filters.shippingStatus || null} onChange={(value) => updateFilter("shippingStatus", value)} clearable />
-            <Select label="Lifecycle" data={filterOptions.lifecycle} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} allowDeselect={false} />
             <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
             <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
           </SimpleGrid>
@@ -482,37 +484,37 @@ export function SalesOrderDetail() {
 }
 
 export function Invoices() {
-  const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "all" ? "all" : "unpaid";
+  const invoices = useQuery({ queryKey: ["customer-invoices"], queryFn: () => get<Invoice[]>("/customer-invoices") });
+  const aging = useQuery({ queryKey: ["ar-aging"], queryFn: () => get<ReceivablesAging>("/reports/ar-aging") });
+  const groups = aging.data?.customers.map(({ customer, totalCents, invoices }) => ({ party: customer, totalCents, entries: invoices }));
+  const unpaid = groups?.reduce((sum, group) => sum + group.entries.length, 0);
+  const tabs = [
+    { value: "unpaid", label: "Unpaid", count: unpaid },
+    { value: "all", label: "All", count: invoices.data?.length },
+  ];
+  const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
   return (
     <>
       <PageHeader title="Invoices" subtitle="Posted from a sales order. A payment clears what the customer still owes." />
-      <Tabs value={tab} onChange={(value) => setParams((previous) => {
-        const next = new URLSearchParams(previous);
-        if (value === "all") next.set("tab", value);
-        else next.delete("tab");
-        return next;
-      }, { replace: true })} keepMounted={false}>
-        <Tabs.List mb="md">
-          <Tabs.Tab value="unpaid">Unpaid</Tabs.Tab>
-          <Tabs.Tab value="all">All</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="unpaid" className="tab-fade"><UnpaidInvoices /></Tabs.Panel>
-        <Tabs.Panel value="all" className="tab-fade"><AllInvoices /></Tabs.Panel>
-      </Tabs>
+      <AgingSummary kind="invoice" groups={groups} />
+      <PageTabs tabs={tabs} {...selection} label="Invoice views">
+        <Tabs.Panel value="unpaid" className="tab-fade">
+          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} /> : <Loading />}
+        </Tabs.Panel>
+        <Tabs.Panel value="all" className="tab-fade">
+          {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={rows} /> : <Loading />}
+        </Tabs.Panel>
+      </PageTabs>
     </>
   );
 }
 
-function AllInvoices() {
-  const invoices = useQuery({ queryKey: ["customer-invoices"], queryFn: () => get<Invoice[]>("/customer-invoices") });
-  if (invoices.error) return <Problem error={invoices.error} retry={invoices.refetch} />;
-  if (!invoices.data) return <Loading />;
+function AllInvoices({ rows }: { rows: Invoice[] }) {
   return (
     <DataTable
       id="customer-invoices"
       label="Invoices"
-      rows={invoices.data}
+      rows={rows}
       rowKey={(invoice) => invoice.id}
       to={(invoice) => `/sales/invoices/${invoice.id}?tab=all`}
       selectable={{ filename: "invoices-selected.csv", csv: (invoice) => ({ Invoice: invoice.number, Customer: invoice.customer?.name, Order: invoice.salesOrder?.number, Status: invoice.status, Due: formatDate(invoice.dueDate), Total: (invoice.totalCents / 100).toFixed(2), Open: (invoice.openCents / 100).toFixed(2) }) }}
@@ -674,10 +676,3 @@ export function InvoiceDetail() {
 }
 
 type ReceivablesAging = { customers: { customer: AgingParty; totalCents: number; invoices: AgingEntry[] }[] };
-
-function UnpaidInvoices() {
-  const aging = useQuery({ queryKey: ["ar-aging"], queryFn: () => get<ReceivablesAging>("/reports/ar-aging") });
-  if (aging.error) return <Problem error={aging.error} retry={aging.refetch} />;
-  if (!aging.data) return <Loading />;
-  return <AgingList kind="invoice" groups={aging.data.customers.map(({ customer, totalCents, invoices }) => ({ party: customer, totalCents, entries: invoices }))} />;
-}

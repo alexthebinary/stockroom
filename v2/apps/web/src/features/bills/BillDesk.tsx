@@ -1,9 +1,10 @@
-import { Badge, Button, Card, Modal, Select, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
+import { Button, Card, Modal, Select, SimpleGrid, Stack, Tabs, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { AgingList, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { Link } from "react-router-dom";
+import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
+import { PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, StatusBadge, toastErr, toastOk } from "../../components/ui";
 import { get, post } from "../../lib/api";
@@ -38,13 +39,20 @@ export function billDetailCsv(bills: Bill[], items: Pick<Item, "id" | "sku" | "n
 
 /** The accounting inbox: what the dock received that needs a bill, then what's posted and unpaid. */
 export function BillDesk() {
-  const [params, setParams] = useSearchParams();
-  const requested = params.get("tab") ?? "";
-  const tab = ["unpaid", "unknown", "all"].includes(requested) ? requested : "review";
   const bills = useQuery({ queryKey: ["bills"], queryFn: () => get<Bill[]>("/bills"), refetchInterval: 30_000 });
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const unknown = useQuery({ queryKey: ["unknown"], queryFn: () => get<{ sessionId: number; code: string | null; name: string | null; qty: number; startedBy: string; submittedAt: string }[]>("/receiving/unknown") });
   const drafts = bills.data?.filter((b) => b.status === "DRAFT") ?? [];
+  const aging = useQuery({ queryKey: ["ap-aging"], queryFn: () => get<PayablesAging>("/reports/ap-aging"), refetchInterval: 30_000 });
+  const groups = aging.data?.vendors.map(({ vendor, totalCents, bills }) => ({ party: vendor, totalCents, entries: bills }));
+  const tabs = [
+    { value: "review", label: "To review", count: bills.data && drafts.length },
+    { value: "unpaid", label: "Unpaid", count: groups?.reduce((sum, group) => sum + group.entries.length, 0) },
+    { value: "unknown", label: "Unknown items", count: unknown.data?.length },
+    { value: "all", label: "All", count: bills.data?.length },
+  ];
+  const selection = usePageTab(tabs, "unpaid", bills.data ? (drafts.length ? "review" : "unpaid") : undefined);
+  const tab = selection.value;
   const billList = bills.error ? <Problem error={bills.error} retry={bills.refetch} /> : bills.data
     ? <BillList rows={tab === "review" ? drafts : bills.data} review={tab === "review"} items={items.data} />
     : <Loading />;
@@ -59,31 +67,17 @@ export function BillDesk() {
           </Button>
         }
       />
-      <Tabs value={tab} onChange={(value) => setParams((previous) => {
-        const next = new URLSearchParams(previous);
-        if (value && value !== "review") next.set("tab", value);
-        else next.delete("tab");
-        return next;
-      }, { replace: true })} keepMounted={false}>
-        <Tabs.List mb="md">
-          <Tabs.Tab value="review" rightSection={drafts.length ? <Badge size="sm">{drafts.length}</Badge> : null}>
-            To review
-          </Tabs.Tab>
-          <Tabs.Tab value="unpaid">Unpaid</Tabs.Tab>
-          <Tabs.Tab value="unknown" rightSection={unknown.data?.length ? <Badge size="sm" color="orange">{unknown.data.length}</Badge> : null}>
-            Unknown items
-          </Tabs.Tab>
-          <Tabs.Tab value="all">All</Tabs.Tab>
-        </Tabs.List>
+      <AgingSummary kind="bill" groups={groups} />
+      <PageTabs tabs={tabs} {...selection} label="Bill views">
         <Tabs.Panel value="unknown" className="tab-fade">
           {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
         </Tabs.Panel>
         <Tabs.Panel value="unpaid" className="tab-fade">
-          <UnpaidBills />
+          {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={groups} /> : <Loading />}
         </Tabs.Panel>
         <Tabs.Panel value="review" className="tab-fade">{billList}</Tabs.Panel>
         <Tabs.Panel value="all" className="tab-fade">{billList}</Tabs.Panel>
-      </Tabs>
+      </PageTabs>
     </>
   );
 }
@@ -95,7 +89,7 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
       label="Bills"
       rows={rows}
       rowKey={(b) => b.id}
-      to={(b) => `/bills/${b.id}${!review ? "?tab=all" : ""}`}
+      to={(b) => `/bills/${b.id}${review ? "?tab=review" : "?tab=all"}`}
       selectable={{ filename: "bills-selected.csv", csv: (b) => ({ Bill: b.number, "Bill date": formatDate(b.billDate), "Due / age": dueOrAge(b), Vendor: b.vendor?.name, Type: KIND[b.kind] ?? b.kind, "Vendor invoice": b.vendorInvoiceNumber, Status: b.status, Amount: (((b.status === "POSTED" ? b.openCents : b.totalCents) ?? 0) / 100).toFixed(2) }) }}
       selectionActions={(selected) => (
         <Button
@@ -153,13 +147,6 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
 }
 
 type PayablesAging = { vendors: { vendor: AgingParty; totalCents: number; bills: AgingEntry[] }[] };
-
-function UnpaidBills() {
-  const aging = useQuery({ queryKey: ["ap-aging"], queryFn: () => get<PayablesAging>("/reports/ap-aging"), refetchInterval: 30_000 });
-  if (aging.error) return <Problem error={aging.error} retry={aging.refetch} />;
-  if (!aging.data) return <Loading />;
-  return <AgingList kind="bill" groups={aging.data.vendors.map(({ vendor, totalCents, bills }) => ({ party: vendor, totalCents, entries: bills }))} />;
-}
 
 type UnknownRow = { sessionId: number; code: string | null; name: string | null; qty: number; startedBy: string; submittedAt: string };
 type Suggestion = { itemId: number; name: string; reason: string };

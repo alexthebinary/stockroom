@@ -4,6 +4,7 @@ import { IconAdjustmentsHorizontal, IconPlus, IconTrash } from "@tabler/icons-re
 import { useMediaQuery } from "@mantine/hooks";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { orderLifecycleTabs, PageTabs } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
 import { SavedViews } from "../../components/SavedViews";
 import { formatDate, Loading, Money, PageHeader, Problem, ReceivingBadge, StatusBadge, toastErr, toastOk, usd } from "../../components/ui";
@@ -41,12 +42,14 @@ export function Orders() {
     return next;
   });
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
-  const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length + (filters.lifecycle !== "OPEN" ? 1 : 0);
+  const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
+  if (orders.error) return <><PageHeader title="Purchase orders" /><Problem error={orders.error} retry={orders.refetch} /></>;
   if (!orders.data) return <><PageHeader title="Purchase orders" /><Loading /></>;
   const filtered = filterOrders(orders.data, filters);
+  const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const vendors = [...new Map(orders.data.flatMap((po) => po.vendor ? [[String(po.vendor.id), po.vendor.name] as const] : [])).entries()]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   return (
@@ -60,6 +63,7 @@ export function Orders() {
           </Button>
         }
       />
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
       <Stack gap="sm" mb="lg">
         <TextInput label="Search orders" placeholder="PO number, vendor, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
         <Group>
@@ -73,7 +77,6 @@ export function Orders() {
           <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
           <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
           <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
-          <Select label="Lifecycle" data={orderFilterOptions.lifecycle} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} allowDeselect={false} />
           <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
           <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
         </SimpleGrid>
