@@ -1,4 +1,4 @@
-import { Badge, Button, Group, Stack, Text, Textarea } from "@mantine/core";
+import { Badge, Button, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toastErr, toastOk } from "../../components/ui";
@@ -110,17 +110,28 @@ function QuestionRow({ question }: { question: TeamQuestion }) {
   );
 }
 
-/** Open questions first, then answered. Withdrawn questions stay off this list. */
+/** Open questions by default; answered ones one click away. Withdrawn questions stay off this list. */
 export function Questions() {
+  const [view, setView] = useState<"OPEN" | "ANSWERED">("OPEN");
   const questions = useQuery({ queryKey: ["questions"], queryFn: () => get<TeamQuestion[]>("/questions") });
   if (questions.isPending) return null;
   if (questions.isError) return <div className="ruled-empty">Could not load the questions. Try again in a moment.</div>;
   const rows = questions.data ?? [];
-  const shown = [...rows.filter((row) => row.status === "OPEN"), ...rows.filter((row) => row.status === "ANSWERED")];
+  const open = rows.filter((row) => row.status === "OPEN");
+  const answered = rows.filter((row) => row.status === "ANSWERED");
+  const shown = view === "OPEN" ? open : answered;
   return (
-    <div className="ruled">
-      {shown.length === 0 ? <div className="ruled-empty">No questions right now.</div> : null}
-      {shown.map((question) => <QuestionRow key={question.id} question={question} />)}
-    </div>
+    <Stack gap="md">
+      <SegmentedControl
+        value={view}
+        onChange={(value) => setView(value as "OPEN" | "ANSWERED")}
+        data={[{ value: "OPEN", label: `Open (${open.length})` }, { value: "ANSWERED", label: `Answered (${answered.length})` }]}
+        style={{ alignSelf: "flex-start" }}
+      />
+      <div className="ruled">
+        {shown.length === 0 ? <div className="ruled-empty">{view === "OPEN" ? "No open questions right now." : "No answered questions yet."}</div> : null}
+        {shown.map((question) => <QuestionRow key={question.id} question={question} />)}
+      </div>
+    </Stack>
   );
 }
