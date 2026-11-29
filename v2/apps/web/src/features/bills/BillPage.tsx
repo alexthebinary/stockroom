@@ -23,7 +23,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPaperclip } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
 import { useBlurErrors } from "../../components/form";
@@ -41,13 +41,16 @@ const cents = (value: string | number) => parseUsd(String(value)) ?? 0;
 
 export function BillPage() {
   const { id } = useParams();
+  const [params] = useSearchParams();
+  const tab = params.get("tab");
+  const listUrl = tab === "unpaid" || tab === "all" ? `/bills?tab=${tab}` : "/bills";
   const bill = useQuery({ queryKey: ["bill", id], queryFn: () => get<FullBill>(`/bills/${id}`) });
   if (bill.error) return <Problem error={bill.error} retry={bill.refetch} />;
   if (!bill.data) return <Loading />;
   const b = bill.data;
-  if (b.status === "DRAFT" && b.kind === "INVENTORY") return <DraftInventoryBill bill={b} key={b.version} />;
-  if (b.status === "DRAFT") return <DraftFreightBill bill={b} key={b.version} />;
-  return <PostedBill bill={b} />;
+  if (b.status === "DRAFT" && b.kind === "INVENTORY") return <DraftInventoryBill bill={b} key={b.version} listUrl={listUrl} />;
+  if (b.status === "DRAFT") return <DraftFreightBill bill={b} key={b.version} listUrl={listUrl} />;
+  return <PostedBill bill={b} listUrl={listUrl} />;
 }
 
 function useRules() {
@@ -63,7 +66,7 @@ function useRules() {
  * freight. Every change re-prices the lines on the spot with the same code
  * that posts them, so what you see is exactly what will be booked.
  */
-function DraftInventoryBill({ bill }: { bill: FullBill }) {
+function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const account = useRules();
@@ -141,7 +144,7 @@ function DraftInventoryBill({ bill }: { bill: FullBill }) {
     try {
       await del(`/bills/${bill.id}`);
       await queryClient.invalidateQueries();
-      navigate("/bills");
+      navigate(listUrl);
     } catch (error) {
       toastErr(error);
     }
@@ -151,7 +154,7 @@ function DraftInventoryBill({ bill }: { bill: FullBill }) {
   return (
     <Stack gap="lg">
       <PageHeader
-        back={{ to: "/bills", label: "Bills" }}
+        back={{ to: listUrl, label: "Bills" }}
         title={`Review ${bill.number}`}
         subtitle={
           <>
@@ -325,7 +328,7 @@ function readFile(file: File): Promise<string> {
 }
 
 /** A carrier's bill: freight-in spread over the orders it carried, or freight-out as an expense. */
-function DraftFreightBill({ bill }: { bill: FullBill }) {
+function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
   const queryClient = useQueryClient();
   const carriers = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors") });
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
@@ -364,7 +367,7 @@ function DraftFreightBill({ bill }: { bill: FullBill }) {
   };
   return (
     <Stack gap="lg">
-      <PageHeader title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Added to the cost of the goods it brought in (GAAP: freight-in is part of inventory cost)." : "Shipping to customers: an expense, not inventory."} action={<StatusBadge status="DRAFT" />} />
+      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Added to the cost of the goods it brought in (GAAP: freight-in is part of inventory cost)." : "Shipping to customers: an expense, not inventory."} action={<StatusBadge status="DRAFT" />} />
       <Card withBorder className="section">
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select label="Carrier" data={(carriers.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={form.vendorId} onChange={(v) => setForm({ ...form, vendorId: v })} searchable />
@@ -486,7 +489,7 @@ export function NewFreightBill() {
 }
 
 /** A posted bill: what it cost, what's paid, what's open — and the actions that follow. */
-function PostedBill({ bill }: { bill: FullBill }) {
+function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
   const queryClient = useQueryClient();
   const journal = useQuery({ queryKey: ["journal", bill.id], queryFn: () => get<{ id: number; number: string; event: string; date: string; lines: { side: string; amountCents: number; account: { code: string; name: string } }[] }[]>(`/journal?sourceType=BILL&sourceId=${bill.id}`) });
   const [modal, setModal] = useState<"pay" | "refund" | "credit" | null>(null);
@@ -509,7 +512,7 @@ function PostedBill({ bill }: { bill: FullBill }) {
   return (
     <Stack gap="lg">
       <PageHeader
-        back={{ to: "/bills", label: "Bills" }}
+        back={{ to: listUrl, label: "Bills" }}
         title={bill.number}
         subtitle={`${bill.vendor?.name ?? ""} · invoice ${bill.vendorInvoiceNumber ?? "—"} · billed ${formatDate(bill.billDate)} · due ${formatDate(bill.dueDate)}`}
         action={<StatusBadge status={bill.status} />}
