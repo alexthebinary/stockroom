@@ -113,11 +113,10 @@ export function PageHeader({ title, subtitle, action, back }: { title: string; s
       <Stack gap={4} style={{ minWidth: 0, flex: "1 1 260px" }}>
         {back ? <Link to={back.to} className="back-link">← {back.label}</Link> : null}
         <Title order={1}>{title}</Title>
-        {subtitle ? (
-          <Text c="dimmed" size="sm">
-            {subtitle}
-          </Text>
-        ) : null}
+        {/* The subtitle line is always reserved so switching between tabs of a section never shifts the page. */}
+        <Text c="dimmed" size="sm" className="page-subtitle" aria-hidden={subtitle ? undefined : true}>
+          {subtitle ?? "\u00a0"}
+        </Text>
       </Stack>
       {docked ? createPortal(action, pageActions.host!) : action}
     </Group>

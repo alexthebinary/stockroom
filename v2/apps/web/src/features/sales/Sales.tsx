@@ -165,6 +165,7 @@ export function SalesOrders() {
     <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
         title="Sales orders"
+        subtitle="Orders from customers, invoicing and shipping."
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
       <Stack gap="md">

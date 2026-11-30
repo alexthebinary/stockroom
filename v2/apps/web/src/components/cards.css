@@ -655,3 +655,4 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   .list-toolbar-switch .pi-segment-select { padding-inline: var(--space-2); }
   .list-toolbar-count { font-size: var(--text-xs); }
 }
+.page-subtitle { min-height: 1.45em; }
