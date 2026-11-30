@@ -1,7 +1,7 @@
 import { Button, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AgingList, type AgingEntry, type AgingParty } from "../../components/AgingList";
 import { useFormLink } from "../../components/FormSheet";
@@ -10,6 +10,7 @@ import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { StatusPill } from "../../components/StatusPill";
 import { DataTable } from "../../components/DataTable";
+import { matchesListSearch } from "../../components/ListToolbar";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { downloadCsv, toCsv } from "../../lib/csv";
@@ -77,9 +78,7 @@ export function BillDesk() {
   ];
   const selection = usePageTab(tabs, "unpaid", bills.data ? (drafts.length ? "review" : "unpaid") : undefined);
   const tab = selection.value;
-  const billList = bills.error ? <Problem error={bills.error} retry={bills.refetch} /> : bills.data
-    ? <BillList rows={tab === "review" ? drafts : bills.data} review={tab === "review"} items={items.data} />
-    : <Loading />;
+  const allRows = tab === "all" && !bills.error ? bills.data : undefined;
   return (
     <div className="pi-pilot">
       <PullToRefresh onRefresh={() => Promise.all([bills.refetch(), aging.refetch(), unknown.refetch()])}>
@@ -106,19 +105,28 @@ export function BillDesk() {
           ) : null}
           <section className="pi-bills-list">
             <PageTabs tabs={tabs} {...selection} label="Bill views">
-              <PageTabPanel value="unknown" className="tab-fade">
-                {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
-              </PageTabPanel>
-              <PageTabPanel value="unpaid" className="tab-fade">
-                {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={onlyOverdue ? overdueGroups ?? [] : groups}
-                  status={(entry) => entry.bucket !== "current" && entry.openCents > 0 ? "OVERDUE" : "OPEN"}
-                  phoneActions={(entry) => {
-                    const bill = bills.data?.find((row) => row.id === entry.id);
-                    return bill ? billActions(bill, "unpaid") : null;
-                  }} /> : <Loading />}
-              </PageTabPanel>
-              <PageTabPanel value="review" className="tab-fade">{billList}</PageTabPanel>
-              <PageTabPanel value="all" className="tab-fade">{billList}</PageTabPanel>
+              {(viewSwitch) => (
+                <>
+                  {allRows ? <BillList rows={allRows} review={false} items={items.data} viewSwitch={viewSwitch} /> : viewSwitch}
+                  <PageTabPanel value="unknown" className="tab-fade">
+                    {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
+                  </PageTabPanel>
+                  <PageTabPanel value="unpaid" className="tab-fade">
+                    {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="bill" groups={onlyOverdue ? overdueGroups ?? [] : groups}
+                      status={(entry) => entry.bucket !== "current" && entry.openCents > 0 ? "OVERDUE" : "OPEN"}
+                      phoneActions={(entry) => {
+                        const bill = bills.data?.find((row) => row.id === entry.id);
+                        return bill ? billActions(bill, "unpaid") : null;
+                      }} /> : <Loading />}
+                  </PageTabPanel>
+                  <PageTabPanel value="review" className="tab-fade">
+                    {bills.error ? <Problem error={bills.error} retry={bills.refetch} /> : bills.data ? <BillList rows={drafts} review items={items.data} /> : <Loading />}
+                  </PageTabPanel>
+                  {!allRows ? (
+                    <PageTabPanel value="all" className="tab-fade">{bills.error ? <Problem error={bills.error} retry={bills.refetch} /> : <Loading />}</PageTabPanel>
+                  ) : null}
+                </>
+              )}
             </PageTabs>
           </section>
         </Stack>
@@ -141,12 +149,22 @@ function billActions(bill: Bill, tab: string) {
   );
 }
 
-function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; items?: Item[] }) {
+function BillList({ rows, review, items, viewSwitch }: { rows: Bill[]; review: boolean; items?: Item[]; viewSwitch?: ReactNode }) {
+  const [search, setSearch] = useState("");
+  const filtered = review ? rows : rows.filter((bill) => matchesListSearch(search, bill.number, bill.vendor?.name, bill.vendorInvoiceNumber, bill.po?.number));
   return (
     <DataTable
       id="bills"
+      tabPanel={review ? undefined : "all"}
+      listToolbar={review ? undefined : {
+        label: "Filter bills",
+        viewSwitch,
+        search: { label: "Search bills", placeholder: "Bill number, vendor, invoice or purchase order", value: search, onChange: setSearch },
+        count: { shown: filtered.length, total: rows.length, noun: "bill" },
+        clear: search ? () => setSearch("") : undefined,
+      }}
       label="Bills"
-      rows={rows}
+      rows={filtered}
       rowKey={(b) => b.id}
       to={(b) => `/bills/${b.id}${review ? "?tab=review" : "?tab=all"}`}
       selectable={{ filename: "bills-selected.csv", csv: (b) => ({ Bill: b.number, "Bill date": formatDate(b.billDate), "Due / age": dueOrAge(b), Vendor: b.vendor?.name, Type: KIND[b.kind] ?? b.kind, "Vendor invoice": b.vendorInvoiceNumber, Status: b.status, Amount: (((b.status === "POSTED" ? b.openCents : b.totalCents) ?? 0) / 100).toFixed(2) }) }}
@@ -162,7 +180,7 @@ function BillList({ rows, review, items }: { rows: Bill[]; review: boolean; item
           Export CSV detail
         </Button>
       )}
-      empty={review ? "Nothing to review. When the dock receives a delivery that isn't billed yet, its draft bill appears here." : "Nothing here."}
+      empty={review ? "Nothing to review. When the dock receives a delivery that isn't billed yet, its draft bill appears here." : search.trim() ? "No bills match this search." : "Nothing here."}
       columns={[
         { key: "number", label: "Bill", width: 104, primary: true, strong: true, render: (b) => b.number },
         { key: "billDate", label: "Bill date", width: 120, render: (b) => formatDate(b.billDate) },

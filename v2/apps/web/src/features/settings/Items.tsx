@@ -1,7 +1,7 @@
-import { ActionIcon, Anchor, Autocomplete, Button, FileButton, Group, Input, Modal, NumberInput, Popover, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Autocomplete, Button, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import type { CSSProperties } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconAdjustmentsHorizontal, IconSearch, IconTrash } from "@tabler/icons-react";
+import { IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -13,7 +13,7 @@ import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { StatusPill } from "../../components/StatusPill";
 import { Loading, PageHeader, Problem, plural, toastErr, toastOk, usd } from "../../components/ui";
 import { DataTable } from "../../components/DataTable";
-import { SavedViews } from "../../components/SavedViews";
+import { ListToolbar } from "../../components/ListToolbar";
 import { usePhone } from "../../lib/phone";
 import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
@@ -78,6 +78,14 @@ export function Items() {
   if (brand) query.set("brand", brand);
   if (category) query.set("category", category);
   const items = useQuery({ queryKey: ["items", debounced, brand, category], queryFn: () => get<Item[]>(`/items${query.size ? `?${query}` : ""}`), placeholderData: (prev) => prev });
+  const catalog = useQuery({
+    queryKey: ["items", "", null, null],
+    queryFn: () => get<Item[]>("/items"),
+    enabled: tab === "inventory" && query.size > 0,
+  });
+  const catalogCount = query.size ? catalog.data?.length : items.data?.length;
+  // The catalog endpoint caps results at 200, so a full page does not give us a total.
+  const totalItems = catalogCount != null && catalogCount < 200 ? catalogCount : undefined;
   const valuation = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
   const receipts = useQuery({ queryKey: ["receipts"], queryFn: () => get<ReceiptRow[]>("/receipts") });
   const shipments = useQuery({ queryKey: ["sales-shipments"], queryFn: () => get<ShipmentRow[]>("/sales-shipments") });
@@ -90,7 +98,7 @@ export function Items() {
     ]);
   };
   const refreshList = {
-    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch(), vendors.refetch()]),
+    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch(), vendors.refetch(), ...(query.size ? [catalog.refetch()] : [])]),
     receipts: receipts.refetch,
     shipments: shipments.refetch,
     adjustments: otherTx.refetch,
@@ -101,6 +109,24 @@ export function Items() {
   const awaitingBill = stockRows.reduce((sum, row) => sum + row.held, 0);
   const inventoryValue = stockRows.reduce((sum, row) => sum + row.valueCents, 0);
   const filterCount = Number(Boolean(brand)) + Number(Boolean(category));
+  const inventoryToolbar = {
+    label: "Filter stock",
+    search: { label: "Search stock", placeholder: "Search name, SKU, brand or barcode", value: search, onChange: setSearch },
+    filterCount,
+    count: items.data ? { shown: items.data.length, total: totalItems, noun: "item" } : undefined,
+    clear: filterCount || search ? () => { setSearch(""); setBrand(null); setCategory(null); } : undefined,
+    savedViews: {
+      storageKey: "stock",
+      current: Object.fromEntries([["search", search], ["brand", brand ?? ""], ["category", category ?? ""]].filter(([, value]) => value)),
+      apply: (view: Record<string, string>) => { setSearch(view.search ?? ""); setBrand(view.brand || null); setCategory(view.category || null); },
+    },
+    filters: (
+      <SimpleGrid cols={{ base: 1, xs: 2 }}>
+        <Select label="Brand" placeholder="All brands" data={facets.data?.brands ?? []} value={brand} onChange={setBrand} clearable searchable />
+        <Select label="Category" placeholder="All categories" data={facets.data?.categories ?? []} value={category} onChange={setCategory} clearable searchable />
+      </SimpleGrid>
+    ),
+  };
   const closeProps = { "aria-label": "Close", style: phone ? { minWidth: 44, minHeight: 44 } : undefined };
   return (
     <>
@@ -133,50 +159,19 @@ export function Items() {
         else next.set("tab", v);
         return next;
       }, { replace: true })}>
-      <PageTabPanel value="inventory" className="tab-fade">
-      <Stack gap="md">
-      <Group gap={8} align="center" wrap="wrap" role="toolbar" aria-label="Filter stock">
-        <TextInput
-          aria-label="Search stock"
-          placeholder="Search name, SKU, brand or barcode"
-          leftSection={<IconSearch size={16} aria-hidden="true" />}
-          value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)}
-          style={{ flex: "1 1 220px", maxWidth: 480, minWidth: 0 }}
-        />
-        <Popover position="bottom-start" width={280}>
-          <Popover.Target>
-            <Button variant="default" leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />}>
-              Filters{filterCount ? ` (${filterCount})` : ""}
-            </Button>
-          </Popover.Target>
-          <Popover.Dropdown style={{ background: "var(--surface)", borderColor: "var(--surface-border)", borderRadius: "var(--radius-card)" }}>
-            <Stack gap="xs">
-              <Select label="Brand" aria-label="Brand" placeholder="All brands" data={facets.data?.brands ?? []} value={brand} onChange={setBrand} clearable searchable />
-              <Select label="Category" aria-label="Category" placeholder="All categories" data={facets.data?.categories ?? []} value={category} onChange={setCategory} clearable searchable />
-              {filterCount > 0 ? (
-                <Button variant="subtle" size="compact-md" onClick={() => { setBrand(null); setCategory(null); }}>
-                  Clear filters
-                </Button>
-              ) : null}
-            </Stack>
-          </Popover.Dropdown>
-        </Popover>
-        <SavedViews
-          storageKey="stock"
-          current={Object.fromEntries([["search", search], ["brand", brand ?? ""], ["category", category ?? ""]].filter(([, v]) => v))}
-          apply={(v) => { setSearch(v.search ?? ""); setBrand(v.brand || null); setCategory(v.category || null); }}
-        />
-        {items.data ? (
-          <Text size="sm" c="dimmed" role="status" style={{ marginLeft: "auto", fontVariantNumeric: "tabular-nums" }}>
-            {plural(items.data.length, "item")}
-          </Text>
-        ) : null}
-      </Group>
-      {items.error ? <Problem error={items.error} retry={() => items.refetch()} /> : (
+      {(viewSwitch) => (
+      <>
+      {tab !== "inventory" ? viewSwitch : items.error ? (
+        <>
+          <ListToolbar {...inventoryToolbar} viewSwitch={viewSwitch} />
+          <PageTabPanel value="inventory" className="tab-fade"><Problem error={items.error} retry={() => items.refetch()} /></PageTabPanel>
+        </>
+      ) : (
       <DataTable
         variant="card"
         id="stock-inventory"
+        tabPanel="inventory"
+        listToolbar={{ ...inventoryToolbar, viewSwitch }}
         label="Inventory"
         rows={items.data ?? []}
         rowKey={(i) => i.id}
@@ -246,8 +241,6 @@ export function Items() {
         }}
       />
       )}
-      </Stack>
-      </PageTabPanel>
       <PageTabPanel value="receipts" className="tab-fade">
       <section aria-label="Warehouse receipts">
         {receipts.error ? <Problem error={receipts.error} retry={() => receipts.refetch()} /> : (
@@ -349,6 +342,8 @@ export function Items() {
           <TransferList />
         </Stack>
       </PageTabPanel>
+      </>
+      )}
       </PageTabs>
       </Stack>
       </PullToRefresh>

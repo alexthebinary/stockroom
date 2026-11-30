@@ -96,14 +96,16 @@ test("Stock (/items) removes filler KPIs and renders a single filter toolbar row
   expect(screen.getByText(/12 units on hand · \$120\.00/)).toBeTruthy();
   expect(container.querySelector(".pi-banner")?.textContent).toContain("3 units are awaiting a bill");
 
-  // Single toolbar row contains search, Filters popover, Saved views, and item count
-  const toolbar = screen.getByRole("toolbar", { name: "Filter stock" });
+  // The toolbar row contains the view switch, search, filters, views, count, and Columns
+  const toolbar = screen.getByRole("group", { name: "Filter stock" });
   expect(within(toolbar).getByRole("textbox", { name: "Search stock" })).toBeTruthy();
   expect(within(toolbar).getByRole("button", { name: "Filters" })).toBeTruthy();
-  expect(within(toolbar).getByRole("group", { name: "Saved views" })).toBeTruthy();
-  expect(within(toolbar).getByText("1 item")).toBeTruthy();
+  expect(within(toolbar).getByRole("tablist", { name: "Stock views" })).toBeTruthy();
+  expect(within(toolbar).getByRole("button", { name: "Views" })).toBeTruthy();
+  expect(within(toolbar).getByRole("button", { name: "Columns" })).toBeTruthy();
+  expect(within(toolbar).getByRole("status").textContent).toBe("1 of 1");
 
-  // Opening Filters popover exposes Brand and Category selects
+  // Opening Filters reveals Brand and Category below the toolbar
   fireEvent.click(within(toolbar).getByRole("button", { name: "Filters" }));
   expect(await screen.findByRole("combobox", { name: "Brand" })).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "Category" })).toBeTruthy();

@@ -1,5 +1,5 @@
 import { Tabs, Text, type TabsPanelProps } from "@mantine/core";
-import { type PropsWithChildren, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usePhone } from "../lib/phone";
 
@@ -28,9 +28,10 @@ function TabLabel({ tab }: { tab: PageTab }) {
   return <>{tab.label}{tab.count !== undefined && <> <Text span inherit c={tab.count === 0 ? "dimmed" : undefined}>{tab.count}</Text></>}</>;
 }
 
-export function PageTabs({ tabs, value, onChange, label, keepMounted = false, children }: PropsWithChildren<{
+export function PageTabs({ tabs, value, onChange, label, keepMounted = false, children }: {
   tabs: PageTab[]; value: string | null; onChange: (value: string) => void; label: string; keepMounted?: boolean;
-}>) {
+  children?: ReactNode | ((viewSwitch: ReactNode) => ReactNode);
+}) {
   const phone = usePhone() === true;
   const folder = FOLDER_LABELS.has(label) && !phone;
   const many = phone && tabs.length > 3;
@@ -39,8 +40,8 @@ export function PageTabs({ tabs, value, onChange, label, keepMounted = false, ch
       <TabLabel tab={tab} />
     </Tabs.Tab>
   ));
-  return (
-    <Tabs value={value} onChange={(tab) => { if (tab) onChange(tab); }} keepMounted={keepMounted} className={folder ? "pi-folder" : undefined}>
+  const viewSwitch = (
+    <>
       {many ? (
         <label>
           <span className="visually-hidden">{label}</span>
@@ -54,7 +55,13 @@ export function PageTabs({ tabs, value, onChange, label, keepMounted = false, ch
       <Tabs.List className={folder ? "pi-folder-tabs" : many ? "visually-hidden" : "pi-view-switch"} aria-label={label}>
         {list}
       </Tabs.List>
-      {folder ? <section className="pi-folder-sheet">{children}</section> : children}
+    </>
+  );
+  return (
+    <Tabs value={value} onChange={(tab) => { if (tab) onChange(tab); }} keepMounted={keepMounted} className={folder ? "pi-folder" : undefined}>
+      {typeof children === "function" ? children(viewSwitch) : (
+        <>{viewSwitch}{folder ? <section className="pi-folder-sheet">{children}</section> : children}</>
+      )}
     </Tabs>
   );
 }

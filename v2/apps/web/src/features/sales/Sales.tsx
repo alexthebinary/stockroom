@@ -1,8 +1,8 @@
-import { ActionIcon, Anchor, Button, Collapse, Group, Menu, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconAdjustmentsHorizontal, IconBookmark, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgingList, AgingSummary, type AgingEntry, type AgingParty } from "../../components/AgingList";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
@@ -10,9 +10,9 @@ import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
+import { matchesListSearch } from "../../components/ListToolbar";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
-import { SavedViews } from "../../components/SavedViews";
 import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
@@ -125,19 +125,6 @@ function filterOrders(orders: SalesOrder[], filters: Record<FilterKey, string>) 
   });
 }
 
-function ViewsMenu({ storageKey, current, apply }: { storageKey: string; current: Record<string, string>; apply: (values: Record<string, string>) => void }) {
-  return (
-    <Menu position="bottom-end" width={320} withinPortal closeOnItemClick={false}>
-      <Menu.Target>
-        <Button variant="default" size="compact-md" leftSection={<IconBookmark size={16} aria-hidden="true" />}>Views</Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <SavedViews storageKey={storageKey} current={current} apply={apply} />
-      </Menu.Dropdown>
-    </Menu>
-  );
-}
-
 function Axes({ order }: { order: SalesOrder }) {
   return (
     <Group gap={6}>
@@ -165,9 +152,7 @@ export function SalesOrders() {
     filterKeys.forEach((key) => next.delete(key));
     return next;
   });
-  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const activeCount = (["customerId", "invoicingStatus", "paymentStatus", "shippingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
-  const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["sales-orders", "ALL"], queryFn: () => get<SalesOrder[]>("/sales-orders?lifecycle=ALL") });
   if (orders.error) return <><PageHeader title="Sales orders" /><Problem error={orders.error} retry={() => void orders.refetch()} /></>;
   if (!orders.data) return <><PageHeader title="Sales orders" /><Loading /></>;
@@ -186,57 +171,66 @@ export function SalesOrders() {
       <section className="pi-bills-list">
       <h2 className="visually-hidden">Sales orders</h2>
       <h2 className="visually-hidden">Find orders</h2>
-      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
-      <Group align="flex-end" wrap="wrap" gap="xs">
-        <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} style={{ flex: "1 1 16rem", maxWidth: 480, minWidth: 0 }} />
-        <Button variant="default" size="compact-md" leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />} onClick={() => setFiltersOpen(!showFilters)} aria-expanded={showFilters} aria-controls="sales-order-filters">
-          Filters{activeCount ? ` (${activeCount})` : ""}
-        </Button>
-        <ViewsMenu
-          storageKey="sales-orders"
-          current={Object.fromEntries(filterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
-          apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); filterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
-        />
-        <Text size="sm" c="dimmed" role="status" style={{ marginInlineStart: "auto" }}>{filtered.length} of {orders.data.length} orders</Text>
-        {activeCount > 0 || filters.search ? <Button variant="subtle" size="compact-md" onClick={clearFilters}>Clear filters</Button> : null}
-      </Group>
-      <Collapse expanded={showFilters} id="sales-order-filters">
-        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} mt="xs" style={{ minWidth: 0 }}>
-          <Select label="Customer" placeholder="All customers" data={customers} value={filters.customerId || null} onChange={(value) => updateFilter("customerId", value)} searchable clearable nothingFoundMessage="No customers found" />
-          <Select label="Invoicing" placeholder="All invoicing statuses" data={filterOptions.invoicingStatus} value={filters.invoicingStatus || null} onChange={(value) => updateFilter("invoicingStatus", value)} clearable />
-          <Select label="Payment" placeholder="All payment statuses" data={filterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
-          <Select label="Shipping" placeholder="All shipping statuses" data={filterOptions.shippingStatus} value={filters.shippingStatus || null} onChange={(value) => updateFilter("shippingStatus", value)} clearable />
-          <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
-          <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
-        </SimpleGrid>
-      </Collapse>
-      <DataTable
-        variant="card"
-        id="sales-orders"
-        prefetch={(order) => void queryClient.prefetchQuery({ queryKey: ["sales-order", String(order.id)], queryFn: () => get(`/sales-orders/${order.id}`), staleTime: 30_000 })}
-        label="Sales orders"
-        rows={filtered}
-        rowKey={(order) => order.id}
-        to={(order) => `/sales/orders/${order.id}`}
-        selectable={{ filename: "sales-orders-selected.csv", csv: (order) => ({ Order: order.number, Customer: order.customer?.name, Created: formatDate(order.createdAt), By: order.createdBy, Invoicing: order.invoicingStatus, Payment: order.paymentStatus, Shipping: order.shippingStatus, Total: (order.totalCents / 100).toFixed(2) }) }}
-        empty={orders.data.length ? "No orders match these filters." : <><div>No sales orders yet.</div><Button component={Link} to="/sales/orders/new" size="compact-md" mt="sm">New sales order</Button></>}
-        columns={[
-          { key: "number", label: "Order", width: 130, primary: true, strong: true, render: (order) => order.number },
-          { key: "customer", label: "Customer", render: (order) => order.customer?.name ?? "Customer not set" },
-          { key: "date", label: "Created", width: 120, render: (order) => formatDate(order.createdAt) },
-          { key: "by", label: "By", width: 110, render: (order) => order.createdBy },
-          { key: "invoicing", label: "Invoicing", width: 140, render: (order) => <StatusPill status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} /> },
-          { key: "payment", label: "Payment", width: 110, render: (order) => <StatusPill status={order.paymentStatus} /> },
-          { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusPill status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
-          { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (order) => <Money cents={order.totalCents} /> },
-        ]}
-        phoneGroup={(order) => ({ key: order.customerId ?? "unassigned", label: order.customer?.name ?? "Customer not set" })}
-        phone={(order, grouped) => ({
-          title: grouped ? order.number : `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
-          meta: <Stack gap={6} mt={4}><span>By {order.createdBy} · {formatDate(order.createdAt)}{order.lifecycle !== "OPEN" ? ` · ${order.lifecycle.toLowerCase()}` : ""}</span><Axes order={order} /></Stack>,
-          aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
-        })}
-      />
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views">
+        {(viewSwitch) => (
+          <DataTable
+            tabPanel={filters.lifecycle}
+            listToolbar={{
+              label: "Filter sales orders",
+              viewSwitch,
+              search: { label: "Search orders", placeholder: "SO number, customer, item SKU or name", value: filters.search, onChange: (value) => updateFilter("search", value) },
+              count: { shown: filtered.length, total: orders.data.length, noun: "order" },
+              filterCount: activeCount,
+              clear: activeCount > 0 || filters.search ? clearFilters : undefined,
+              savedViews: {
+                storageKey: "sales-orders",
+                current: Object.fromEntries(filterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : []))),
+                apply: (values) => setSearchParams((current) => {
+                  const next = new URLSearchParams(current);
+                  filterKeys.forEach((key) => next.delete(key));
+                  for (const [key, value] of Object.entries(values)) next.set(key, value);
+                  return next;
+                }, { replace: true }),
+              },
+              filters: (
+                <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 6 }}>
+                  <Select label="Customer" placeholder="All customers" data={customers} value={filters.customerId || null} onChange={(value) => updateFilter("customerId", value)} searchable clearable nothingFoundMessage="No customers found" />
+                  <Select label="Invoicing" placeholder="All invoicing statuses" data={filterOptions.invoicingStatus} value={filters.invoicingStatus || null} onChange={(value) => updateFilter("invoicingStatus", value)} clearable />
+                  <Select label="Payment" placeholder="All payment statuses" data={filterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
+                  <Select label="Shipping" placeholder="All shipping statuses" data={filterOptions.shippingStatus} value={filters.shippingStatus || null} onChange={(value) => updateFilter("shippingStatus", value)} clearable />
+                  <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
+                  <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
+                </SimpleGrid>
+              ),
+            }}
+            variant="card"
+            id="sales-orders"
+            prefetch={(order) => void queryClient.prefetchQuery({ queryKey: ["sales-order", String(order.id)], queryFn: () => get(`/sales-orders/${order.id}`), staleTime: 30_000 })}
+            label="Sales orders"
+            rows={filtered}
+            rowKey={(order) => order.id}
+            to={(order) => `/sales/orders/${order.id}`}
+            selectable={{ filename: "sales-orders-selected.csv", csv: (order) => ({ Order: order.number, Customer: order.customer?.name, Created: formatDate(order.createdAt), By: order.createdBy, Invoicing: order.invoicingStatus, Payment: order.paymentStatus, Shipping: order.shippingStatus, Total: (order.totalCents / 100).toFixed(2) }) }}
+            empty={orders.data.length ? "No orders match these filters." : <><div>No sales orders yet.</div><Button component={Link} to="/sales/orders/new" size="compact-md" mt="sm">New sales order</Button></>}
+            columns={[
+              { key: "number", label: "Order", width: 130, primary: true, strong: true, render: (order) => order.number },
+              { key: "customer", label: "Customer", render: (order) => order.customer?.name ?? "Customer not set" },
+              { key: "date", label: "Created", width: 120, render: (order) => formatDate(order.createdAt) },
+              { key: "by", label: "By", width: 110, render: (order) => order.createdBy },
+              { key: "invoicing", label: "Invoicing", width: 140, render: (order) => <StatusPill status={order.invoicingStatus} label={order.invoicingStatus === "PARTIAL" ? "Part invoiced" : undefined} /> },
+              { key: "payment", label: "Payment", width: 110, render: (order) => <StatusPill status={order.paymentStatus} /> },
+              { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusPill status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
+              { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (order) => <Money cents={order.totalCents} /> },
+            ]}
+            phoneGroup={(order) => ({ key: order.customerId ?? "unassigned", label: order.customer?.name ?? "Customer not set" })}
+            phone={(order, grouped) => ({
+              title: grouped ? order.number : `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
+              meta: <Stack gap={6} mt={4}><span>By {order.createdBy} · {formatDate(order.createdAt)}{order.lifecycle !== "OPEN" ? ` · ${order.lifecycle.toLowerCase()}` : ""}</span><Axes order={order} /></Stack>,
+              aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
+            })}
+          />
+        )}
+      </PageTabs>
       </section>
       </Stack>
     </PullToRefresh>
@@ -537,6 +531,7 @@ export function Invoices() {
     { value: "all", label: "All", count: invoices.data?.length },
   ];
   const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
+  const allRows = selection.value === "all" && !invoices.error ? invoices.data : undefined;
   const overdueCount = groups?.flatMap((group) => group.entries).filter((entry) => entry.bucket !== "current" && entry.openCents > 0).length ?? 0;
   const customerCount = groups?.length;
   const subtitle = customerCount != null && invoices.data
@@ -555,12 +550,17 @@ export function Invoices() {
         ) : null}
         <section className="pi-bills-list">
           <PageTabs tabs={tabs} {...selection} label="Invoice views">
-            <PageTabPanel value="unpaid" className="tab-fade">
-              {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
-            </PageTabPanel>
-            <PageTabPanel value="all" className="tab-fade">
-              {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
-            </PageTabPanel>
+            {(viewSwitch) => (
+              <>
+                {allRows ? <AllInvoices rows={allRows} viewSwitch={viewSwitch} /> : viewSwitch}
+                <PageTabPanel value="unpaid" className="tab-fade">
+                  {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
+                </PageTabPanel>
+                {!allRows ? <PageTabPanel value="all" className="tab-fade">
+                  {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : <Loading />}
+                </PageTabPanel> : null}
+              </>
+            )}
           </PageTabs>
         </section>
       </Stack>
@@ -577,17 +577,27 @@ function invoicePaymentAction(id: number, tab: string) {
   );
 }
 
-function AllInvoices({ rows }: { rows: Invoice[] }) {
+function AllInvoices({ rows, viewSwitch }: { rows: Invoice[]; viewSwitch: ReactNode }) {
+  const [search, setSearch] = useState("");
+  const filtered = rows.filter((invoice) => matchesListSearch(search, invoice.number, invoice.customer?.name, invoice.salesOrder?.number));
   return (
     <DataTable
       variant="card"
       id="customer-invoices"
+      tabPanel="all"
+      listToolbar={{
+        label: "Filter invoices",
+        viewSwitch,
+        search: { label: "Search invoices", placeholder: "Invoice number, customer or sales order", value: search, onChange: setSearch },
+        count: { shown: filtered.length, total: rows.length, noun: "invoice" },
+        clear: search ? () => setSearch("") : undefined,
+      }}
       label="Invoices"
-      rows={rows}
+      rows={filtered}
       rowKey={(invoice) => invoice.id}
       to={(invoice) => `/sales/invoices/${invoice.id}?tab=all`}
       selectable={{ filename: "invoices-selected.csv", csv: (invoice) => ({ Invoice: invoice.number, Customer: invoice.customer?.name, Order: invoice.salesOrder?.number, Status: invoice.status, Due: formatDate(invoice.dueDate), Total: (invoice.totalCents / 100).toFixed(2), Open: (invoice.openCents / 100).toFixed(2) }) }}
-      empty="No invoices yet. Create one from a sales order."
+      empty={search.trim() ? "No invoices match this search." : "No invoices yet. Create one from a sales order."}
       columns={[
         { key: "number", label: "Invoice", width: 140, primary: true, strong: true, render: (invoice) => invoice.number },
         { key: "customer", label: "Customer", render: (invoice) => invoice.customer?.name ?? "—" },

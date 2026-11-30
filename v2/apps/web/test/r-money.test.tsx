@@ -2,7 +2,7 @@
 
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -84,7 +84,7 @@ test("bills desk drops the vendor count and keeps the view switch in the sheet",
   expect(screen.queryByRole("heading", { name: "Vendor bills" })).toBeNull();
 });
 
-test("sales orders keep search and filters on one row and saved views in a menu", () => {
+test("sales orders keep search and filters on one row and saved views in a menu", async () => {
   mount("/sales/orders", "/sales/orders", <SalesOrders />, (client) => {
     client.setQueryData(["sales-orders", "ALL"], [salesOrder]);
   });
@@ -93,7 +93,13 @@ test("sales orders keep search and filters on one row and saved views in a menu"
   const sheet = screen.getByRole("heading", { name: "Sales orders", level: 2 }).closest("section");
   expect(sheet?.contains(search)).toBe(true);
   expect(sheet?.contains(filters)).toBe(true);
-  expect(sheet?.contains(screen.getByRole("tablist", { name: "Order views" }))).toBe(true);
+  const toolbar = screen.getByRole("group", { name: "Filter sales orders" });
+  expect(within(toolbar).getByRole("tablist", { name: "Order views" })).toBeTruthy();
+  expect(within(toolbar).getByRole("button", { name: "Columns" })).toBeTruthy();
+  expect(within(toolbar).getByRole("status").textContent).toBe("1 of 1");
+  fireEvent.click(filters);
+  expect(filters.getAttribute("aria-expanded")).toBe("true");
+  expect(toolbar.contains(await screen.findByRole("combobox", { name: "Customer" }))).toBe(false);
   expect(screen.queryByRole("button", { name: "Save view" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Views" }));
   expect(screen.getByRole("button", { name: "Save view" })).toBeTruthy();

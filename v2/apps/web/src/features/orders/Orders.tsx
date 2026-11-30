@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Collapse, Group, Menu, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Button, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconAdjustmentsHorizontal, IconBookmark, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -10,25 +10,11 @@ import { useBlurErrors } from "../../components/form";
 import { orderLifecycleTabs, PageTabs } from "../../components/PageTabs";
 import { PullToRefresh } from "../../components/PhoneList";
 import { Ruled, RuledRow } from "../../components/Ruled";
-import { SavedViews } from "../../components/SavedViews";
 import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { filterOrders, orderFilterKeys, orderFilterOptions, readOrderFilters, type OrderFilterKey } from "../../lib/orderFilters";
 import type { Item, PurchaseOrder, Vendor, Warehouse } from "../../lib/types";
-
-function ViewsMenu({ storageKey, current, apply }: { storageKey: string; current: Record<string, string>; apply: (values: Record<string, string>) => void }) {
-  return (
-    <Menu position="bottom-end" width={320} withinPortal closeOnItemClick={false}>
-      <Menu.Target>
-        <Button variant="default" size="compact-md" leftSection={<IconBookmark size={16} aria-hidden="true" />}>Views</Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <SavedViews storageKey={storageKey} current={current} apply={apply} />
-      </Menu.Dropdown>
-    </Menu>
-  );
-}
 
 function ReceivingPill({ status, held }: { status: string; held?: number }) {
   if (status === "PARTIAL") return <StatusPill status="PARTIAL" label={held ? "Part received · awaiting bill" : "Part received"} />;
@@ -65,8 +51,6 @@ export function Orders() {
     return next;
   });
   const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
-  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
-  const showFilters = filtersOpen ?? activeCount > 0;
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
   if (orders.error) return <div className="pi-pilot"><PageHeader title="Purchase orders" /><Problem error={orders.error} retry={orders.refetch} /></div>;
   if (!orders.data) return <div className="pi-pilot"><PageHeader title="Purchase orders" /><Loading /></div>;
@@ -87,77 +71,73 @@ export function Orders() {
           }
         />
         <Stack gap="md" className="pi-bills-list">
-          <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
-          <Group align="flex-end" wrap="wrap" gap="xs">
-            <TextInput
-              label="Search orders"
-              placeholder="PO number, vendor, item SKU or name"
-              value={filters.search}
-              onChange={(event) => updateFilter("search", event.currentTarget.value)}
-              style={{ flex: "1 1 16rem", maxWidth: 480, minWidth: 0 }}
-            />
-            <Button
-              variant="default"
-              size="compact-md"
-              leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />}
-              onClick={() => setFiltersOpen(!showFilters)}
-              aria-expanded={showFilters}
-              aria-controls="order-filters"
-            >
-              Filters{activeCount ? ` (${activeCount})` : ""}
-            </Button>
-            <ViewsMenu
-              storageKey="orders"
-              current={Object.fromEntries(orderFilterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
-              apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); orderFilterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
-            />
-            <Text size="sm" c="dimmed" role="status" style={{ marginInlineStart: "auto" }}>{filtered.length} of {orders.data.length} orders</Text>
-            {activeCount > 0 || filters.search ? <Button variant="subtle" size="compact-md" onClick={clearFilters}>Clear filters</Button> : null}
-          </Group>
-          <Collapse expanded={showFilters} id="order-filters">
-            <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} style={{ minWidth: 0 }}>
-              <Select label="Vendor" placeholder="All vendors" data={vendors} value={filters.vendorId || null} onChange={(value) => updateFilter("vendorId", value)} searchable clearable nothingFoundMessage="No vendors found" />
-              <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
-              <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
-              <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
-              <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
-              <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
-            </SimpleGrid>
-          </Collapse>
-          <DataTable
-            id="orders"
-            prefetch={(po) => void queryClient.prefetchQuery({ queryKey: ["order", String(po.id)], queryFn: () => get(`/purchase-orders/${po.id}`), staleTime: 30_000 })}
-            label="Purchase orders"
-            rows={filtered}
-            rowKey={(po) => po.id}
-            to={(po) => `/orders/${po.id}`}
-            selectable={{ filename: "orders-selected.csv", csv: (po) => ({ Order: po.number, Vendor: po.vendor?.name, Created: formatDate(po.createdAt), By: po.createdBy, Billing: po.billingStatus, Payment: po.paymentStatus, Receiving: po.receivingStatus, Total: ((po.totalEstimateCents ?? 0) / 100).toFixed(2) }) }}
-            empty={orders.data.length ? "No orders match these filters." : <><div>No orders yet. Create one, or let the dock open one by scanning a surprise delivery.</div><Button component={Link} to="/orders/new" size="compact-md" mt="sm">New purchase order</Button></>}
-            columns={[
-              { key: "number", label: "Order", width: 112, primary: true, strong: true, render: (po) => po.number },
-              { key: "vendor", label: "Vendor", minWidth: 168, render: (po) => po.vendor?.name ?? "Vendor not set" },
-              { key: "date", label: "Created", width: 124, render: (po) => formatDate(po.createdAt) },
-              { key: "by", label: "By", width: 132, render: (po) => (po.source === "SCAN" ? "Dock" : po.createdBy) },
-              { key: "billing", label: "Billing", width: 108, render: (po) => <StatusPill status={po.billingStatus} /> },
-              { key: "payment", label: "Payment", width: 102, render: (po) => <StatusPill status={po.paymentStatus} /> },
-              { key: "receiving", label: "Receiving", width: 204, render: (po) => <ReceivingPill status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} /> },
-              { key: "total", label: "Total", width: 116, align: "right", strong: true, render: (po) => <Money cents={po.totalEstimateCents} /> },
-            ]}
-            phoneGroup={(po) => ({ key: po.vendorId ?? "unassigned", label: po.vendor?.name ?? "Vendor not set" })}
-            phone={(po, grouped) => ({
-              title: grouped ? po.number : `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
-              meta: (
-                <Stack gap={6} mt={4}>
-                  <span>
-                    {po.source === "SCAN" ? "Opened at the dock" : `By ${po.createdBy}`} · {formatDate(po.createdAt)}
-                    {po.lifecycle !== "OPEN" ? ` · ${po.lifecycle.toLowerCase()}` : ""}
-                  </span>
-                  <Axes po={po} />
-                </Stack>
-              ),
-              aside: <Text fw={600}><Money cents={po.totalEstimateCents} /></Text>,
-            })}
-          />
+          <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views">
+            {(viewSwitch) => (
+              <DataTable
+                tabPanel={filters.lifecycle}
+                listToolbar={{
+                  label: "Filter purchase orders",
+                  viewSwitch,
+                  search: { label: "Search orders", placeholder: "PO number, vendor, item SKU or name", value: filters.search, onChange: (value) => updateFilter("search", value) },
+                  count: { shown: filtered.length, total: orders.data.length, noun: "order" },
+                  filterCount: activeCount,
+                  clear: activeCount > 0 || filters.search ? clearFilters : undefined,
+                  savedViews: {
+                    storageKey: "orders",
+                    current: Object.fromEntries(orderFilterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : []))),
+                    apply: (values) => setSearchParams((current) => {
+                      const next = new URLSearchParams(current);
+                      orderFilterKeys.forEach((key) => next.delete(key));
+                      for (const [key, value] of Object.entries(values)) next.set(key, value);
+                      return next;
+                    }, { replace: true }),
+                  },
+                  filters: (
+                    <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 6 }}>
+                      <Select label="Vendor" placeholder="All vendors" data={vendors} value={filters.vendorId || null} onChange={(value) => updateFilter("vendorId", value)} searchable clearable nothingFoundMessage="No vendors found" />
+                      <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
+                      <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
+                      <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
+                      <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
+                      <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
+                    </SimpleGrid>
+                  ),
+                }}
+                id="orders"
+                prefetch={(po) => void queryClient.prefetchQuery({ queryKey: ["order", String(po.id)], queryFn: () => get(`/purchase-orders/${po.id}`), staleTime: 30_000 })}
+                label="Purchase orders"
+                rows={filtered}
+                rowKey={(po) => po.id}
+                to={(po) => `/orders/${po.id}`}
+                selectable={{ filename: "orders-selected.csv", csv: (po) => ({ Order: po.number, Vendor: po.vendor?.name, Created: formatDate(po.createdAt), By: po.createdBy, Billing: po.billingStatus, Payment: po.paymentStatus, Receiving: po.receivingStatus, Total: ((po.totalEstimateCents ?? 0) / 100).toFixed(2) }) }}
+                empty={orders.data.length ? "No orders match these filters." : <><div>No orders yet. Create one, or let the dock open one by scanning a surprise delivery.</div><Button component={Link} to="/orders/new" size="compact-md" mt="sm">New purchase order</Button></>}
+                columns={[
+                  { key: "number", label: "Order", width: 112, primary: true, strong: true, render: (po) => po.number },
+                  { key: "vendor", label: "Vendor", minWidth: 168, render: (po) => po.vendor?.name ?? "Vendor not set" },
+                  { key: "date", label: "Created", width: 124, render: (po) => formatDate(po.createdAt) },
+                  { key: "by", label: "By", width: 132, render: (po) => (po.source === "SCAN" ? "Dock" : po.createdBy) },
+                  { key: "billing", label: "Billing", width: 108, render: (po) => <StatusPill status={po.billingStatus} /> },
+                  { key: "payment", label: "Payment", width: 102, render: (po) => <StatusPill status={po.paymentStatus} /> },
+                  { key: "receiving", label: "Receiving", width: 204, render: (po) => <ReceivingPill status={po.receivingStatus} held={po.heldUnits ?? po.lines.reduce((s, l) => s + l.qtyHeld, 0)} /> },
+                  { key: "total", label: "Total", width: 116, align: "right", strong: true, render: (po) => <Money cents={po.totalEstimateCents} /> },
+                ]}
+                phoneGroup={(po) => ({ key: po.vendorId ?? "unassigned", label: po.vendor?.name ?? "Vendor not set" })}
+                phone={(po, grouped) => ({
+                  title: grouped ? po.number : `${po.number} · ${po.vendor?.name ?? "Vendor not set"}`,
+                  meta: (
+                    <Stack gap={6} mt={4}>
+                      <span>
+                        {po.source === "SCAN" ? "Opened at the dock" : `By ${po.createdBy}`} · {formatDate(po.createdAt)}
+                        {po.lifecycle !== "OPEN" ? ` · ${po.lifecycle.toLowerCase()}` : ""}
+                      </span>
+                      <Axes po={po} />
+                    </Stack>
+                  ),
+                  aside: <Text fw={600}><Money cents={po.totalEstimateCents} /></Text>,
+                })}
+              />
+            )}
+          </PageTabs>
         </Stack>
       </PullToRefresh>
     </div>

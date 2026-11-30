@@ -6,6 +6,7 @@ import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { PullToRefresh } from "../../components/PhoneList";
 import { DataTable } from "../../components/DataTable";
+import { matchesListSearch } from "../../components/ListToolbar";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { StatusPill } from "../../components/StatusPill";
@@ -32,6 +33,7 @@ type ReturnDetail = ReturnSummary & {
 };
 
 export function SalesReturns() {
+  const [search, setSearch] = useState("");
   const returns = useQuery({ queryKey: ["sales-returns"], queryFn: () => get<ReturnSummary[]>("/sales-returns") });
   const tabs = [
     { value: "all", label: "All" },
@@ -43,6 +45,9 @@ export function SalesReturns() {
     count: returns.data?.filter((doc) => tab.value === "all" || doc.status.toLowerCase() === tab.value).length,
   }));
   const selection = usePageTab(tabs, "all");
+  const rows = returns.data?.filter((doc) =>
+    (selection.value === "all" || doc.status.toLowerCase() === selection.value)
+    && matchesListSearch(search, doc.number, doc.invoice.number, doc.invoice.customer.name));
   return (
     <div className="pi-pilot">
     <PullToRefresh onRefresh={returns.refetch}>
@@ -50,16 +55,30 @@ export function SalesReturns() {
       <PageHeader title="Returns" subtitle={returns.data ? `${plural(returns.data.length, "return")}. Credits against posted invoices.` : "Credits against posted invoices."} />
       <section className="pi-bills-list">
       <PageTabs tabs={tabs} {...selection} label="Return views">
-      <PageTabPanel value={selection.value} className="tab-fade">
-      {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : !returns.data ? <Loading /> : (
+      {(viewSwitch) => returns.error || !rows ? (
+        <>
+          {viewSwitch}
+          <PageTabPanel value={selection.value} className="tab-fade">
+            {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : <Loading />}
+          </PageTabPanel>
+        </>
+      ) : (
         <DataTable
           variant="card"
           id="sales-returns"
+          tabPanel={selection.value}
+          listToolbar={{
+            label: "Filter returns",
+            viewSwitch,
+            search: { label: "Search returns", placeholder: "Return number, invoice or customer", value: search, onChange: setSearch },
+            count: { shown: rows.length, total: returns.data?.length, noun: "return" },
+            clear: search ? () => setSearch("") : undefined,
+          }}
           label="Sales returns"
-          rows={returns.data.filter((doc) => selection.value === "all" || doc.status.toLowerCase() === selection.value)}
+          rows={rows}
           rowKey={(doc) => doc.id}
           to={(doc) => `/sales/returns/${doc.id}`}
-          empty={selection.value !== "all" ? "No returns in this view." : <>No returns yet. Open a posted invoice from <Anchor component={Link} to="/sales/invoices?tab=all">Invoices</Anchor> and choose Return items.</>}
+          empty={search.trim() ? "No returns match this search." : selection.value !== "all" ? "No returns in this view." : <>No returns yet. Open a posted invoice from <Anchor component={Link} to="/sales/invoices?tab=all">Invoices</Anchor> and choose Return items.</>}
           columns={[
             { key: "number", label: "Return", primary: true, strong: true, render: (doc) => doc.number },
             { key: "invoice", label: "Invoice", render: (doc) => doc.invoice.number },
@@ -76,7 +95,6 @@ export function SalesReturns() {
           })}
         />
       )}
-      </PageTabPanel>
       </PageTabs>
       </section>
     </Stack>

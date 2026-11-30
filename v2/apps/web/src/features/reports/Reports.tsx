@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
+import { ListToolbar, matchesListSearch as matches } from "../../components/ListToolbar";
 import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { PeriodSelect } from "../../components/PeriodSelect";
 import { Ruled, RuledRow } from "../../components/Ruled";
@@ -155,26 +156,6 @@ function useReportFilters<T extends Record<string, string>>(prefix: string, defa
       { replace: true },
     );
   return { values, set, setMany, clear, active: Object.keys(defaults).some((key) => values[key] !== defaults[key]) };
-}
-
-function matches(query: string, ...fields: (string | null | undefined)[]) {
-  const needle = query.trim().toLocaleLowerCase();
-  return fields.some((field) => field?.toLocaleLowerCase().includes(needle));
-}
-
-function FilterSummary({ count, noun, clear, active }: { count: number; noun: string; clear: () => void; active: boolean }) {
-  return (
-    <Group justify="space-between" wrap="wrap" gap="xs">
-      <Text size="sm" c="dimmed" role="status">
-        {plural(count, noun, noun === "entry" ? "entries" : `${noun}s`)} shown
-      </Text>
-      {active ? (
-        <Button variant="subtle" size="compact-md" onClick={clear}>
-          Clear filters
-        </Button>
-      ) : null}
-    </Group>
-  );
 }
 
 /** Downloads exactly the rows the table shows. */
@@ -563,22 +544,27 @@ function Journal() {
         <KpiCard label="Debits shown" value={usd(total("DEBIT"))} />
         <KpiCard label="Credits shown" value={usd(total("CREDIT"))} />
       </div>
-      <Stack gap="xs">
-        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-          <Select
-            label="Transaction type"
-            placeholder="All transaction types"
-            data={Object.entries(EVENTS).map(([value, e]) => ({ value, label: e.label }))}
-            value={event || null}
-            onChange={(value) => filters.set("event", value ?? "")}
-            clearable
-          />
-          <TextInput label="Search entries" placeholder="Entry, memo, actor or account" value={q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
-          <TextInput type="date" label="From (UTC)" value={from} max={to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
-          <TextInput type="date" label="To (UTC)" value={to} min={from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
-        </SimpleGrid>
-        <FilterSummary count={entries.length} noun="entry" clear={filters.clear} active={filters.active} />
-      </Stack>
+      <ListToolbar
+        label="Filter journal entries"
+        search={{ label: "Search entries", placeholder: "Entry, memo, actor or account", value: q, onChange: (value) => filters.set("q", value) }}
+        count={{ shown: entries.length, noun: "entry", plural: "entries" }}
+        filterCount={[event, from, to].filter(Boolean).length}
+        clear={filters.active ? filters.clear : undefined}
+        filters={(
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+            <Select
+              label="Transaction type"
+              placeholder="All transaction types"
+              data={Object.entries(EVENTS).map(([value, event]) => ({ value, label: event.label }))}
+              value={event || null}
+              onChange={(value) => filters.set("event", value ?? "")}
+              clearable
+            />
+            <TextInput type="date" label="From (UTC)" value={from} max={to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
+            <TextInput type="date" label="To (UTC)" value={to} min={from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
+          </SimpleGrid>
+        )}
+      />
       {!validRange ? (
         <AlertBanner
           tone="warn"
@@ -812,22 +798,29 @@ function InventoryMovementReport() {
           />
         </Card>
       ) : null}
-      <Stack gap="xs">
-        <Group justify="space-between" align="flex-end" gap="sm" wrap="wrap">
-          <Group gap="sm" align="flex-end" wrap="wrap">
-            <TextInput type="date" label="Start date" value={range.from} max={range.to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
-            <TextInput type="date" label="End date" value={range.to} min={range.from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
-          </Group>
-          <PeriodSelect value={matchedPeriod ?? "30d"} onChange={(period) => filters.setMany(periodDates(period))} />
-        </Group>
-        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-          <TextInput label="Search items" placeholder="SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
-          <Select label="Type" placeholder="All types" data={options("type")} value={filters.values.type || null} onChange={(value) => filters.set("type", value ?? "")} clearable searchable />
-          <Select label="Brand" placeholder="All brands" data={options("brand")} value={filters.values.brand || null} onChange={(value) => filters.set("brand", value ?? "")} clearable searchable />
-          <Select label="Category" placeholder="All categories" data={options("category")} value={filters.values.category || null} onChange={(value) => filters.set("category", value ?? "")} clearable searchable />
-        </SimpleGrid>
-        <FilterSummary count={rows.length} noun="movement" clear={filters.clear} active={filters.active} />
-      </Stack>
+      <ListToolbar
+        label="Filter inventory movements"
+        search={{ label: "Search items", placeholder: "SKU or name", value: filters.values.q, onChange: (value) => filters.set("q", value) }}
+        count={{ shown: rows.length, total: movement.data?.rows.length, noun: "movement" }}
+        filterCount={[filters.values.type, filters.values.brand, filters.values.category].filter(Boolean).length + Number(range.from !== defaultRange.from || range.to !== defaultRange.to)}
+        clear={filters.active ? filters.clear : undefined}
+        filters={(
+          <Stack gap="xs">
+            <Group justify="space-between" align="flex-end" gap="sm" wrap="wrap">
+              <Group gap="sm" align="flex-end" wrap="wrap">
+                <TextInput type="date" label="Start date" value={range.from} max={range.to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
+                <TextInput type="date" label="End date" value={range.to} min={range.from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
+              </Group>
+              <PeriodSelect value={matchedPeriod ?? "30d"} onChange={(period) => filters.setMany(periodDates(period))} />
+            </Group>
+            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+              <Select label="Type" placeholder="All types" data={options("type")} value={filters.values.type || null} onChange={(value) => filters.set("type", value ?? "")} clearable searchable />
+              <Select label="Brand" placeholder="All brands" data={options("brand")} value={filters.values.brand || null} onChange={(value) => filters.set("brand", value ?? "")} clearable searchable />
+              <Select label="Category" placeholder="All categories" data={options("category")} value={filters.values.category || null} onChange={(value) => filters.set("category", value ?? "")} clearable searchable />
+            </SimpleGrid>
+          </Stack>
+        )}
+      />
       {!validRange ? (
         <AlertBanner
           tone="warn"
@@ -1002,13 +995,14 @@ function BundlesReport() {
           <SegmentBar label={`Total ${usd(totalValueCents)}`} segments={bundleShare} />
         </Card>
       ) : null}
-      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter bundles">
-        <TextInput aria-label="Search bundles" placeholder="Search bundle SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 400, minWidth: 0 }} />
-        <Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} />
-        <div style={{ marginLeft: "auto" }}>
-          <FilterSummary count={rows.length} noun="bundle" clear={filters.clear} active={filters.active} />
-        </div>
-      </Group>
+      <ListToolbar
+        label="Filter bundles"
+        search={{ label: "Search bundles", placeholder: "Search bundle SKU or name", value: filters.values.q, onChange: (value) => filters.set("q", value) }}
+        count={{ shown: rows.length, total: v.data.rows.length, noun: "bundle" }}
+        filterCount={Number(filters.values.hideZero === "1")}
+        clear={filters.active ? filters.clear : undefined}
+        filters={<Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} />}
+      />
       <ReportSection
         title="Bundles"
         subtitle="A bundle owns no stock: on hand is how many can be made from components now. Its value is already counted in Stock value."
@@ -1162,13 +1156,14 @@ function StockValue() {
           <SegmentBar label={`Total ${usd(totalValue)}`} segments={categorySegments} />
         </Card>
       ) : null}
-      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter stock value">
-        <TextInput aria-label="Search items" placeholder="Search SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 400, minWidth: 0 }} />
-        <Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} />
-        <div style={{ marginLeft: "auto" }}>
-          <FilterSummary count={rows.length} noun="item" clear={filters.clear} active={filters.active} />
-        </div>
-      </Group>
+      <ListToolbar
+        label="Filter stock value"
+        search={{ label: "Search items", placeholder: "Search SKU or name", value: filters.values.q, onChange: (value) => filters.set("q", value) }}
+        count={{ shown: rows.length, total: v.data.rows.length, noun: "item" }}
+        filterCount={Number(filters.values.hideZero === "1")}
+        clear={filters.active ? filters.clear : undefined}
+        filters={<Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} />}
+      />
       <ReportSection
         title="Stock valuation"
         subtitle="Owned stock value item by item, compared with inventory ledger postings."
@@ -1311,14 +1306,15 @@ function HeldStock() {
           />
         </Card>
       ) : null}
-      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter awaiting bill">
-        <TextInput aria-label="Search awaiting bill" placeholder="Search PO number, vendor or item" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 400, minWidth: 0 }} />
-        <div style={{ marginLeft: "auto" }}>
-          <FilterSummary count={rows.length} noun="line" clear={filters.clear} active={filters.active} />
-        </div>
-      </Group>
       <ReportSection title="Stock awaiting a bill" subtitle="Received at the dock, counted, not yet sellable or valued. Oldest first.">
         <DataTable
+          id="report-held"
+          listToolbar={{
+            label: "Filter awaiting bill",
+            search: { label: "Search awaiting bill", placeholder: "Search PO number, vendor or item", value: filters.values.q, onChange: (value) => filters.set("q", value) },
+            count: { shown: rows.length, total: held.data.length, noun: "line" },
+            clear: filters.active ? filters.clear : undefined,
+          }}
           label="Stock awaiting a bill"
           rows={rows}
           rowKey={(h) => `${h.poId}-${h.item.sku}-${h.receivedAt}`}
@@ -1403,15 +1399,17 @@ function ToReceiveReport() {
           />
         </Card>
       ) : null}
-      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter orders to receive">
-        <TextInput aria-label="Search orders" placeholder="Search PO number, vendor or item" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 360, minWidth: 0 }} />
-        <Select aria-label="Warehouse" placeholder="All warehouses" data={warehouses} value={filters.values.warehouse || null} onChange={(value) => filters.set("warehouse", value ?? "")} clearable searchable style={{ minWidth: 180 }} />
-        <div style={{ marginLeft: "auto" }}>
-          <FilterSummary count={orders.length} noun="order" clear={filters.clear} active={filters.active} />
-        </div>
-      </Group>
       <ReportSection title="Orders to receive" subtitle="Oldest order first. Tap one to receive it.">
         <DataTable
+          id="report-to-receive"
+          listToolbar={{
+            label: "Filter orders to receive",
+            search: { label: "Search orders", placeholder: "Search PO number, vendor or item", value: filters.values.q, onChange: (value) => filters.set("q", value) },
+            count: { shown: orders.length, total: data.data.orders.length, noun: "order" },
+            clear: filters.active ? filters.clear : undefined,
+            filterCount: Number(Boolean(filters.values.warehouse)),
+            filters: <Select label="Warehouse" placeholder="All warehouses" data={warehouses} value={filters.values.warehouse || null} onChange={(value) => filters.set("warehouse", value ?? "")} clearable searchable maw={280} />,
+          }}
           label="Orders to receive"
           rows={orders}
           rowKey={(o) => o.poId}
@@ -1519,20 +1517,21 @@ function ReorderReport() {
           />
         </Card>
       ) : null}
-      <Group gap="sm" align="flex-end" wrap="wrap" role="toolbar" aria-label="Filter items to reorder">
-        <TextInput aria-label="Search items" placeholder="Search name, SKU or vendor" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 360, minWidth: 0 }} />
-        {warehouses.data && warehouses.data.length > 1 ? (
-          <Select label="Deliver to" data={warehouses.data.map((warehouse) => ({ value: String(warehouse.id), label: warehouse.name }))} value={deliverTo} onChange={setWarehouseId} style={{ minWidth: 180 }} />
-        ) : null}
-        <div style={{ marginLeft: "auto" }}>
-          <FilterSummary count={rows.length} noun="item" clear={filters.clear} active={filters.active} />
-        </div>
-      </Group>
+      {warehouses.data && warehouses.data.length > 1 ? (
+        <Select label="Deliver to" data={warehouses.data.map((warehouse) => ({ value: String(warehouse.id), label: warehouse.name }))} value={deliverTo} onChange={setWarehouseId} maw={280} />
+      ) : null}
       <ReportSection
         title="Items to reorder"
         subtitle="On hand plus units still to receive. The suggested quantity is the reorder quantity, or the shortfall if that is larger, at the item's last cost."
       >
         <DataTable
+          id="report-reorder"
+          listToolbar={{
+            label: "Filter items to reorder",
+            search: { label: "Search items", placeholder: "Search name, SKU or vendor", value: filters.values.q, onChange: (value) => filters.set("q", value) },
+            count: { shown: rows.length, total: data.data.rows.length, noun: "item" },
+            clear: filters.active ? filters.clear : undefined,
+          }}
           label="Items to reorder"
           rows={rows}
           rowKey={(row) => row.item.id}

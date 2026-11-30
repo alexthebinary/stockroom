@@ -324,7 +324,8 @@ test("Inventory reports render KPIs, SegmentBars, AlertBanner, and PeriodSelect 
   expect(screen.getByRole("group", { name: "12 units moved" })).toBeTruthy();
 
   const beforeCalls = calls.filter((u) => u.startsWith("/api/reports/inventory-movement")).length;
-  fireEvent.change(screen.getByRole("combobox", { name: "Overview period" }), { target: { value: "7d" } });
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.change(await screen.findByRole("combobox", { name: "Overview period" }), { target: { value: "7d" } });
   await waitFor(() => {
     expect(calls.filter((u) => u.startsWith("/api/reports/inventory-movement")).length).toBeGreaterThan(beforeCalls);
   });

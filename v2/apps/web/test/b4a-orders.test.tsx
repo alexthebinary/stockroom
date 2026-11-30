@@ -136,7 +136,7 @@ test("Orders list renders card filter bar, card DataTable, and StatusPills on de
   fireEvent.change(screen.getByRole("textbox", { name: "Search orders" }), { target: { value: "Harbor" } });
   expect(screen.queryByText("PO-00001")).toBeNull();
   expect(screen.getByText("PO-00002")).toBeTruthy();
-  expect(screen.getByText("1 of 2 orders")).toBeTruthy();
+  expect(screen.getByRole("status", { name: "1 of 2 orders" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getByText("PO-00001")).toBeTruthy();
