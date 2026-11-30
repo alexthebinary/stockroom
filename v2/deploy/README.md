@@ -3,9 +3,12 @@
 The Dell runs the app and its database. A **Cloudflare Tunnel** gives it an
 HTTPS address with no router port-forwarding and no certificates to manage:
 
-- **Now:** a temporary `https://….trycloudflare.com` link. No Cloudflare setup.
-- **When your domain is ready:** `https://beta.<your-domain>`. One line in `.env`,
-  same database, so everything entered so far is kept.
+- **Now (since 2026-11-29):** **https://profit.doctor** (and www). Cloudflare zone
+  `profit.doctor`, DNS CNAMEs to the Dell's named tunnel `ee7e30a4-…` (user unit
+  `cloudflared.service`, `~/.cloudflared/config.yml` ingress → `http://127.0.0.1:4100`).
+  Mail to any `@profit.doctor` address forwards via Cloudflare Email Routing (catch-all).
+- **Fallback:** the compose quick tunnel still serves a temporary
+  `https://….trycloudflare.com` link (`./url.sh` prints it).
 
 HTTPS isn't optional: phones only open the camera on a secure site, so a plain
 `http://192.168.x.x` on the shop Wi-Fi can't scan. **R2** keeps the nightly

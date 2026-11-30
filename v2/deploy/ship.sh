@@ -16,7 +16,7 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes to tracked files: commit them first"; exit 1; }
 
 short=$(git rev-parse --short=7 HEAD)
-url=${SHIP_HEALTH_URL:-https://decorating-linda-revealed-numeric.trycloudflare.com/api/health}
+url=${SHIP_HEALTH_URL:-https://profit.doctor/api/health}
 t0=$(date +%s)
 
 git push --quiet origin "$branch"
