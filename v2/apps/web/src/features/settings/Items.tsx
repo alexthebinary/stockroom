@@ -130,7 +130,7 @@ export function Items() {
   const closeProps = { "aria-label": "Close", style: phone ? { minWidth: 44, minHeight: 44 } : undefined };
   return (
     <>
-      <title>Stock · ProfitIndex</title>
+      <title>Stock · Profit.Doctor</title>
       <div className="pi-pilot">
       <PullToRefresh onRefresh={refreshList}>
       <PageHeader

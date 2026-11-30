@@ -1,4 +1,4 @@
-# ProfitIndex v2 help
+# Profit.Doctor v2 help
 
 Explain the app and offer screen links. The assistant cannot inspect company records, count stock, post documents, or make changes.
 

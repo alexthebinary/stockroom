@@ -3,7 +3,7 @@
 Adapted from dqnamo's Kitchen (https://www.dqnamo.com/kitchen, source
 github.com/dqnamo/website, ISC per its package.json): `TactileButton`,
 `HoldToConfirmButton` and `ReceiptPrinter`. Ported from Tailwind + motion to
-plain CSS on ProfitIndex's tokens (`theme.css`, section "Kitchen"), so they
+plain CSS on Profit.Doctor's tokens (`theme.css`, section "Kitchen"), so they
 carry the machine-shop palette and work in both colour schemes.
 
 Where each one earns its place:

@@ -80,7 +80,7 @@ export function HelpPanel() {
           </Group>
           <ScrollArea viewportRef={viewport} style={{ flex: 1, minHeight: 0 }} offsetScrollbars>
             <Stack gap="md" pr="xs" style={{ overflowWrap: "anywhere" }}>
-              <Text size="sm" c="dimmed">Ask how ProfitIndex works or where to go. I can explain the steps and offer screen links.</Text>
+              <Text size="sm" c="dimmed">Ask how Profit.Doctor works or where to go. I can explain the steps and offer screen links.</Text>
               {turns.length === 0 ? <Stack gap="xs">
                 {["What should I do on this screen?", "How do I receive a delivery?", "Why is stock awaiting a bill?"].map((text) => <Button key={text} variant="default" h="auto" py="xs" styles={{ label: { whiteSpace: "normal", textAlign: "left" } }} onClick={() => void send(text)} disabled={busy}>{text}</Button>)}
               </Stack> : null}

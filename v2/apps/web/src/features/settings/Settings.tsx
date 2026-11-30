@@ -492,7 +492,7 @@ function Company() {
         </AlertBanner>
       ) : null}
       {companies.data?.enabled ? (
-        <Card title="Test companies" subtitle="Try ProfitIndex from the first screen without affecting your main books.">
+        <Card title="Test companies" subtitle="Try Profit.Doctor from the first screen without affecting your main books.">
           <CompaniesPanel />
         </Card>
       ) : null}

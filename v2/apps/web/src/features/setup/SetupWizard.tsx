@@ -167,7 +167,7 @@ function WelcomeStep({ frame, next }: Nav) {
       }
     >
       <img className="ob-hero-mark" src="/icon.svg" alt="" />
-      <StepTitle title="Your stock and your books, in sync." lede="ProfitIndex takes a delivery from the dock to a paid bill, with every figure proved against the ledger." />
+      <StepTitle title="Your stock and your books, in sync." lede="Profit.Doctor takes a delivery from the dock to a paid bill, with every figure proved against the ledger." />
       <Card title="What it does">
       <div className="ob-features">
         {features.map(([icon, title, text]) => (
@@ -799,7 +799,7 @@ function DoneStep({ frame, setup, refresh }: Nav) {
       footer={
         <>
           <Cta onClick={finish} loading={busy}>
-            {first ? "Open ProfitIndex" : "Back to ProfitIndex"}
+            {first ? "Open Profit.Doctor" : "Back to Profit.Doctor"}
           </Cta>
         </>
       }

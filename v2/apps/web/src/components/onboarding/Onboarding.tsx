@@ -52,7 +52,7 @@ export function OnboardingFrame({
           <div className="ob-plate">
             <span className="ob-plate-mark">
               <img src="/icon.svg" alt="" />
-              ProfitIndex
+              Profit.Doctor
             </span>
             <div key={stepKey} className="ob-visual">
               {stage}

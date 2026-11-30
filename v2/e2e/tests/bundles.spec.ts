@@ -17,7 +17,7 @@ test("create a bundle from components and ship it", async ({ browser }) => {
   await page.getByRole("button", { name: "Skip for now" }).click();
   await expect(page.getByRole("radio", { name: "Try it with sample data" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Open ProfitIndex" }).click();
+  await page.getByRole("button", { name: "Open Profit.Doctor" }).click();
   await expect(page.getByText("The books are sound")).toBeVisible();
 
   // Stock 6 widgets through the API (a found-stock adjustment), as the admin.

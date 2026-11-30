@@ -107,5 +107,5 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "receivables_aging", when: "Where to find receivables, or how customer aging and overdue invoices work.",
     answer: "Invoices opens on Unpaid when there are open balances, otherwise on All. Unpaid groups open balances by customer. Due dates show the late range when past due. A negative balance is customer credit from a return. Open an invoice number to record a payment.", screen: "invoices_unpaid" },
   { id: "help_limits", when: "What the help assistant can and cannot do.",
-    answer: "I can explain how ProfitIndex works and offer links to screens. I can't see your company records, post documents or change anything. Open the screen to look at your own data.", screen: "guide" },
+    answer: "I can explain how Profit.Doctor works and offer links to screens. I can't see your company records, post documents or change anything. Open the screen to look at your own data.", screen: "guide" },
 ];

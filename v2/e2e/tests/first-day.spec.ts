@@ -51,7 +51,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "You're all set, Ada." })).toBeVisible();
   await shot(page, "02-setup-ready");
-  await page.getByRole("button", { name: "Open ProfitIndex" }).click();
+  await page.getByRole("button", { name: "Open Profit.Doctor" }).click();
   await expect(page.getByText("The books are sound")).toBeVisible();
   await shot(page, "03-admin-home");
 

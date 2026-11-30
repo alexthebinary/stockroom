@@ -243,7 +243,7 @@ export function TransferDocument() {
   return (
     <div className="pi-pilot">
       <Stack gap="md">
-        <title>{transfer.number} · ProfitIndex</title>
+        <title>{transfer.number} · Profit.Doctor</title>
         <PageHeader back={{ to: stockTransfers, label: "Stock" }} title={transfer.number}
           subtitle={subtitle} action={<Group gap="xs" wrap="wrap">{actions}<TransferBadge status={transfer.status} /></Group>} />
         <div className="pi-kpis">

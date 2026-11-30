@@ -10,7 +10,7 @@ import { resetDb, testDb } from "./helpers";
 function fakeDist() {
   const root = mkdtempSync(join(tmpdir(), "pi-web-"));
   mkdirSync(join(root, "assets"));
-  writeFileSync(join(root, "index.html"), "<!doctype html><title>ProfitIndex</title>");
+  writeFileSync(join(root, "index.html"), "<!doctype html><title>Profit.Doctor</title>");
   writeFileSync(join(root, "sw.js"), "self.addEventListener('fetch', () => {});");
   writeFileSync(join(root, "manifest.webmanifest"), "{}");
   writeFileSync(join(root, "assets", "index-abc123.js"), "console.log(1)");
@@ -53,7 +53,7 @@ describe("serving the app on the open internet", () => {
   it("answers app routes with the shell and unknown API routes with a JSON 404", async () => {
     const route = await app.inject({ method: "GET", url: "/bills/12" });
     expect(route.statusCode).toBe(200);
-    expect(route.body).toContain("ProfitIndex");
+    expect(route.body).toContain("Profit.Doctor");
     expect(route.headers["cache-control"]).toBe("no-cache");
     // Uptime monitors check with HEAD.
     expect((await app.inject({ method: "HEAD", url: "/bills/12" })).statusCode).toBe(200);

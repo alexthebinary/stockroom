@@ -33,4 +33,4 @@ if (existsSync(webRoot)) await serveWeb(app, webRoot);
 
 const port = Number(process.env.PORT ?? 4100);
 await app.listen({ port, host: "0.0.0.0" });
-console.log(`ProfitIndex API on http://localhost:${port}${existsSync(webRoot) ? " (serving the web app)" : ""}`);
+console.log(`Profit.Doctor API on http://localhost:${port}${existsSync(webRoot) ? " (serving the web app)" : ""}`);
