@@ -71,7 +71,11 @@ test("shell mode follows the phone, rail and top breakpoints", () => {
 });
 
 test("admin sections and the active page follow the path", () => {
-  expect(primaryNav("ADMIN").map((section) => section.label)).toEqual(["Home", "Sales", "Purchases", "Warehouse", "Reports"]);
+  for (const job of ["ADMIN", "ACCOUNTING"] as const) {
+    expect(primaryNav(job).map((section) => section.label)).toEqual(["Home", "Sales", "Purchases", "Warehouse", "Reports", "Settings", "About"]);
+    expect(activePrimary("/settings/team", job)).toBe("settings");
+    expect(activePrimary("/guide", job)).toBe("guide");
+  }
   expect(primaryNav("CLERK").map((section) => section.label)).toEqual(["Home", "Receive", "Stock count", "Stock", "Sales orders", "Purchase orders"]);
   expect(primaryNav("CLERK").every((section) => section.pages.length === 0)).toBe(true);
   expect(activePrimary("/bills/8", "ADMIN")).toBe("purchases");
@@ -97,9 +101,11 @@ test("wide admin shell shows the top sections, page pills and the review count",
   expect((await within(pages).findByRole("link", { name: "Bills, 2 to review" })).getAttribute("aria-current")).toBe("page");
   expect(document.getElementById("shell-page-actions")?.contains(screen.getByRole("button", { name: "Freight bill" }))).toBe(true);
   expect(document.querySelector("nav.tabbar")?.hasAttribute("hidden")).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Who's working and settings" }));
-  expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
-  expect(screen.getByRole("menuitem", { name: "About" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Profile menu" }));
+  expect(within(sections).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
+  expect(within(sections).getByRole("link", { name: "About" }).getAttribute("href")).toBe("/guide");
+  expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "About" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Feedback" })).toBeTruthy();
   expect(screen.getByRole("menuitem", { name: "Switch person" })).toBeTruthy();
 });
@@ -125,7 +131,7 @@ test("home and reports have no section row, and a clerk keeps a flat top menu", 
   const sections = screen.getByRole("navigation", { name: "Sections" });
   expect(within(sections).getByRole("link", { name: "Receive" }).getAttribute("aria-current")).toBe("page");
   expect(within(sections).queryByRole("link", { name: "Purchases" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Who's working and settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Profile menu" }));
   expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull();
 });
 
@@ -135,6 +141,8 @@ test("the tablet rail and the phone tab bar take their own widths", () => {
   expect(rail.classList.contains("shell-rail")).toBe(true);
   expect(within(rail).getByRole("link", { name: "Purchases" }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByRole("navigation", { name: "Purchases pages" })).toBeTruthy();
+  expect(within(rail).getByRole("link", { name: "Settings" })).toBeTruthy();
+  expect(within(rail).getByRole("link", { name: "About" })).toBeTruthy();
   cleanup();
   mount(<Shell pagePath="/bills"><p>Bills</p></Shell>, 390);
   const tabs = screen.getByRole("navigation", { name: "Main" });

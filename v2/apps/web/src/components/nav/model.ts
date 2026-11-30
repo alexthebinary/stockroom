@@ -50,7 +50,7 @@ export const RAIL: Record<Job, NavKey[]> = {
 const SALES: NavKey[] = ["salesOrders", "invoices", "salesReturns"];
 const PURCHASES: NavKey[] = ["orders", "bills"];
 const WAREHOUSE: NavKey[] = ["items", "receive", "stocktake"];
-const AVATAR: NavKey[] = ["settings", "guide", "feedback"];
+const AFTER_WAREHOUSE: NavKey[] = ["reports", "settings", "guide"];
 
 export type Primary = {
   id: string;
@@ -63,26 +63,25 @@ export type Primary = {
 
 const items = (keys: NavKey[], allowed: Set<NavKey>) => keys.filter((key) => allowed.has(key)).map((key) => NAV[key]);
 
-/** Wide and tablet navigation. Clerks keep today's flat menu. Other jobs get the five sections. */
+function primaryItem(key: NavKey): Primary {
+  const { label, to } = NAV[key];
+  return { id: key, label, to, icon: key, pages: [] };
+}
+
+/** Wide and tablet navigation. Clerks keep their flat menu. */
 export function primaryNav(job: Job): Primary[] {
-  if (job === "CLERK") {
-    return RAIL.CLERK.map((key) => {
-      const item = NAV[key];
-      return { id: key, label: item.label, to: item.to, icon: key, pages: [] };
-    });
-  }
+  if (job === "CLERK") return RAIL.CLERK.map(primaryItem);
   const allowed = new Set(RAIL[job]);
   const sales = items(SALES, allowed);
   const purchases = items(PURCHASES, allowed);
   const warehouse = items(WAREHOUSE, allowed);
-  const groups: Primary[] = [
-    { id: "home", label: "Home", to: "/", icon: "home", pages: [] },
+  return [
+    primaryItem("home"),
     { id: "sales", label: "Sales", to: sales[0]?.to ?? "/sales/orders", icon: "salesOrders", pages: sales },
     { id: "purchases", label: "Purchases", to: purchases[0]?.to ?? "/orders", icon: "bills", pages: purchases },
     { id: "warehouse", label: "Warehouse", to: warehouse[0]?.to ?? "/items", icon: "items", pages: warehouse },
-    { id: "reports", label: "Reports", to: "/reports", icon: "reports", pages: [] },
+    ...AFTER_WAREHOUSE.filter((key) => allowed.has(key)).map(primaryItem),
   ];
-  return groups.filter((group) => (group.id === "home" || group.id === "reports" ? allowed.has(group.icon) : group.pages.length > 0));
 }
 
 export function isActive(pathname: string, to: string) {
@@ -99,9 +98,10 @@ export function activePrimary(pathname: string, job: Job): string | null {
     return hits[0]?.id ?? null;
   }
   if (pathname === "/") return "home";
+  const standalone = AFTER_WAREHOUSE.find((key) => RAIL[job].includes(key) && isActive(pathname, NAV[key].to));
+  if (standalone) return standalone;
   if (pathname.startsWith("/sales")) return "sales";
   if (pathname.startsWith("/orders") || pathname.startsWith("/bills")) return "purchases";
-  if (pathname.startsWith("/reports")) return "reports";
   if (WAREHOUSE_PATH.test(pathname)) return "warehouse";
   return null;
 }
@@ -115,8 +115,7 @@ export function activePage(pathname: string, pages: NavItem[]): string | null {
 }
 
 export function avatarLinks(job: Job): NavItem[] {
-  const allowed = new Set(RAIL[job]);
-  return AVATAR.filter((key) => allowed.has(key)).map((key) => NAV[key]);
+  return RAIL[job].includes("feedback") ? [NAV.feedback] : [];
 }
 
 export function phoneMore(job: Job): NavItem[] {

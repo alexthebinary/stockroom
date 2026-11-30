@@ -33,6 +33,7 @@ import {
   activePage,
   activePrimary,
   avatarLinks,
+  isActive,
   phoneMore,
   phoneTabLabel,
   primaryNav,
@@ -71,7 +72,7 @@ function useReviewCount(job: Job) {
   return bills.data.filter((bill) => bill.status === "DRAFT").length;
 }
 
-function useNavIndicator(active: boolean) {
+function useNavIndicator(active: boolean, current: string | null, job: Job) {
   const navRef = useRef<HTMLElement>(null);
   const [clip, setClip] = useState("inset(0 100% 0 0 round 999px)");
   useLayoutEffect(() => {
@@ -96,7 +97,7 @@ function useNavIndicator(active: boolean) {
     observer.observe(nav);
     nav.querySelectorAll("a").forEach((link) => observer.observe(link));
     return () => observer.disconnect();
-  }, [active]);
+  }, [active, current, job]);
   return { navRef, clip };
 }
 
@@ -128,8 +129,8 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
-  const { navRef, clip } = useNavIndicator(mode === "top");
-  const avatarHere = pathname.startsWith("/settings") || pathname.startsWith("/guide") || pathname.startsWith("/feedback");
+  const { navRef, clip } = useNavIndicator(mode === "top", current, job);
+  const avatarHere = menu.some((item) => isActive(pathname, item.to));
 
   useLayoutEffect(() => {
     const main = document.getElementById("main");
@@ -190,7 +191,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
               <div id="shell-phone-feedback" />
               <Menu position="bottom-end" width={240}>
                 <Menu.Target>
-                  <ActionIcon variant="subtle" size={44} aria-label="Who's working and settings" className={avatarHere ? "shell-avatar-here" : undefined}>
+                  <ActionIcon variant="subtle" size={44} aria-label="Profile menu" className={avatarHere ? "shell-avatar-here" : undefined}>
                     <Avatar size={32} color="ink" radius="xl">
                       {profile?.name.slice(0, 1) ?? <IconUserCircle />}
                     </Avatar>
