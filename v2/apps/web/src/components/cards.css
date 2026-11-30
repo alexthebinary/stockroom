@@ -313,9 +313,10 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   background: transparent;
   transition: color var(--dur-quick) var(--ease-out), background-color 120ms var(--ease-out);
 }
-.shell-section[aria-current="page"] { color: var(--surface); }
 .shell-section:hover { background: var(--surface-sunken); color: var(--text-strong); }
-.shell-section[aria-current="page"]:hover { background: transparent; color: var(--surface); }
+/* Active section is filled ink on the item itself; the measured sliding indicator could land on the wrong item. */
+.shell-section[aria-current="page"], .shell-section[aria-current="page"]:hover { background: var(--ink); color: var(--surface); transition: background-color var(--dur-quick) var(--ease-out), color var(--dur-quick) var(--ease-out); }
+.pi-nav-indicator { display: none; }
 .shell-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 0; min-width: 0; }
 .shell-avatar-here { box-shadow: 0 0 0 2px var(--ink); }
 .pi-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
