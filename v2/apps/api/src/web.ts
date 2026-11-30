@@ -16,15 +16,23 @@ export async function serveWeb(app: FastifyInstance, root: string) {
     root,
     wildcard: false,
     cacheControl: false,
+    preCompressed: true,
+    globIgnore: ["**/*.br", "**/*.gz"],
     setHeaders(res, path) {
-      const file = basename(path);
+      const file = basename(path).replace(/\.(?:br|gz)$/, "");
       if (path.includes("/assets/")) res.header("Cache-Control", "public, max-age=31536000, immutable");
       else if (ALWAYS_FRESH.has(file)) res.header("Cache-Control", "no-cache");
       else res.header("Cache-Control", "public, max-age=3600");
     },
   });
   app.setNotFoundHandler((request, reply) => {
-    if ((request.method === "GET" || request.method === "HEAD") && !request.url.startsWith("/api/")) return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+    const path = request.url.split("?", 1)[0]!;
+    if (path === "/assets" || path.startsWith("/assets/") || ALWAYS_FRESH.has(path.slice(1))) {
+      return reply.header("Cache-Control", "no-store").status(404).send({ error: "Not found" });
+    }
+    if ((request.method === "GET" || request.method === "HEAD") && !path.startsWith("/api/")) {
+      return reply.header("Cache-Control", "no-cache").sendFile("index.html");
+    }
     return reply.status(404).send({ error: "Not found" });
   });
 }
