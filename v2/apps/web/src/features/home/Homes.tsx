@@ -2,8 +2,8 @@ import { Button, Stack, Text } from "@mantine/core";
 import type { AgingBucket, Overview, OverviewPeriod, OverviewWindow } from "@pi/domain";
 import { useQuery } from "@tanstack/react-query";
 import {
-  IconAlertTriangle, IconArrowBackUp, IconArrowRight, IconBarcode, IconCalendarDue,
-  IconCircleCheck, IconClipboardList, IconFileInvoice, IconPlus, IconPrinter, IconTruckDelivery,
+  IconActivity, IconAlertTriangle, IconArrowBackUp, IconArrowRight, IconArrowsExchange, IconBarcode, IconCalendarDue,
+  IconChecklist, IconCircleCheck, IconClipboardList, IconFileInvoice, IconHourglass, IconInbox, IconPlus, IconPrinter, IconScale, IconTruckDelivery,
 } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -74,7 +74,7 @@ function ClerkHome() {
             ))}
           </div>
         </Card>
-        <Card title="Work waiting" action={<Link className="pi-card-link" to="/reports?tab=toReceive">View orders <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+        <Card title="Work waiting" icon={<IconInbox size={18} aria-hidden="true" />} action={<Link className="pi-card-link" to="/reports?tab=toReceive">View orders <IconArrowRight size={15} aria-hidden="true" /></Link>}>
           {home.error ? <Problem error={home.error} retry={() => home.refetch()} /> : null}
           {open > 0 ? (
             <AlertBanner action={<Link className="pi-card-link" to="/receive">Resume</Link>}>
@@ -113,7 +113,7 @@ const agingSegments = (values: OverviewWindow["apAging"]) => BUCKETS.map(([key, 
 
 function AgingCard({ current, receivables = false }: { current: OverviewWindow; receivables?: boolean }) {
   return (
-    <Card title="Aging" subtitle="Open balances by days past due" className="pi-aging">
+    <Card title="Aging" subtitle="Open balances by days past due" className="pi-aging" icon={<IconHourglass size={18} aria-hidden="true" />}>
       <div>
         <SegmentBar label={`Payables · ${usd(current.overduePayableCents)} overdue`} segments={agingSegments(current.apAging)} />
         {receivables ? <SegmentBar label={`Receivables · ${usd(current.overdueReceivableCents)} overdue`} segments={agingSegments(current.arAging)} /> : null}
@@ -123,8 +123,10 @@ function AgingCard({ current, receivables = false }: { current: OverviewWindow; 
 }
 
 function DueCard({ bills }: { bills: Overview["dueThisWeek"] }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const overdue = bills.some((bill) => bill.dueDate.slice(0, 10) < today);
   return (
-    <Card title="Due this week" action={<Link className="pi-card-link" to={unpaidBills}>View unpaid <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+    <Card title="Due this week" icon={<IconCalendarDue size={18} aria-hidden="true" />} tone={overdue ? "warn" : undefined} action={<Link className="pi-card-link" to={unpaidBills}>View unpaid <IconArrowRight size={15} aria-hidden="true" /></Link>}>
       {bills.length ? (
         <div className="pi-due">
           {bills.map((bill) => (
@@ -142,7 +144,7 @@ function DueCard({ bills }: { bills: Overview["dueThisWeek"] }) {
 
 function WorkCard({ accounting, trailing }: { accounting: Home["accounting"]; trailing?: ReactNode }) {
   return (
-    <Card title="Work waiting">
+    <Card title="Work waiting" icon={<IconInbox size={18} aria-hidden="true" />}>
       <Ruled label="Work waiting">
         <RuledRow title="Bills to review" to="/bills?tab=review" aside={accounting.draftBills} />
         <RuledRow title="Unknown items" to="/bills?tab=unknown" aside={accounting.unknownItems} />
@@ -169,12 +171,12 @@ function AccountingHome() {
         {overview.error ? <Problem error={overview.error} retry={() => overview.refetch()} /> : !overview.data ? <Loading /> : (
           <>
             <div className="pi-kpis">
-              <KpiCard label={overview.data.current.payableCents < 0 ? "Vendors owe us" : "We owe"} value={usd(Math.abs(overview.data.current.payableCents))} to={unpaidBills}
+              <KpiCard label={overview.data.current.payableCents < 0 ? "Vendors owe us" : "We owe"} value={usd(Math.abs(overview.data.current.payableCents))} figure={Math.abs(overview.data.current.payableCents)} to={unpaidBills}
                 delta={{ current: overview.data.current.payableCents, previous: overview.data.previous.payableCents, comparison: COMPARISON["30d"], lowerIsBetter: true }} />
-              <KpiCard label="Overdue" value={usd(overview.data.current.overduePayableCents)} to={unpaidBills}
+              <KpiCard label="Overdue" value={usd(overview.data.current.overduePayableCents)} figure={overview.data.current.overduePayableCents} to={unpaidBills}
                 tone={overview.data.current.overduePayableCents ? "warn" : undefined}
                 delta={{ current: overview.data.current.overduePayableCents, previous: overview.data.previous.overduePayableCents, comparison: COMPARISON["30d"], lowerIsBetter: true }} />
-              <KpiCard label="Due in 7 days" value={usd(overview.data.dueThisWeek.reduce((total, bill) => total + bill.openCents, 0))} to={unpaidBills} />
+              <KpiCard label="Due in 7 days" value={usd(overview.data.dueThisWeekCents)} figure={overview.data.dueThisWeekCents} to={unpaidBills} />
             </div>
             <DueCard bills={overview.data.dueThisWeek} />
             <AgingCard current={overview.data.current} />
@@ -214,7 +216,7 @@ function AdminHome() {
         <Stack gap="md" className="pi-dashboard-main">
           {data ? (
             <>
-              <HeroCard label="Net position" subtitle="Receivables less payables" value={usd(currentNet)}
+              <HeroCard label="Net position" subtitle="Receivables less payables" icon={<IconScale size={18} aria-hidden="true" />} value={usd(currentNet)} figure={currentNet}
                 delta={delta(currentNet, previousNet)}
                 sparkline={<Sparkline values={data.current.series.map(({ netPositionCents }) => netPositionCents)} />}
                 actions={[
@@ -223,13 +225,13 @@ function AdminHome() {
                     leftSection={<IconTruckDelivery size={17} aria-hidden="true" />}>Freight bill</Button>,
                 ]} />
               <div className="pi-kpis">
-                <KpiCard label="We owe" value={usd(data.current.payableCents)} to={unpaidBills} delta={delta(data.current.payableCents, data.previous.payableCents, true)} />
-                <KpiCard label="Customers owe" value={usd(data.current.receivableCents)} to={unpaidInvoices} delta={delta(data.current.receivableCents, data.previous.receivableCents)} />
-                <KpiCard label="Inventory value" value={usd(data.current.inventoryCents)} to="/reports?tab=stock" delta={delta(data.current.inventoryCents, data.previous.inventoryCents)} />
+                <KpiCard label="We owe" value={usd(data.current.payableCents)} figure={data.current.payableCents} to={unpaidBills} delta={delta(data.current.payableCents, data.previous.payableCents, true)} />
+                <KpiCard label="Customers owe" value={usd(data.current.receivableCents)} figure={data.current.receivableCents} to={unpaidInvoices} delta={delta(data.current.receivableCents, data.previous.receivableCents)} />
+                <KpiCard label="Inventory value" value={usd(data.current.inventoryCents)} figure={data.current.inventoryCents} to="/reports?tab=stock" delta={delta(data.current.inventoryCents, data.previous.inventoryCents)} />
               </div>
             </>
           ) : null}
-          <Card title="Money in vs out" subtitle={data ? `${formatDate(data.current.from)} – ${formatDate(data.current.through)}` : undefined}
+          <Card title="Money in vs out" icon={<IconArrowsExchange size={18} aria-hidden="true" />} subtitle={data ? `${formatDate(data.current.from)} – ${formatDate(data.current.through)}` : undefined}
             action={<PeriodSelect value={period} onChange={setPeriod} />}>
             {overview.error ? <Problem error={overview.error} retry={() => overview.refetch()} /> : data
               ? <LineChart current={data.current.series} previous={data.previous.series} />
@@ -243,7 +245,7 @@ function AdminHome() {
           ) : null}
         </Stack>
         <Stack component="aside" aria-label="Activity and books" gap="md" className="pi-dashboard-aside">
-          <Card title="Recent activity" action={<Link className="pi-card-link" to={journal}>View journal <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+          <Card title="Recent activity" icon={<IconActivity size={18} aria-hidden="true" />} action={<Link className="pi-card-link" to={journal}>View journal <IconArrowRight size={15} aria-hidden="true" /></Link>}>
             {data ? (
               <Ruled label="Recent activity" empty="No journal entries yet.">
                 {data.recent.map((entry) => (
@@ -273,7 +275,7 @@ function AdminHome() {
 function BooksCard({ books }: { books: Home["admin"] }) {
   const Icon = books.booksSound ? IconCircleCheck : IconAlertTriangle;
   return (
-    <Card title="Books check" action={<Link className="pi-card-link" to={booksReport}>View report <IconArrowRight size={15} aria-hidden="true" /></Link>}>
+    <Card title="Books check" icon={<IconChecklist size={18} aria-hidden="true" />} tone={books.booksSound ? "ok" : "warn"} action={<Link className="pi-card-link" to={booksReport}>View report <IconArrowRight size={15} aria-hidden="true" /></Link>}>
       <div className="pi-books" data-tone={books.booksSound ? "ok" : "warn"}>
         <Icon size={24} aria-hidden="true" />
         <div>

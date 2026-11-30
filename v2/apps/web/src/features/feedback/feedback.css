@@ -61,9 +61,10 @@ button.pi-card-link { border: 0; background: none; padding: 0; cursor: pointer; 
 .fb-fixed { position: fixed; top: calc(var(--space-3) + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 1003; width: min(460px, calc(100vw - var(--space-6))); display: grid; gap: var(--space-2); }
 .fb-fixed-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); max-height: 40vh; overflow: auto; }
 
-/* The tab has its own gutter beside the desktop content. */
+/* The tab has its own gutter. The bar and the page column share that right edge. */
 @media (min-width: 900px) {
-  body:has(.fb-tab) .mantine-AppShell-main { padding-inline-end: calc(var(--app-shell-padding) + var(--space-7)); }
+  body:has(.fb-tab) .shell-bar-wrap,
+  body:has(.fb-tab) .shell-column { padding-inline-end: calc(var(--page-x) + var(--space-7)); }
 }
 
 .pi-card.fb-turn { max-width: 85%; padding: var(--space-3); background: var(--surface); }

@@ -1,9 +1,7 @@
 import { type AllocationBasis, formatUsd, landedCost, parseUsd } from "@pi/domain";
 import {
-  Alert,
   Anchor,
   Button,
-  Card,
   FileButton,
   Group,
   Image,
@@ -18,15 +16,16 @@ import {
   Table,
   Text,
   TextInput,
-  Title,
 } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPaperclip } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { useFormLink } from "../../components/FormSheet";
-import { plural, formatDate, Loading, Money, PageHeader, Problem, Stat, StatusBadge, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
+import { StatusPill } from "../../components/StatusPill";
+import { plural, formatDate, Loading, Money, PageHeader, Problem, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
 import { useBlurErrors } from "../../components/form";
 import { del, get, patch, post } from "../../lib/api";
 import type { Bill, PurchaseOrder, Vendor } from "../../lib/types";
@@ -39,6 +38,15 @@ type FullBill = Bill & { payments: Payment[]; credits: Credit[]; allocations: { 
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
 const cents = (value: string | number) => parseUsd(String(value)) ?? 0;
+const PAY_METHODS = [
+  { value: "ACH", label: "ACH" },
+  { value: "WIRE", label: "Wire" },
+  { value: "CHECK", label: "Check" },
+  { value: "CARD", label: "Card" },
+  { value: "BANK", label: "Bank" },
+  { value: "CASH", label: "Cash" },
+];
+const methodLabel = (method: string) => PAY_METHODS.find((item) => item.value === method)?.label ?? method;
 
 export function BillPage() {
   const { id } = useParams();
@@ -171,15 +179,12 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
             ) : null}
           </>
         }
-        action={<StatusBadge status="DRAFT" />}
+        action={<StatusPill status="DRAFT" />}
       />
       <div className="detail-grid">
       <div className="detail-main">
 
-      <Card withBorder className="section">
-        <Title order={3} mb="sm">
-          Vendor and invoice
-        </Title>
+      <Card title="Vendor and invoice">
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select label="Vendor" data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={form.vendorId} onChange={(v) => setForm({ ...form, vendorId: v })} searchable required error={!form.vendorId ? "Needed to post" : undefined} />
           <TextInput label="Vendor's invoice number" value={form.vendorInvoiceNumber} onChange={(e) => setForm({ ...form, vendorInvoiceNumber: e.currentTarget.value })} required error={!form.vendorInvoiceNumber ? "Needed to post" : undefined} />
@@ -198,10 +203,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         </Group>
       </Card>
 
-      <Card withBorder className="section">
-        <Title order={3} mb="sm">
-          Lines
-        </Title>
+      <Card title="Lines">
         <Stack gap="sm">
           {bill.lines.map((l) => {
             const f = form.lines.find((x) => x.id === l.id)!;
@@ -243,10 +245,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         </Table.ScrollContainer>
       ) : null}
 
-      <Card withBorder className="section">
-        <Title order={3} mb="sm">
-          Freight on this bill
-        </Title>
+      <Card title="Freight on this bill">
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <TextInput label="Shipping charged by the vendor $" value={form.freight} inputMode="decimal" onChange={(e) => setForm({ ...form, freight: e.currentTarget.value })} />
           <div>
@@ -261,12 +260,9 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         </Text>
       </Card>
 
-      <Card withBorder className="section">
-        <Title order={3} mb="sm">
-          What will be booked
-        </Title>
+      <Card title="What will be booked">
         {priced instanceof Error ? (
-          <Alert color="orange">{priced.message}</Alert>
+          <AlertBanner tone="error" action={null}>{priced.message}</AlertBanner>
         ) : (
           <Table>
             <Table.Tbody>
@@ -303,14 +299,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
 
       </div>
       <aside className="detail-aside draft-aside no-print" aria-label="Total and posting">
-        <div>
-          <Text size="xs" c="dimmed" tt="uppercase">
-            Total
-          </Text>
-          <Text fw={600} size="xl">
-            <Money cents={total} />
-          </Text>
-        </div>
+        <KpiCard label="Total" value={usd(total)} figure={total} />
         <HoldToConfirmButton onConfirm={() => run("post")} busy={busy} disabled={!form.vendorId || !form.vendorInvoiceNumber || priced instanceof Error || total <= 0} confirmed="Posting…">
           Hold to post bill
         </HoldToConfirmButton>
@@ -369,8 +358,11 @@ function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }
   };
   return (
     <Stack gap="lg">
-      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Adds to the cost of stock." : "Records a customer shipping expense."} action={<StatusBadge status="DRAFT" />} />
-      <Card withBorder className="section">
+      <PageHeader back={{ to: listUrl, label: "Bills" }} title={`${bill.kind === "FREIGHT_IN" ? "Freight-in" : "Freight-out"} ${bill.number}`} subtitle={bill.kind === "FREIGHT_IN" ? "Adds to the cost of stock." : "Records a customer shipping expense."} action={<StatusPill status="DRAFT" />} />
+      <div className="pi-kpis">
+        <KpiCard label="Amount" value={usd(cents(form.amount))} figure={cents(form.amount)} />
+      </div>
+      <Card title="Carrier invoice">
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select label="Carrier" data={(carriers.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={form.vendorId} onChange={(v) => setForm({ ...form, vendorId: v })} searchable />
           <TextInput label="Carrier's invoice number" value={form.invoice} onChange={(e) => setForm({ ...form, invoice: e.currentTarget.value })} />
@@ -385,10 +377,7 @@ function DraftFreightBill({ bill, listUrl }: { bill: FullBill; listUrl: string }
         ) : null}
       </Card>
       {bill.kind === "FREIGHT_IN" && preview.data?.length ? (
-        <Card withBorder className="section">
-          <Text fw={600} mb="xs">
-            Spread (as last saved)
-          </Text>
+        <Card title="Spread (as last saved)">
           {preview.data.map((p) => (
             <Group key={p.poLineId} justify="space-between">
               <Text>{p.item.name}</Text>
@@ -477,9 +466,9 @@ export function NewFreightBill() {
         />
       ) : null}
       {failed ? (
-        <Alert role="alert" color="orange" title="The freight bill was not created" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-          {failed} Nothing was saved; fix it and press Continue again.
-        </Alert>
+        <AlertBanner tone="error" action={null}>
+          The freight bill was not created. {failed} Nothing was saved; fix it and press Continue again.
+        </AlertBanner>
       ) : null}
       <Button type="submit" loading={busy}>
         Continue
@@ -500,6 +489,10 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
   const [voiding, setVoiding] = useState(() =>
     params.get("action") === "void" && bill.status === "POSTED" && bill.paidCents === 0 && bill.creditedCents === 0);
   const toReceive = [...new Map(bill.lines.flatMap((l) => (l.poLine ? [[l.poLine.id, l.poLine] as const] : []))).values()].reduce((s, p) => s + Math.max(0, p.qtyOrdered - p.qtyReceived), 0);
+  const overdue = bill.status === "POSTED" && open > 0 && bill.dueDate.slice(0, 10) < new Date().toISOString().slice(0, 10);
+  const relatedOrders = (bill.allocatedTo?.orders ?? []).filter((order) => order.id !== bill.po?.id);
+  const relatedBills = bill.allocatedTo?.bills ?? [];
+  const hasRelated = Boolean(bill.po) || relatedOrders.length + relatedBills.length > 0;
   const refresh = () => queryClient.invalidateQueries();
   const act = async (fn: () => Promise<unknown>, message: string) => {
     try {
@@ -519,26 +512,19 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
         back={{ to: listUrl, label: "Bills" }}
         title={bill.number}
         subtitle={`Due ${formatDate(bill.dueDate)}`}
-        action={<StatusBadge status={bill.status} />}
+        action={<StatusPill status={bill.status} />}
       />
       <Text size="sm" c="dimmed">{bill.vendor?.name} · Invoice {bill.vendorInvoiceNumber ?? "—"} · Billed {formatDate(bill.billDate)}</Text>
-      <div className="detail-grid">
-      <aside className="detail-aside" aria-label="Bill summary and actions">
-      <SimpleGrid cols={2} spacing="md">
-        <Stat label="Total" value={usd(bill.totalCents)} />
-        <Stat label="Paid" value={usd(bill.paidCents)} />
-        <Stat label="Credited" value={usd(bill.creditedCents)} />
-        <Stat label={open < 0 ? "Vendor owes us" : "Open"} value={<span className={open === 0 && bill.status === "POSTED" ? "rule-in" : undefined}>{usd(Math.abs(open))}</span>} signal={open === 0 && bill.status === "POSTED"} />
-      </SimpleGrid>
+      <div className="pi-kpis">
+        <KpiCard label="Total" value={usd(bill.totalCents)} figure={bill.totalCents} />
+        <KpiCard label="Paid" value={usd(bill.paidCents)} figure={bill.paidCents} />
+        {bill.creditedCents !== 0 ? <KpiCard label="Credited" value={usd(bill.creditedCents)} figure={bill.creditedCents} /> : null}
+        <KpiCard label={open < 0 ? "Vendor owes us" : "Open"} value={<span className={open === 0 && bill.status === "POSTED" ? "rule-in" : undefined}>{usd(Math.abs(open))}</span>} figure={open > 0 ? open : undefined} tone={overdue ? "warn" : undefined} />
+      </div>
       {bill.status === "POSTED" && bill.kind === "INVENTORY" && bill.poId && toReceive > 0 ? (
-        <Alert color="lime" title={`${plural(toReceive, "unit")} from this bill ${toReceive === 1 ? "hasn't" : "haven't"} arrived yet`}>
-          <Group justify="space-between" wrap="nowrap">
-            <Text size="sm">When the delivery shows up, receive it against {bill.po?.number ?? "its order"}. Stock goes on hand at the billed cost.</Text>
-            <Button component={Link} to={`/receive?po=${bill.poId}`} variant="default">
-              Receive these
-            </Button>
-          </Group>
-        </Alert>
+        <AlertBanner action={<Button component={Link} to={`/receive?po=${bill.poId}`} variant="default">Receive these</Button>}>
+          {plural(toReceive, "unit")} from this bill {toReceive === 1 ? "hasn't" : "haven't"} arrived yet. When the delivery shows up, receive it against {bill.po?.number ?? "its order"}. Stock goes on hand at the billed cost.
+        </AlertBanner>
       ) : null}
       {bill.status === "POSTED" ? (
         <Group>
@@ -555,7 +541,7 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
         </Group>
       ) : null}
       {voiding && bill.status === "POSTED" ? (
-        <Card withBorder className="section">
+        <Card title={`Void ${bill.number}`}>
           <Text size="sm" mb="sm" maw="68ch">
             Voiding reverses the bill's entry. Stock it brought in goes back to "awaiting a bill" and a fresh draft is made for it. Not possible once it's paid, credited, or its stock has been used — use a vendor credit then.
           </Text>
@@ -564,38 +550,7 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
           </HoldToConfirmButton>
         </Card>
       ) : null}
-
-      </aside>
-      <div className="detail-main">
-      {bill.allocatedTo && bill.allocatedTo.orders.length + bill.allocatedTo.bills.length > 0 ? (
-        <Card withBorder className="section">
-          <Title order={3} mb="xs">
-            Allocated to
-          </Title>
-          <Stack gap={4}>
-            {bill.allocatedTo.orders.map((o) => (
-              <Text key={`po-${o.id}`} size="sm">
-                Allocated to:{" "}
-                <Anchor component={Link} to={`/orders/${o.id}`}>
-                  {o.number}
-                </Anchor>
-              </Text>
-            ))}
-            {bill.allocatedTo.bills.map((b) => (
-              <Text key={`bill-${b.id}`} size="sm">
-                Allocated to:{" "}
-                <Anchor component={Link} to={`/bills/${b.id}`}>
-                  {b.number}
-                </Anchor>
-              </Text>
-            ))}
-          </Stack>
-        </Card>
-      ) : null}
-      <Card withBorder className="section">
-        <Title order={3} mb="sm">
-          Lines
-        </Title>
+      <Card title="Lines">
         <Table.ScrollContainer minWidth={520}>
           <Table>
             <Table.Thead>
@@ -622,6 +577,22 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
         </Table.ScrollContainer>
       </Card>
 
+      {hasRelated ? (
+        <Card title="Related documents">
+          <Stack gap="xs">
+            {bill.po ? (
+              <Anchor component={Link} to={`/orders/${bill.po.id}`}>Purchase order {bill.po.number}</Anchor>
+            ) : null}
+            {relatedOrders.map((order) => (
+              <Anchor key={`po-${order.id}`} component={Link} to={`/orders/${order.id}`}>Allocated to {order.number}</Anchor>
+            ))}
+            {relatedBills.map((related) => (
+              <Anchor key={`bill-${related.id}`} component={Link} to={`/bills/${related.id}`}>Allocated to {related.number}</Anchor>
+            ))}
+          </Stack>
+        </Card>
+      ) : null}
+
       {bill.status === "POSTED" && bill.match?.length ? (
         <Table.ScrollContainer minWidth={1080} type="native">
           <MatchPanel match={bill.match} />
@@ -629,10 +600,7 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
       ) : null}
 
       {bill.payments.length || bill.credits.length ? (
-        <Card withBorder className="section">
-          <Title order={3} mb="sm">
-            Payments and credits
-          </Title>
+        <Card title="Payments and credits">
           <Table.ScrollContainer minWidth={560}>
             <Table withRowBorders={false} verticalSpacing={4}>
               <Table.Thead>
@@ -648,7 +616,7 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
                 {bill.payments.map((p) => (
                   <Table.Tr key={p.id}>
                     <Table.Td td={p.status === "VOID" ? "line-through" : undefined}>
-                      {p.number} · {p.direction === "OUT" ? "paid" : "refund received"} {formatDate(p.paidAt)} · {p.method.toLowerCase()} · {p.actor}
+                      {p.number} · {p.direction === "OUT" ? "paid" : "refund received"} {formatDate(p.paidAt)} · {methodLabel(p.method)} · {p.actor}
                     </Table.Td>
                     <Table.Td ta="right" c="dimmed">
                       {"\u2014"}
@@ -716,10 +684,7 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
         </Card>
       ) : null}
 
-      <Card withBorder className="section">
-        <Title order={3} mb="sm">
-          In the ledger
-        </Title>
+      <Card title="In the ledger">
         {(journal.data ?? []).map((e) => (
           <Stack key={e.id} gap={2} mb="sm">
             <Text size="sm" c="dimmed">
@@ -738,9 +703,6 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
           </Stack>
         ))}
       </Card>
-
-      </div>
-      </div>
 
       <PayModal opened={modal === "pay" || modal === "refund"} refund={modal === "refund"} max={Math.abs(open)} onClose={() => setModal(null)} onSave={(body) => act(() => post(`/bills/${bill.id}/${modal === "refund" ? "refunds" : "payments"}`, body), modal === "refund" ? "Refund recorded" : "Payment recorded")} />
       <CreditModal opened={modal === "credit"} bill={bill} onClose={() => setModal(null)} onSave={(body) => act(() => post(`/bills/${bill.id}/credits`, body), "Vendor credit posted")} />
@@ -795,7 +757,7 @@ function PayModal({ opened, refund, max, onClose, onSave }: { opened: boolean; r
         />
         <Select
           label="Method" withAsterisk disabled={pending} allowDeselect={false}
-          data={["ACH", "WIRE", "CHECK", "CARD", "BANK", "CASH"]} value={method} onChange={setMethod}
+          data={PAY_METHODS} value={method} onChange={setMethod}
           onBlur={errors.blur("method")}
           error={errors.show("method", method ? null : refund ? "Choose how the refund arrived." : "Choose how this was paid.")}
         />
@@ -805,9 +767,9 @@ function PayModal({ opened, refund, max, onClose, onSave }: { opened: boolean; r
           error={errors.show("date", paidAt ? null : refund ? "Enter the date this refund arrived." : "Enter the date this was paid.")}
         />
         {failed ? (
-          <Alert role="alert" color="orange" title={refund ? "The refund was not recorded" : "The payment was not recorded"} styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-            {failed} Nothing was saved; fix it and press {refund ? "Record refund" : "Record payment"} again.
-          </Alert>
+          <AlertBanner tone="error" action={null}>
+            {refund ? "The refund was not recorded." : "The payment was not recorded."} {failed} Nothing was saved; fix it and press {refund ? "Record refund" : "Record payment"} again.
+          </AlertBanner>
         ) : null}
         <Button type="submit" loading={pending}>
           {refund ? "Record refund" : "Record payment"}
@@ -889,9 +851,9 @@ function CreditModal({ opened, bill, onClose, onSave }: { opened: boolean; bill:
           error={errors.show("amount", amountOk ? null : "Enter the discount, above $0.00.")}
         />
         {failed ? (
-          <Alert role="alert" color="orange" title="The credit was not posted" styles={{ root: { background: "var(--warn-bg)", border: "1px solid transparent" }, title: { color: "var(--warn-fg)" } }}>
-            {failed} Nothing was saved; fix it and press Post credit again.
-          </Alert>
+          <AlertBanner tone="error" action={null}>
+            The credit was not posted. {failed} Nothing was saved; fix it and press Post credit again.
+          </AlertBanner>
         ) : null}
         <Button type="submit" loading={busy}>
           Post credit

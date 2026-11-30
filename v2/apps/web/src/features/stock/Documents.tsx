@@ -1,11 +1,11 @@
-import { Stack } from "@mantine/core";
+import { Stack, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
-import { Card, KpiCard } from "../../components/Card";
+import { KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
 import { StatusPill } from "../../components/StatusPill";
 import { get } from "../../lib/api";
-import { formatDate, Loading, Money, PageHeader, Problem, plural } from "../../components/ui";
+import { formatDate, Loading, Money, PageHeader, Problem, plural, usd } from "../../components/ui";
 
 type Named = { id: number; sku: string; name: string } | null;
 type Receipt = {
@@ -38,16 +38,19 @@ export function ReceiptDetail() {
         <PageHeader
           back={{ to: "/items?tab=receipts", label: "Stock" }}
           title={r.number}
-          subtitle={`Received ${formatDate(r.receivedAt)} by ${r.receivedBy}`}
+          subtitle={`${r.vendor?.name ?? "Vendor not set"} · Received ${formatDate(r.receivedAt)} by ${r.receivedBy}`}
           action={receiptPill(r.state)}
         />
         <div className="pi-kpis">
           <KpiCard label="Order" value={r.po.number} to={`/orders/${r.po.id}`} />
-          <KpiCard label="Vendor" value={r.vendor?.name ?? "Vendor not set"} />
           <KpiCard label="Warehouse" value={r.warehouse ? `${r.warehouse.name} (${r.warehouse.code})` : "—"} />
           <KpiCard label="Units" value={plural(units, "unit")} />
         </div>
-        <Card title="Lines" subtitle={r.notes ?? undefined}>
+        <Stack gap="xs">
+          <div>
+            <Title order={2} size="md" fw={600}>Lines</Title>
+            {r.notes ? <Text size="sm" c="dimmed">{r.notes}</Text> : null}
+          </div>
           <DataTable
             variant="card"
             label="Receipt lines"
@@ -59,7 +62,7 @@ export function ReceiptDetail() {
               { key: "item", label: "Item", primary: true, strong: true, render: (l) => l.item?.name ?? "Unknown item" },
               { key: "sku", label: "SKU", width: 160, mono: true, render: (l) => l.item?.sku ?? "—" },
               { key: "qty", label: "Counted", width: 110, align: "right", strong: true, render: (l) => l.qty },
-              { key: "value", label: "Value", width: 140, align: "right", render: (l) => (l.valueCents ? <Money cents={l.valueCents} /> : "awaiting bill") },
+              { key: "value", label: "Value", width: 140, align: "right", render: (l) => (l.valueCents ? <Money cents={l.valueCents} /> : <StatusPill status="PENDING_BILL" />) },
             ]}
             phone={(l) => ({
               title: l.item?.name ?? "Unknown item",
@@ -72,7 +75,7 @@ export function ReceiptDetail() {
               ),
             })}
           />
-        </Card>
+        </Stack>
       </Stack>
     </div>
   );
@@ -85,16 +88,19 @@ export function AdjustmentDetail() {
   if (q.error) return <Problem error={q.error} retry={() => q.refetch()} />;
   if (!q.data) return <Loading />;
   const a = q.data;
+  const valued = a.lines.some((l) => l.valueCents != null);
+  const totalValueCents = a.lines.reduce((sum, l) => sum + (l.valueCents ?? 0), 0);
   return (
     <div className="pi-pilot">
       <Stack gap="md">
         <PageHeader back={{ to: "/items?tab=adjustments", label: "Stock" }} title={a.number} subtitle={`${a.type} · ${formatDate(a.date)} · ${a.actor}`} />
         <div className="pi-kpis">
-          <KpiCard label="Type" value={a.type} />
           <KpiCard label="Net change" value={`${a.qty > 0 ? "+" : ""}${plural(a.qty, "unit")}`} tone={a.qty < 0 ? "warn" : undefined} />
+          {valued ? <KpiCard label="Total value" value={usd(totalValueCents)} /> : <KpiCard label="Type" value={a.type} />}
           <KpiCard label="Lines" value={a.lines.length} />
         </div>
-        <Card title="Lines">
+        <Stack gap="xs">
+          <Title order={2} size="md" fw={600}>Lines</Title>
           <DataTable
             variant="card"
             label="Adjustment lines"
@@ -121,7 +127,7 @@ export function AdjustmentDetail() {
               ),
             })}
           />
-        </Card>
+        </Stack>
       </Stack>
     </div>
   );

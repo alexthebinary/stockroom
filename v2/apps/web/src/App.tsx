@@ -1,42 +1,55 @@
 import { Alert, Button, Center, Loader, Stack } from "@mantine/core";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, type Location, matchPath, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { FormSheet } from "./components/FormSheet";
 import { Shell } from "./components/Shell";
 import { PageHeader } from "./components/ui";
-import { BillDesk } from "./features/bills/BillDesk";
-import { BillPage, NewFreightBill } from "./features/bills/BillPage";
-import { FeedbackLayer } from "./features/feedback/FeedbackLayer";
-import { FeedbackPage } from "./features/feedback/FeedbackPage";
-import { Guide } from "./features/home/Guide";
-import { HomePage } from "./features/home/Homes";
-import { ProfilePicker } from "./features/home/ProfilePicker";
 import { TestCompanyPill } from "./features/settings/Companies";
-import { NewOrder, OrderDetail, Orders } from "./features/orders/Orders";
-import { InvoiceDetail, Invoices, NewSalesOrder, SalesOrderDetail, SalesOrders } from "./features/sales/Sales";
-import { NewSalesReturn, SalesReturnDetail, SalesReturns } from "./features/sales/Returns";
-import { ReceiveWizard } from "./features/receive/ReceiveWizard";
-import { Stocktake } from "./features/stocktake/Stocktake";
-import { LabelSheet } from "./features/labels/LabelSheet";
 import { Items, NewAdjustment } from "./features/settings/Items";
-import { AdjustmentDetail, ReceiptDetail } from "./features/stock/Documents";
-import { NewTransfer, TransferDocument } from "./features/stock/Transfers";
 import { get } from "./lib/api";
+import { useProfile } from "./lib/profile";
+import type { Setup } from "./lib/types";
 
-// Screens a clerk's phone rarely or never opens load on demand.
-const Reports = lazy(() => import("./features/reports/Reports").then((m) => ({ default: m.Reports })));
-const Practice = lazy(() => import("./features/scan/Practice").then((m) => ({ default: m.Practice })));
-const Settings = lazy(() => import("./features/settings/Settings").then((m) => ({ default: m.Settings })));
-const SetupWizard = lazy(() => import("./features/setup/SetupWizard").then((m) => ({ default: m.SetupWizard })));
+const pick = <M extends Record<string, unknown>, K extends keyof M>(load: () => Promise<M>, key: K) =>
+  lazy(() => load().then((mod) => ({ default: mod[key] as ComponentType<any> })));
+
+const BillDesk = pick(() => import("./features/bills/BillDesk"), "BillDesk");
+const BillPage = pick(() => import("./features/bills/BillPage"), "BillPage");
+const NewFreightBill = pick(() => import("./features/bills/BillPage"), "NewFreightBill");
+const FeedbackLayer = pick(() => import("./features/feedback/FeedbackLayer"), "FeedbackLayer");
+const FeedbackPage = pick(() => import("./features/feedback/FeedbackPage"), "FeedbackPage");
+const Guide = pick(() => import("./features/home/Guide"), "Guide");
+const HomePage = pick(() => import("./features/home/Homes"), "HomePage");
+const ProfilePicker = pick(() => import("./features/home/ProfilePicker"), "ProfilePicker");
+const NewOrder = pick(() => import("./features/orders/Orders"), "NewOrder");
+const OrderDetail = pick(() => import("./features/orders/Orders"), "OrderDetail");
+const Orders = pick(() => import("./features/orders/Orders"), "Orders");
+const InvoiceDetail = pick(() => import("./features/sales/Sales"), "InvoiceDetail");
+const Invoices = pick(() => import("./features/sales/Sales"), "Invoices");
+const NewSalesOrder = pick(() => import("./features/sales/Sales"), "NewSalesOrder");
+const SalesOrderDetail = pick(() => import("./features/sales/Sales"), "SalesOrderDetail");
+const SalesOrders = pick(() => import("./features/sales/Sales"), "SalesOrders");
+const NewSalesReturn = pick(() => import("./features/sales/Returns"), "NewSalesReturn");
+const SalesReturnDetail = pick(() => import("./features/sales/Returns"), "SalesReturnDetail");
+const SalesReturns = pick(() => import("./features/sales/Returns"), "SalesReturns");
+const ReceiveWizard = pick(() => import("./features/receive/ReceiveWizard"), "ReceiveWizard");
+const Stocktake = pick(() => import("./features/stocktake/Stocktake"), "Stocktake");
+const LabelSheet = pick(() => import("./features/labels/LabelSheet"), "LabelSheet");
+const AdjustmentDetail = pick(() => import("./features/stock/Documents"), "AdjustmentDetail");
+const ReceiptDetail = pick(() => import("./features/stock/Documents"), "ReceiptDetail");
+const NewTransfer = pick(() => import("./features/stock/Transfers"), "NewTransfer");
+const TransferDocument = pick(() => import("./features/stock/Transfers"), "TransferDocument");
+const Reports = pick(() => import("./features/reports/Reports"), "Reports");
+const Practice = pick(() => import("./features/scan/Practice"), "Practice");
+const Settings = pick(() => import("./features/settings/Settings"), "Settings");
+const SetupWizard = pick(() => import("./features/setup/SetupWizard"), "SetupWizard");
 
 const spinner = (
   <Center h="60dvh">
     <Loader />
   </Center>
 );
-import { useProfile } from "./lib/profile";
-import type { Setup } from "./lib/types";
 
 /**
  * Fresh install → the setup wizard. Then "who's working?" on each device.
@@ -64,7 +77,9 @@ export function App() {
   return (
     <>
       <Screens profile={profile != null} required={setup.data.required} pathname={pathname} />
-      <FeedbackLayer inShell={profile != null && !setup.data.required && pathname !== "/setup"} />
+      <Suspense fallback={null}>
+        <FeedbackLayer inShell={profile != null && !setup.data.required && pathname !== "/setup"} />
+      </Suspense>
       <TestCompanyPill />
     </>
   );
@@ -90,7 +105,7 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
   const background = formBackground ? origin ?? formBackground : location;
   const pagePath = typeof background === "string" ? background.split("?")[0]! : background.pathname;
   if (required || pathname === "/setup") return <Suspense fallback={spinner}><SetupWizard /></Suspense>;
-  if (!profile) return <ProfilePicker />;
+  if (!profile) return <Suspense fallback={spinner}><ProfilePicker /></Suspense>;
   return (
     <Shell pagePath={pagePath}>
       <Suspense fallback={spinner}>

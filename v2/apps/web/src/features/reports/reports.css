@@ -1,0 +1,28 @@
+/* Switch between wide tables and phone-inset groups via CSS so first paint matches the viewport. */
+.report-wide {
+  display: none;
+}
+
+.report-narrow {
+  display: block;
+}
+
+@media (min-width: 900px) {
+  .report-wide {
+    display: block;
+  }
+
+  .report-narrow {
+    display: none;
+  }
+}
+
+@media print {
+  .report-wide {
+    display: block;
+  }
+
+  .report-narrow {
+    display: none;
+  }
+}

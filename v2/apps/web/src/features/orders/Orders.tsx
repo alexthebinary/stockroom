@@ -1,6 +1,6 @@
-import { ActionIcon, Button, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Button, Collapse, Group, Menu, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconAdjustmentsHorizontal, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconBookmark, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -16,6 +16,19 @@ import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toas
 import { get, post } from "../../lib/api";
 import { filterOrders, orderFilterKeys, orderFilterOptions, readOrderFilters, type OrderFilterKey } from "../../lib/orderFilters";
 import type { Item, PurchaseOrder, Vendor, Warehouse } from "../../lib/types";
+
+function ViewsMenu({ storageKey, current, apply }: { storageKey: string; current: Record<string, string>; apply: (values: Record<string, string>) => void }) {
+  return (
+    <Menu position="bottom-end" width={320} withinPortal closeOnItemClick={false}>
+      <Menu.Target>
+        <Button variant="default" size="compact-md" leftSection={<IconBookmark size={16} aria-hidden="true" />}>Views</Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <SavedViews storageKey={storageKey} current={current} apply={apply} />
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
 
 function ReceivingPill({ status, held }: { status: string; held?: number }) {
   if (status === "PARTIAL") return <StatusPill status="PARTIAL" label={held ? "Part received · awaiting bill" : "Part received"} />;
@@ -73,51 +86,44 @@ export function Orders() {
             </Button>
           }
         />
-        <Stack gap="md">
+        <Stack gap="md" className="pi-bills-list">
           <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
-          <Card>
-            <Stack gap="sm">
-              <Group align="flex-end" gap="sm" wrap="wrap">
-                <TextInput
-                  label="Search orders"
-                  placeholder="PO number, vendor, item SKU or name"
-                  value={filters.search}
-                  onChange={(event) => updateFilter("search", event.currentTarget.value)}
-                  style={{ flex: "1 1 220px", minWidth: 0 }}
-                />
-                <Button
-                  variant="default"
-                  leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />}
-                  onClick={() => setFiltersOpen(!showFilters)}
-                  aria-expanded={showFilters}
-                  aria-controls="order-filters"
-                >
-                  Filters{activeCount ? ` (${activeCount})` : ""}
-                </Button>
-              </Group>
-              <Collapse expanded={showFilters} id="order-filters">
-                <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} style={{ minWidth: 0 }}>
-                  <Select label="Vendor" placeholder="All vendors" data={vendors} value={filters.vendorId || null} onChange={(value) => updateFilter("vendorId", value)} searchable clearable nothingFoundMessage="No vendors found" />
-                  <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
-                  <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
-                  <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
-                  <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
-                  <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
-                </SimpleGrid>
-              </Collapse>
-              <Group justify="space-between" align="center" gap="sm" wrap="wrap">
-                <SavedViews
-                  storageKey="orders"
-                  current={Object.fromEntries(orderFilterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
-                  apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); orderFilterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
-                />
-                <Group gap="xs" align="center">
-                  <Text size="sm" c="dimmed" role="status">{filtered.length} of {orders.data.length} orders</Text>
-                  {activeCount > 0 || filters.search ? <Button variant="subtle" size="compact-md" onClick={clearFilters}>Clear filters</Button> : null}
-                </Group>
-              </Group>
-            </Stack>
-          </Card>
+          <Group align="flex-end" wrap="wrap" gap="xs">
+            <TextInput
+              label="Search orders"
+              placeholder="PO number, vendor, item SKU or name"
+              value={filters.search}
+              onChange={(event) => updateFilter("search", event.currentTarget.value)}
+              style={{ flex: "1 1 16rem", maxWidth: 480, minWidth: 0 }}
+            />
+            <Button
+              variant="default"
+              size="compact-md"
+              leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />}
+              onClick={() => setFiltersOpen(!showFilters)}
+              aria-expanded={showFilters}
+              aria-controls="order-filters"
+            >
+              Filters{activeCount ? ` (${activeCount})` : ""}
+            </Button>
+            <ViewsMenu
+              storageKey="orders"
+              current={Object.fromEntries(orderFilterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
+              apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); orderFilterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
+            />
+            <Text size="sm" c="dimmed" role="status" style={{ marginInlineStart: "auto" }}>{filtered.length} of {orders.data.length} orders</Text>
+            {activeCount > 0 || filters.search ? <Button variant="subtle" size="compact-md" onClick={clearFilters}>Clear filters</Button> : null}
+          </Group>
+          <Collapse expanded={showFilters} id="order-filters">
+            <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} style={{ minWidth: 0 }}>
+              <Select label="Vendor" placeholder="All vendors" data={vendors} value={filters.vendorId || null} onChange={(value) => updateFilter("vendorId", value)} searchable clearable nothingFoundMessage="No vendors found" />
+              <Select label="Billing" placeholder="All billing statuses" data={orderFilterOptions.billingStatus} value={filters.billingStatus || null} onChange={(value) => updateFilter("billingStatus", value)} clearable />
+              <Select label="Payment" placeholder="All payment statuses" data={orderFilterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
+              <Select label="Receiving" placeholder="All receiving statuses" data={orderFilterOptions.receivingStatus} value={filters.receivingStatus || null} onChange={(value) => updateFilter("receivingStatus", value)} clearable />
+              <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
+              <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
+            </SimpleGrid>
+          </Collapse>
           <DataTable
             id="orders"
             prefetch={(po) => void queryClient.prefetchQuery({ queryKey: ["order", String(po.id)], queryFn: () => get(`/purchase-orders/${po.id}`), staleTime: 30_000 })}
@@ -360,6 +366,7 @@ export function OrderDetail() {
             })}
           />
         </Card>
+        <h2 className="pi-subheading">Related documents</h2>
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
           <Card title="Bills">
             <Ruled label="Bills" empty="No vendor bills yet.">

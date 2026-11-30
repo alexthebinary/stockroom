@@ -9,7 +9,7 @@ import { DataTable } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { StatusPill } from "../../components/StatusPill";
-import { formatDate, Loading, Money, PageHeader, Problem, toastOk, usd } from "../../components/ui";
+import { formatDate, Loading, Money, PageHeader, plural, Problem, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import type { Warehouse } from "../../lib/types";
 
@@ -47,8 +47,8 @@ export function SalesReturns() {
     <div className="pi-pilot">
     <PullToRefresh onRefresh={returns.refetch}>
     <Stack gap="md">
-      <PageHeader title="Returns" />
-      <Card title="Sales returns" className="pi-bills-list">
+      <PageHeader title="Returns" subtitle={returns.data ? `${plural(returns.data.length, "return")}. Credits against posted invoices.` : "Credits against posted invoices."} />
+      <section className="pi-bills-list">
       <PageTabs tabs={tabs} {...selection} label="Return views">
       <PageTabPanel value={selection.value} className="tab-fade">
       {returns.error ? <Problem error={returns.error} retry={() => void returns.refetch()} /> : !returns.data ? <Loading /> : (
@@ -78,7 +78,7 @@ export function SalesReturns() {
       )}
       </PageTabPanel>
       </PageTabs>
-      </Card>
+      </section>
     </Stack>
     </PullToRefresh>
     </div>
@@ -257,7 +257,10 @@ export function SalesReturnDetail() {
       <div className="pi-kpis">
         <KpiCard label="Total credit" value={usd(doc.totalCents)} />
       </div>
-      <Card title="Credit" action={<Link className="pi-card-link" to={`/sales/invoices/${doc.invoice.id}`}>Source invoice {doc.invoice.number}</Link>}>
+      <Card title="Related documents">
+        <Anchor component={Link} to={`/sales/invoices/${doc.invoice.id}`}>Source invoice {doc.invoice.number}</Anchor>
+      </Card>
+      <Card title="Credit">
         <Stack gap="sm">
           <Group justify="space-between"><Text size="sm">Subtotal</Text><Money cents={doc.subtotalCents} /></Group>
           <Group justify="space-between"><Text size="sm">Shipping &amp; handling credit</Text><Money cents={doc.shippingCents} /></Group>

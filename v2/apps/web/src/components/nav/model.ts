@@ -133,5 +133,11 @@ export function shellMode(width: number): ShellMode {
   return "top";
 }
 
-export const SHELL_BAR_HEIGHT = 56;
-export const SHELL_SUB_HEIGHT = 56;
+export const SHELL_BAR_HEIGHT = 64;
+/** Kept for callers that still read the old second-row height. The folder tabs live in the page column now. */
+export const SHELL_SUB_HEIGHT = 0;
+
+/** Phone tab bar only. "Purchase orders" does not fit a five-item bar. */
+export function phoneTabLabel(key: NavKey, label: string) {
+  return key === "orders" ? "Orders" : label;
+}
