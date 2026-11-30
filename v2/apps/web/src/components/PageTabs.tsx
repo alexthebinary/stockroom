@@ -24,7 +24,17 @@ export function usePageTab(tabs: PageTab[], fallback: string, initial?: string) 
   return { value, onChange };
 }
 
-function TabLabel({ tab }: { tab: PageTab }) {
+function TabLabel({ tab, folder }: { tab: PageTab; folder: boolean }) {
+  if (folder) {
+    return (
+      <>
+        {tab.label}
+        {tab.count !== undefined ? (
+          <span className="pi-folder-count" data-attention={tab.count > 0 ? "" : undefined}>{tab.count}</span>
+        ) : null}
+      </>
+    );
+  }
   return <>{tab.label}{tab.count !== undefined && <> <Text span inherit c={tab.count === 0 ? "dimmed" : undefined}>{tab.count}</Text></>}</>;
 }
 
@@ -37,7 +47,7 @@ export function PageTabs({ tabs, value, onChange, label, keepMounted = false, ch
   const many = phone && tabs.length > 3;
   const list = tabs.map((tab, index) => (
     <Tabs.Tab key={tab.value} value={tab.value} className={folder ? "pi-folder-tab" : undefined} data-first={folder && index === 0 ? "" : undefined}>
-      <TabLabel tab={tab} />
+      <TabLabel tab={tab} folder={folder} />
     </Tabs.Tab>
   ));
   const viewSwitch = (
