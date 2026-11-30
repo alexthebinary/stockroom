@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+
+import "fake-indexeddb/auto";
+import { MantineProvider } from "@mantine/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ReceiveWizard } from "../src/features/receive/ReceiveWizard";
+import { outbox } from "../src/features/receive/outbox";
+import { Reports } from "../src/features/reports/Reports";
+import { Items } from "../src/features/settings/Items";
+import { AdjustmentDetail, ReceiptDetail } from "../src/features/stock/Documents";
+import { TransferDocument } from "../src/features/stock/Transfers";
+import { ProfileProvider } from "../src/lib/profile";
+
+function stubMedia(phone = false) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: phone ? query.includes("max-width: 640px") : query.includes("min-width: 900px"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  stubMedia(false);
+  await outbox.open().catch(() => {});
+  await outbox.events.clear();
+});
+
+afterEach(async () => {
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+  await outbox.events.clear();
+});
+
+function mount(children: ReactNode, initialEntries = ["/"]) {
+  return render(
+    <MantineProvider env="test">
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={initialEntries}>
+          <ProfileProvider>{children}</ProfileProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </MantineProvider>,
+  );
+}
+
+test("Stock (/items) removes filler KPIs and renders a single filter toolbar row inside the sheet", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/items/facets")) return Response.json({ brands: ["Acme"], categories: ["Widgets"] });
+      if (url.startsWith("/api/items")) {
+        return Response.json([
+          { id: 1, sku: "SKU-1", name: "Sample Widget", brand: "Acme", category: "Widgets", trackingMode: "NONE", isBundle: false, priceCents: 2500 },
+        ]);
+      }
+      if (url === "/api/reports/valuation") {
+        return Response.json({
+          rows: [{ itemId: 1, onHand: 12, held: 3, valueCents: 12000, averageCents: 1000 }],
+        });
+      }
+      return Response.json([]);
+    }),
+  );
+
+  const { container } = mount(<Items />, ["/items"]);
+  await waitFor(() => expect(screen.getByText("Sample Widget")).toBeTruthy());
+
+  // No filler KPI cards and no card-in-card "Filters" heading
+  expect(container.querySelector(".pi-kpis")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Inventory" })).toBeNull();
+
+  // Header subtitle carries the unit/value summary and AlertBanner warns about units awaiting bill
+  expect(screen.getByText(/12 units on hand · \$120\.00/)).toBeTruthy();
+  expect(container.querySelector(".pi-banner")?.textContent).toContain("3 units are awaiting a bill");
+
+  // Single toolbar row contains search, Filters popover, Saved views, and item count
+  const toolbar = screen.getByRole("toolbar", { name: "Filter stock" });
+  expect(within(toolbar).getByRole("textbox", { name: "Search stock" })).toBeTruthy();
+  expect(within(toolbar).getByRole("button", { name: "Filters" })).toBeTruthy();
+  expect(within(toolbar).getByRole("group", { name: "Saved views" })).toBeTruthy();
+  expect(within(toolbar).getByText("1 item")).toBeTruthy();
+
+  // Opening Filters popover exposes Brand and Category selects
+  fireEvent.click(within(toolbar).getByRole("button", { name: "Filters" }));
+  expect(await screen.findByRole("combobox", { name: "Brand" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Category" })).toBeTruthy();
+
+  // On hand and Awaiting bill are in separate columns
+  const table = screen.getByRole("table", { name: "Inventory" });
+  const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+  expect(headers).toContain("On hand");
+  expect(headers).toContain("Awaiting bill");
+});
+
+test("Stock documents and transfers render 3-tile strips and unboxed tables inside the sheet", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/receipts/5") {
+        return Response.json({
+          id: 5,
+          number: "WH-IN-00005",
+          state: "PARTIAL",
+          receivedAt: "2026-11-28T00:00:00.000Z",
+          receivedBy: "Cal",
+          notes: "Checked at dock",
+          po: { id: 2, number: "PO-00002" },
+          vendor: { id: 1, name: "Summit Components" },
+          warehouse: { id: 1, name: "Main Warehouse", code: "MAIN" },
+          lines: [{ id: 1, qty: 4, landedQty: 0, valueCents: 0, item: { id: 10, sku: "W-1", name: "Widget" } }],
+        });
+      }
+      if (url.startsWith("/api/other-transactions/")) {
+        return Response.json({
+          number: "ADJ-00003",
+          type: "Inventory adjustment – loss",
+          date: "2026-11-28T00:00:00.000Z",
+          actor: "Ada",
+          qty: -2,
+          lines: [{ id: 1, qty: -2, valueCents: -2000, item: { id: 10, sku: "W-1", name: "Widget" }, warehouse: { id: 1, name: "Main Warehouse", code: "MAIN" } }],
+        });
+      }
+      if (url === "/api/transfers/9") {
+        return Response.json({
+          id: 9,
+          number: "TR-00009",
+          status: "SHIPPED",
+          date: "2026-11-28T00:00:00.000Z",
+          notes: "Restock annex",
+          createdBy: "Ada",
+          fromWarehouse: { name: "Main Warehouse", code: "MAIN" },
+          toWarehouse: { name: "Annex Dock", code: "DOCK2" },
+          shippedAt: "2026-11-28T12:00:00.000Z",
+          receivedAt: null,
+          lines: [{ id: 1, item: { sku: "W-1", name: "Widget" }, qty: 5, serials: [] }],
+        });
+      }
+      return Response.json([]);
+    }),
+  );
+
+  // ReceiptDetail
+  const r1 = mount(
+    <Routes>
+      <Route path="/receipts/:id" element={<ReceiptDetail />} />
+    </Routes>,
+    ["/receipts/5"],
+  );
+  await waitFor(() => expect(screen.getByRole("heading", { name: "WH-IN-00005" })).toBeTruthy());
+  expect(r1.container.querySelectorAll(".pi-kpis .pi-kpi").length).toBe(3);
+  expect(screen.getByText(/Summit Components/)).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Receipt lines" }).closest(".pi-card")).toBeNull();
+  cleanup();
+
+  // AdjustmentDetail
+  const r2 = mount(
+    <Routes>
+      <Route path="/adjustments/:number" element={<AdjustmentDetail />} />
+    </Routes>,
+    ["/adjustments/ADJ-00003"],
+  );
+  await waitFor(() => expect(screen.getByRole("heading", { name: "ADJ-00003" })).toBeTruthy());
+  expect(r2.container.querySelectorAll(".pi-kpis .pi-kpi").length).toBe(3);
+  expect(screen.getByRole("table", { name: "Adjustment lines" }).closest(".pi-card")).toBeNull();
+  cleanup();
+
+  // TransferDocument
+  const r3 = mount(
+    <Routes>
+      <Route path="/transfers/:id" element={<TransferDocument />} />
+    </Routes>,
+    ["/transfers/9"],
+  );
+  await waitFor(() => expect(screen.getByRole("heading", { name: "TR-00009" })).toBeTruthy());
+  expect(r3.container.querySelectorAll(".pi-kpis .pi-kpi").length).toBe(3);
+  expect(screen.getByRole("button", { name: "Receive" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Transfer lines" }).closest(".pi-card")).toBeNull();
+});
+
+test("Reports use CSS breakpoint containers on first paint and drop Filters cards", async () => {
+  stubMedia(true);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/reports/trial-balance") {
+        return Response.json({
+          rows: [{ id: 1, code: "1200", name: "Inventory", isHeader: false, parentId: null, debitCents: 10000, creditCents: 0 }],
+          totalDebitCents: 10000,
+          totalCreditCents: 10000,
+        });
+      }
+      if (url === "/api/reports/valuation") {
+        return Response.json({
+          rows: [{ itemId: 1, sku: "W-1", name: "Widget", brand: "Acme", category: "Widgets", onHand: 5, held: 0, valueCents: 5000, averageCents: 1000, glCents: 5000, varianceCents: 0 }],
+          totalValueCents: 5000,
+          totalGlCents: 5000,
+        });
+      }
+      if (url === "/api/books/check") {
+        return Response.json({
+          sound: true,
+          problems: [],
+          figures: { debitsCents: 100, creditsCents: 100, onHandGlCents: 100, onHandPoolCents: 100, inboundGlCents: 0, inboundOpenCents: 0, payableGlCents: 0, payableOpenCents: 0 },
+        });
+      }
+      return Response.json([]);
+    }),
+  );
+
+  // Even on phone media, both .report-wide and .report-narrow are rendered immediately for CSS first-paint switching
+  const { container } = mount(<Reports />, ["/reports?tab=tb"]);
+  await waitFor(() => expect(container.querySelector(".report-narrow")).toBeTruthy());
+  expect(container.querySelector(".report-wide")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Report" }), { target: { value: "books" } });
+  await waitFor(() => expect(screen.getByText("4 of 4")).toBeTruthy());
+  expect(container.querySelectorAll(".pi-card-icon[data-tone='ok']").length).toBe(4);
+});
+
+test("ReceiveWizard shows inline reason for disabled Start scanning and keeps >= 48px targets", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/warehouses") return Response.json([{ id: 1, code: "MAIN", name: "Main Warehouse" }]);
+      if (url.startsWith("/api/receiving/expected")) return Response.json([]);
+      if (url.startsWith("/api/vendors")) return Response.json([{ id: 5, name: "Summit Components", kind: "SUPPLIER" }]);
+      if (url === "/api/ai/status") return Response.json({ available: false });
+      return Response.json([]);
+    }),
+  );
+
+  mount(<ReceiveWizard />);
+  const startButton = await screen.findByRole("button", { name: "Start scanning" });
+  expect(startButton.hasAttribute("disabled")).toBe(true);
+  expect(startButton.style.minHeight).toBe("48px");
+
+  // Inline reason explains why Start scanning is disabled and is linked via aria-describedby
+  const describedBy = startButton.getAttribute("aria-describedby");
+  expect(describedBy).toBeTruthy();
+  expect(document.getElementById(describedBy!)?.textContent).toContain("Pick a supplier above first");
+
+  // Not sure button also has >= 48px target height
+  expect(screen.getByRole("button", { name: "Not sure" }).style.minHeight).toBe("48px");
+
+  // Selecting a supplier enables Start scanning and removes the inline reason
+  fireEvent.click(screen.getByRole("combobox", { name: "Or pick the supplier" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Summit Components" }));
+  expect(startButton.hasAttribute("disabled")).toBe(false);
+  expect(screen.queryByText(/Pick a supplier above first/)).toBeNull();
+});

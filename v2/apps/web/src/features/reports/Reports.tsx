@@ -1,9 +1,8 @@
 import { EVENTS, OVERVIEW_PERIODS, type EventType, type OverviewPeriod } from "@pi/domain";
-import { Button, Checkbox, Group, NativeSelect, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
+import { Button, Checkbox, Group, NativeSelect, Select, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconDownload } from "@tabler/icons-react";
-import { useState } from "react";
+import { IconAlertTriangle, IconCircleCheck, IconDownload } from "@tabler/icons-react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
@@ -16,6 +15,7 @@ import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toas
 import { get, post } from "../../lib/api";
 import { downloadCsv, toCsv, type CsvCell } from "../../lib/csv";
 import type { JournalEntry, Warehouse } from "../../lib/types";
+import "./reports.css";
 
 type Books = { sound: boolean; problems: string[]; figures: Record<string, number> };
 type Tb = {
@@ -192,6 +192,21 @@ function ExportCsvButton({ filename, header, rows }: { filename: string; header:
   );
 }
 
+function ReportSection({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <Stack gap="sm">
+      <Group justify="space-between" align="flex-end" gap="sm" wrap="wrap">
+        <div style={{ minWidth: 0 }}>
+          <Title order={2} size="md" fw={600}>{title}</Title>
+          {subtitle ? <Text size="sm" c="dimmed">{subtitle}</Text> : null}
+        </div>
+        {action}
+      </Group>
+      {children}
+    </Stack>
+  );
+}
+
 const cents = (value: number) => (value / 100).toFixed(2);
 
 export const trialBalanceCsv = (rows: Tb["rows"], totals: { debit: number; credit: number }) => ({
@@ -355,7 +370,14 @@ function BooksCheck() {
       </Text>
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
         {checks.map(([label, subtitle, ok, detail]) => (
-          <Card key={label} title={label} subtitle={subtitle} action={<StatusPill status={ok ? "POSTED" : "OVERDUE"} label={ok ? "Agrees" : "Does not agree"} />}>
+          <Card
+            key={label}
+            title={label}
+            subtitle={subtitle}
+            icon={ok ? <IconCircleCheck size={18} aria-hidden="true" /> : <IconAlertTriangle size={18} aria-hidden="true" />}
+            tone={ok ? "ok" : "warn"}
+            action={<StatusPill status={ok ? "POSTED" : "OVERDUE"} label={ok ? "Agrees" : "Does not agree"} />}
+          >
             <Text fw={600} size="lg" c={ok ? undefined : "var(--warn-fg)"} style={{ fontVariantNumeric: "tabular-nums" }}>
               {detail}
             </Text>
@@ -367,7 +389,6 @@ function BooksCheck() {
 }
 
 function TrialBalance() {
-  const wide = useMediaQuery("(min-width: 900px)", true);
   const tb = useQuery({ queryKey: ["tb"], queryFn: () => get<Tb>("/reports/trial-balance") });
   if (tb.error) return <Problem error={tb.error} retry={() => tb.refetch()} />;
   if (!tb.data) return <Loading />;
@@ -398,8 +419,8 @@ function TrialBalance() {
           Trial balance is out of balance by {usd(diffCents)}
         </AlertBanner>
       ) : null}
-      <Card title="Trial balance" subtitle={`${plural(postingCount, "posting account")} with activity`} action={<ExportCsvButton filename="trial-balance.csv" {...csv} />} className="pi-bills-list">
-        {wide ? (
+      <ReportSection title="Trial balance" subtitle={`${plural(postingCount, "posting account")} with activity`} action={<ExportCsvButton filename="trial-balance.csv" {...csv} />}>
+        <div className="report-wide">
           <div className="data-table-scroll" data-variant="card">
             <table className="data-table" style={{ minWidth: 520 }}>
               <caption className="visually-hidden">Trial balance</caption>
@@ -441,7 +462,8 @@ function TrialBalance() {
               </tbody>
             </table>
           </div>
-        ) : (
+        </div>
+        <div className="report-narrow">
           <div className="phone-inset-groups" role="group" aria-label="Trial balance">
             {groups.map((group) => (
               <section key={group.key} className="phone-inset">
@@ -480,8 +502,8 @@ function TrialBalance() {
               </Ruled>
             </section>
           </div>
-        )}
-      </Card>
+        </div>
+      </ReportSection>
     </Stack>
   );
 }
@@ -492,7 +514,6 @@ const INVENTORY_PART: Record<string, string> = { inventoryOnHand: "on hand", inv
 
 /** The general journal: every entry, newest first, each with its debits and credits. */
 function Journal() {
-  const wide = useMediaQuery("(min-width: 900px)", true);
   const filters = useReportFilters("journal", { event: "", q: "", from: "", to: "" });
   const { event, q, from, to } = filters.values;
   const validRange = !from || !to || from <= to;
@@ -542,24 +563,22 @@ function Journal() {
         <KpiCard label="Debits shown" value={usd(total("DEBIT"))} />
         <KpiCard label="Credits shown" value={usd(total("CREDIT"))} />
       </div>
-      <Card title="Filters">
-        <Stack gap="sm">
-          <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
-            <Select
-              label="Transaction type"
-              placeholder="All transaction types"
-              data={Object.entries(EVENTS).map(([value, e]) => ({ value, label: e.label }))}
-              value={event || null}
-              onChange={(value) => filters.set("event", value ?? "")}
-              clearable
-            />
-            <TextInput label="Search entries" placeholder="Entry, memo, actor or account" value={q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
-            <TextInput type="date" label="From (UTC)" value={from} max={to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
-            <TextInput type="date" label="To (UTC)" value={to} min={from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
-          </SimpleGrid>
-          <FilterSummary count={entries.length} noun="entry" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
+      <Stack gap="xs">
+        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
+          <Select
+            label="Transaction type"
+            placeholder="All transaction types"
+            data={Object.entries(EVENTS).map(([value, e]) => ({ value, label: e.label }))}
+            value={event || null}
+            onChange={(value) => filters.set("event", value ?? "")}
+            clearable
+          />
+          <TextInput label="Search entries" placeholder="Entry, memo, actor or account" value={q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
+          <TextInput type="date" label="From (UTC)" value={from} max={to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
+          <TextInput type="date" label="To (UTC)" value={to} min={from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
+        </SimpleGrid>
+        <FilterSummary count={entries.length} noun="entry" clear={filters.clear} active={filters.active} />
+      </Stack>
       {!validRange ? (
         <AlertBanner
           tone="warn"
@@ -585,160 +604,164 @@ function Journal() {
       ) : journal.isLoading ? (
         <Loading />
       ) : (
-        <Card title="Journal entries" subtitle="Newest first, with debit and credit lines." action={<ExportCsvButton filename="journal-entries.csv" {...journalCsv(entries)} />} className="pi-bills-list">
+        <ReportSection title="Journal entries" subtitle="Newest first, with debit and credit lines." action={<ExportCsvButton filename="journal-entries.csv" {...journalCsv(entries)} />}>
           {entries.length === 0 ? (
             <Ruled label="Journal entries" empty={filters.active ? "Nothing matches these filters." : "Nothing is posted yet. Entries appear here as bills, receipts and payments post."} />
-          ) : wide ? (
-            <div className="data-table-scroll" data-variant="card">
-              <table className="data-table" style={{ minWidth: 740 }}>
-                <caption className="visually-hidden">Journal entries</caption>
-                <colgroup>
-                  <col style={{ width: 170 }} />
-                  <col style={{ width: 220 }} />
-                  <col />
-                  <col style={{ width: 130 }} />
-                  <col style={{ width: 130 }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th scope="col">Entry</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Account</th>
-                    <th scope="col" className="num">
-                      Debit
-                    </th>
-                    <th scope="col" className="num">
-                      Credit
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.flatMap((e) =>
-                    e.lines.map((l, i) => (
-                      <tr key={l.id} style={i === 0 ? { borderTop: "1px solid var(--surface-border)" } : undefined}>
-                        <td style={{ verticalAlign: "top", whiteSpace: "normal", height: "auto", paddingBlock: "var(--space-2)" }}>
-                          {i === 0 ? (
-                            <>
-                              <Text size="sm" fw={600}>
-                                {sourceUrl(e) ? (
-                                  <Link className="row-link" to={sourceUrl(e)!} target="_blank" rel="noopener">
-                                    {e.number}
-                                  </Link>
-                                ) : (
-                                  e.number
-                                )}
-                              </Text>
-                              <Text size="xs" c="dimmed">
-                                {formatDate(e.date)} · {e.actor}
-                              </Text>
-                            </>
-                          ) : null}
-                        </td>
-                        <td style={{ verticalAlign: "top", whiteSpace: "normal", height: "auto", paddingBlock: "var(--space-2)" }}>
-                          {i === 0 ? (
-                            <>
-                              <Text size="sm">{entryLabel(e)}</Text>
-                              {e.memo ? (
-                                <Text size="xs" c="dimmed">
-                                  {e.memo}
+          ) : (
+            <>
+              <div className="report-wide">
+                <div className="data-table-scroll" data-variant="card">
+                  <table className="data-table" style={{ minWidth: 740 }}>
+                    <caption className="visually-hidden">Journal entries</caption>
+                    <colgroup>
+                      <col style={{ width: 170 }} />
+                      <col style={{ width: 220 }} />
+                      <col />
+                      <col style={{ width: 130 }} />
+                      <col style={{ width: 130 }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col">Entry</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Account</th>
+                        <th scope="col" className="num">
+                          Debit
+                        </th>
+                        <th scope="col" className="num">
+                          Credit
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {entries.flatMap((e) =>
+                        e.lines.map((l, i) => (
+                          <tr key={l.id} style={i === 0 ? { borderTop: "1px solid var(--surface-border)" } : undefined}>
+                            <td style={{ verticalAlign: "top", whiteSpace: "normal", height: "auto", paddingBlock: "var(--space-2)" }}>
+                              {i === 0 ? (
+                                <>
+                                  <Text size="sm" fw={600}>
+                                    {sourceUrl(e) ? (
+                                      <Link className="row-link" to={sourceUrl(e)!} target="_blank" rel="noopener">
+                                        {e.number}
+                                      </Link>
+                                    ) : (
+                                      e.number
+                                    )}
+                                  </Text>
+                                  <Text size="xs" c="dimmed">
+                                    {formatDate(e.date)} · {e.actor}
+                                  </Text>
+                                </>
+                              ) : null}
+                            </td>
+                            <td style={{ verticalAlign: "top", whiteSpace: "normal", height: "auto", paddingBlock: "var(--space-2)" }}>
+                              {i === 0 ? (
+                                <>
+                                  <Text size="sm">{entryLabel(e)}</Text>
+                                  {e.memo ? (
+                                    <Text size="xs" c="dimmed">
+                                      {e.memo}
+                                    </Text>
+                                  ) : null}
+                                </>
+                              ) : null}
+                            </td>
+                            <td style={{ paddingLeft: l.side === "CREDIT" ? "var(--space-6)" : undefined, whiteSpace: "normal", height: "auto", paddingBlock: "var(--space-2)" }}>
+                              {l.account.code} {l.account.name}
+                              {INVENTORY_PART[l.role] ? (
+                                <Text span size="xs" c="dimmed">
+                                  {" "}
+                                  · {INVENTORY_PART[l.role]}
                                 </Text>
                               ) : null}
-                            </>
-                          ) : null}
+                            </td>
+                            <td className="num">{l.side === "DEBIT" ? <Money cents={l.amountCents} /> : ""}</td>
+                            <td className="num">{l.side === "CREDIT" ? <Money cents={l.amountCents} /> : ""}</td>
+                          </tr>
+                        )),
+                      )}
+                      <tr style={{ borderTop: "1px solid var(--ink)" }}>
+                        <td colSpan={3} className="strong">
+                          Total shown
                         </td>
-                        <td style={{ paddingLeft: l.side === "CREDIT" ? "var(--space-6)" : undefined, whiteSpace: "normal", height: "auto", paddingBlock: "var(--space-2)" }}>
-                          {l.account.code} {l.account.name}
-                          {INVENTORY_PART[l.role] ? (
-                            <Text span size="xs" c="dimmed">
-                              {" "}
-                              · {INVENTORY_PART[l.role]}
-                            </Text>
-                          ) : null}
+                        <td className="num strong">
+                          <Money cents={total("DEBIT")} />
                         </td>
-                        <td className="num">{l.side === "DEBIT" ? <Money cents={l.amountCents} /> : ""}</td>
-                        <td className="num">{l.side === "CREDIT" ? <Money cents={l.amountCents} /> : ""}</td>
+                        <td className="num strong">
+                          <Money cents={total("CREDIT")} />
+                        </td>
                       </tr>
-                    )),
-                  )}
-                  <tr style={{ borderTop: "1px solid var(--ink)" }}>
-                    <td colSpan={3} className="strong">
-                      Total shown
-                    </td>
-                    <td className="num strong">
-                      <Money cents={total("DEBIT")} />
-                    </td>
-                    <td className="num strong">
-                      <Money cents={total("CREDIT")} />
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="phone-inset-groups" role="group" aria-label="Journal entries">
-              {entries.map((e) => {
-                const url = sourceUrl(e);
-                return (
-                  <section key={e.id} className="phone-inset">
-                    <Group justify="space-between" align="flex-start" gap="xs" className="phone-group-title">
-                      <div>
-                        <Text fw={600} size="sm">
-                          {url ? (
-                            <Link className="row-link" to={url}>
-                              {e.number}
-                            </Link>
-                          ) : (
-                            e.number
-                          )}{" "}
-                          · {entryLabel(e)}
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          {formatDate(e.date)} · {e.actor}
-                          {e.memo ? ` · ${e.memo}` : ""}
-                        </Text>
-                      </div>
-                    </Group>
-                    <Ruled label={`${e.number} lines`}>
-                      {e.lines.map((l) => (
-                        <RuledRow
-                          key={l.id}
-                          title={`${l.account.code} ${l.account.name}`}
-                          meta={INVENTORY_PART[l.role]}
-                          aside={
-                            <>
-                              <Money cents={l.amountCents} strong />
-                              <StatusPill status={l.side === "DEBIT" ? "OPEN" : "POSTED"} label={l.side === "DEBIT" ? "Debit" : "Credit"} />
-                            </>
-                          }
-                        />
-                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="report-narrow">
+                <div className="phone-inset-groups" role="group" aria-label="Journal entries">
+                  {entries.map((e) => {
+                    const url = sourceUrl(e);
+                    return (
+                      <section key={e.id} className="phone-inset">
+                        <Group justify="space-between" align="flex-start" gap="xs" className="phone-group-title">
+                          <div>
+                            <Text fw={600} size="sm">
+                              {url ? (
+                                <Link className="row-link" to={url}>
+                                  {e.number}
+                                </Link>
+                              ) : (
+                                e.number
+                              )}{" "}
+                              · {entryLabel(e)}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {formatDate(e.date)} · {e.actor}
+                              {e.memo ? ` · ${e.memo}` : ""}
+                            </Text>
+                          </div>
+                        </Group>
+                        <Ruled label={`${e.number} lines`}>
+                          {e.lines.map((l) => (
+                            <RuledRow
+                              key={l.id}
+                              title={`${l.account.code} ${l.account.name}`}
+                              meta={INVENTORY_PART[l.role]}
+                              aside={
+                                <>
+                                  <Money cents={l.amountCents} strong />
+                                  <StatusPill status={l.side === "DEBIT" ? "OPEN" : "POSTED"} label={l.side === "DEBIT" ? "Debit" : "Credit"} />
+                                </>
+                              }
+                            />
+                          ))}
+                        </Ruled>
+                      </section>
+                    );
+                  })}
+                  <section className="phone-inset">
+                    <Ruled label="Journal totals">
+                      <RuledRow title="Total shown (Debits)" aside={<Money cents={total("DEBIT")} strong />} />
+                      <RuledRow title="Total shown (Credits)" aside={<Money cents={total("CREDIT")} strong />} />
                     </Ruled>
                   </section>
-                );
-              })}
-              <section className="phone-inset">
-                <Ruled label="Journal totals">
-                  <RuledRow title="Total shown (Debits)" aside={<Money cents={total("DEBIT")} strong />} />
-                  <RuledRow title="Total shown (Credits)" aside={<Money cents={total("CREDIT")} strong />} />
-                </Ruled>
-              </section>
-            </div>
+                </div>
+              </div>
+            </>
           )}
           {journal.hasNextPage ? (
-            <Group mt="md">
+            <Group mt="xs">
               <Button variant="default" onClick={() => void journal.fetchNextPage()} loading={journal.isFetching}>
                 Show {PAGE} more
               </Button>
             </Group>
           ) : null}
-        </Card>
+        </ReportSection>
       )}
     </Stack>
   );
 }
 
 function InventoryMovementReport() {
-  const wide = useMediaQuery("(min-width: 900px)", true);
   const [defaultRange] = useState(() => periodDates("30d"));
   const filters = useReportFilters("movement", { ...defaultRange, q: "", brand: "", category: "", type: "" });
   const range = { from: filters.values.from, to: filters.values.to };
@@ -789,23 +812,22 @@ function InventoryMovementReport() {
           />
         </Card>
       ) : null}
-      <Card
-        title="Filters"
-        subtitle={matchedPeriod ? undefined : "Custom date range"}
-        action={<PeriodSelect value={matchedPeriod ?? "30d"} onChange={(period) => filters.setMany(periodDates(period))} />}
-      >
-        <Stack gap="sm">
-          <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="sm">
+      <Stack gap="xs">
+        <Group justify="space-between" align="flex-end" gap="sm" wrap="wrap">
+          <Group gap="sm" align="flex-end" wrap="wrap">
             <TextInput type="date" label="Start date" value={range.from} max={range.to || undefined} onChange={(e) => filters.set("from", e.currentTarget.value)} />
             <TextInput type="date" label="End date" value={range.to} min={range.from || undefined} onChange={(e) => filters.set("to", e.currentTarget.value)} />
-            <TextInput label="Search items" placeholder="SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
-            <Select label="Type" placeholder="All types" data={options("type")} value={filters.values.type || null} onChange={(value) => filters.set("type", value ?? "")} clearable searchable />
-            <Select label="Brand" placeholder="All brands" data={options("brand")} value={filters.values.brand || null} onChange={(value) => filters.set("brand", value ?? "")} clearable searchable />
-            <Select label="Category" placeholder="All categories" data={options("category")} value={filters.values.category || null} onChange={(value) => filters.set("category", value ?? "")} clearable searchable />
-          </SimpleGrid>
-          <FilterSummary count={rows.length} noun="movement" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
+          </Group>
+          <PeriodSelect value={matchedPeriod ?? "30d"} onChange={(period) => filters.setMany(periodDates(period))} />
+        </Group>
+        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
+          <TextInput label="Search items" placeholder="SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
+          <Select label="Type" placeholder="All types" data={options("type")} value={filters.values.type || null} onChange={(value) => filters.set("type", value ?? "")} clearable searchable />
+          <Select label="Brand" placeholder="All brands" data={options("brand")} value={filters.values.brand || null} onChange={(value) => filters.set("brand", value ?? "")} clearable searchable />
+          <Select label="Category" placeholder="All categories" data={options("category")} value={filters.values.category || null} onChange={(value) => filters.set("category", value ?? "")} clearable searchable />
+        </SimpleGrid>
+        <FilterSummary count={rows.length} noun="movement" clear={filters.clear} active={filters.active} />
+      </Stack>
       {!validRange ? (
         <AlertBanner
           tone="warn"
@@ -831,107 +853,111 @@ function InventoryMovementReport() {
       ) : !movement.data ? (
         <Loading />
       ) : (
-        <Card
+        <ReportSection
           title="Inventory movement"
           subtitle="On-hand stock across all warehouses, oldest first. Dates use UTC; ending balance is per item after each movement."
           action={<ExportCsvButton filename="inventory-movement.csv" {...movementCsv(rows)} />}
-          className="pi-bills-list"
         >
           {rows.length === 0 ? (
             <Ruled label="Inventory movement" empty={filters.active ? "Nothing matches these filters." : "No inventory movements in this date range."} />
-          ) : wide ? (
-            <div className="data-table-scroll" data-variant="card">
-              <table className="data-table" style={{ minWidth: 1022 }}>
-                <caption className="visually-hidden">Inventory movement</caption>
-                <colgroup>
-                  <col style={{ width: 108 }} />
-                  <col style={{ width: 150 }} />
-                  <col style={{ width: 112 }} />
-                  <col style={{ width: 126 }} />
-                  <col />
-                  <col style={{ width: 90 }} />
-                  <col style={{ width: 96 }} />
-                  <col style={{ width: 64 }} />
-                  <col style={{ width: 64 }} />
-                  <col style={{ width: 82 }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th scope="col">Date</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Transaction</th>
-                    <th scope="col">SKU</th>
-                    <th scope="col">Item</th>
-                    <th scope="col">Brand</th>
-                    <th scope="col">Category</th>
-                    <th scope="col" className="num">
-                      In
-                    </th>
-                    <th scope="col" className="num">
-                      Out
-                    </th>
-                    <th scope="col" className="num">
-                      Balance
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.transactionDate.slice(0, 10)}</td>
-                      <td>{row.type}</td>
-                      <td>
-                        {row.transactionUrl ? (
-                          <a href={row.transactionUrl} target="_blank" rel="noopener noreferrer">
-                            {row.transaction}
-                          </a>
-                        ) : (
-                          row.transaction
-                        )}
-                      </td>
-                      <td className="mono">{row.sku}</td>
-                      <td className="name">{row.name}</td>
-                      <td>{row.brand ?? "—"}</td>
-                      <td>{row.category ?? "—"}</td>
-                      <td className="num">{row.inboundQty}</td>
-                      <td className="num">{row.outboundQty}</td>
-                      <td className="num strong">{row.endingBalance}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
           ) : (
-            <div className="phone-inset-groups" role="group" aria-label="Inventory movement">
-              {[...phoneGroups].map(([key, group]) => (
-                <section key={key} className="phone-inset">
-                  <Text fw={600} size="sm" className="phone-group-title">
-                    {group.label}
-                  </Text>
-                  <Ruled label={group.label}>
-                    {group.rows.map((row) => (
-                      <RuledRow
-                        key={row.id}
-                        title={row.type}
-                        meta={`${row.transactionDate.slice(0, 10)} · ${row.transaction}`}
-                        aside={
-                          <>
-                            <Text fw={600} size="sm" c={row.inboundQty > 0 ? "var(--ok-fg)" : "var(--warn-fg)"}>
-                              {row.inboundQty > 0 ? `+${row.inboundQty}` : `-${row.outboundQty}`}
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                              Bal {row.endingBalance}
-                            </Text>
-                          </>
-                        }
-                      />
-                    ))}
-                  </Ruled>
-                </section>
-              ))}
-            </div>
+            <>
+              <div className="report-wide">
+                <div className="data-table-scroll" data-variant="card">
+                  <table className="data-table" style={{ minWidth: 1022 }}>
+                    <caption className="visually-hidden">Inventory movement</caption>
+                    <colgroup>
+                      <col style={{ width: 108 }} />
+                      <col style={{ width: 150 }} />
+                      <col style={{ width: 112 }} />
+                      <col style={{ width: 126 }} />
+                      <col />
+                      <col style={{ width: 90 }} />
+                      <col style={{ width: 96 }} />
+                      <col style={{ width: 64 }} />
+                      <col style={{ width: 64 }} />
+                      <col style={{ width: 82 }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col">Date</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Transaction</th>
+                        <th scope="col">SKU</th>
+                        <th scope="col">Item</th>
+                        <th scope="col">Brand</th>
+                        <th scope="col">Category</th>
+                        <th scope="col" className="num">
+                          In
+                        </th>
+                        <th scope="col" className="num">
+                          Out
+                        </th>
+                        <th scope="col" className="num">
+                          Balance
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={row.id}>
+                          <td>{row.transactionDate.slice(0, 10)}</td>
+                          <td>{row.type}</td>
+                          <td>
+                            {row.transactionUrl ? (
+                              <a href={row.transactionUrl} target="_blank" rel="noopener noreferrer">
+                                {row.transaction}
+                              </a>
+                            ) : (
+                              row.transaction
+                            )}
+                          </td>
+                          <td className="mono">{row.sku}</td>
+                          <td className="name">{row.name}</td>
+                          <td>{row.brand ?? "—"}</td>
+                          <td>{row.category ?? "—"}</td>
+                          <td className="num">{row.inboundQty}</td>
+                          <td className="num">{row.outboundQty}</td>
+                          <td className="num strong">{row.endingBalance}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="report-narrow">
+                <div className="phone-inset-groups" role="group" aria-label="Inventory movement">
+                  {[...phoneGroups].map(([key, group]) => (
+                    <section key={key} className="phone-inset">
+                      <Text fw={600} size="sm" className="phone-group-title">
+                        {group.label}
+                      </Text>
+                      <Ruled label={group.label}>
+                        {group.rows.map((row) => (
+                          <RuledRow
+                            key={row.id}
+                            title={row.type}
+                            meta={`${row.transactionDate.slice(0, 10)} · ${row.transaction}`}
+                            aside={
+                              <>
+                                <Text fw={600} size="sm" c={row.inboundQty > 0 ? "var(--ok-fg)" : "var(--warn-fg)"}>
+                                  {row.inboundQty > 0 ? `+${row.inboundQty}` : `-${row.outboundQty}`}
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  Bal {row.endingBalance}
+                                </Text>
+                              </>
+                            }
+                          />
+                        ))}
+                      </Ruled>
+                    </section>
+                  ))}
+                </div>
+              </div>
+            </>
           )}
-        </Card>
+        </ReportSection>
       )}
     </Stack>
   );
@@ -953,7 +979,6 @@ function valueSegments(entries: { label: string; value: number }[]): Segment[] {
 }
 
 function BundlesReport() {
-  const wide = useMediaQuery("(min-width: 900px)", true);
   const filters = useReportFilters("bundles", { q: "", hideZero: "" });
   const v = useQuery({ queryKey: ["bundles-report"], queryFn: () => get<BundleReport>("/reports/bundles") });
   if (v.error) return <Problem error={v.error} retry={() => v.refetch()} />;
@@ -977,123 +1002,124 @@ function BundlesReport() {
           <SegmentBar label={`Total ${usd(totalValueCents)}`} segments={bundleShare} />
         </Card>
       ) : null}
-      <Card title="Filters">
-        <Stack gap="sm">
-          <Group align="flex-end" wrap="wrap" gap="md">
-            <TextInput label="Search bundles" placeholder="SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", minWidth: 0 }} />
-            <Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} mb="xs" />
-          </Group>
+      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter bundles">
+        <TextInput aria-label="Search bundles" placeholder="Search bundle SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 400, minWidth: 0 }} />
+        <Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} />
+        <div style={{ marginLeft: "auto" }}>
           <FilterSummary count={rows.length} noun="bundle" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
-      <Card
+        </div>
+      </Group>
+      <ReportSection
         title="Bundles"
         subtitle="A bundle owns no stock: on hand is how many can be made from components now. Its value is already counted in Stock value."
         action={<ExportCsvButton filename="bundles.csv" {...bundlesCsv(rows)} />}
-        className="pi-bills-list"
       >
         {rows.length === 0 ? (
           <Ruled label="Bundles" empty={filters.active ? "Nothing matches these filters." : "No bundles yet."} />
-        ) : wide ? (
-          <div className="data-table-scroll" data-variant="card">
-            <table className="data-table" style={{ minWidth: 640 }}>
-              <caption className="visually-hidden">Bundles</caption>
-              <colgroup>
-                <col />
-                <col style={{ width: 150 }} />
-                <col style={{ width: 120 }} />
-                <col style={{ width: 90 }} />
-                <col style={{ width: 120 }} />
-                <col style={{ width: 120 }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">Bundle Name</th>
-                  <th scope="col">Bundle SKU</th>
-                  <th scope="col" className="num">
-                    Qty per bundle
-                  </th>
-                  <th scope="col" className="num">
-                    On hand
-                  </th>
-                  <th scope="col" className="num">
-                    Average
-                  </th>
-                  <th scope="col" className="num">
-                    Value
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.flatMap((r) => [
-                  <tr key={r.itemId}>
-                    <td className="strong">{r.name}</td>
-                    <td className="mono">{r.sku}</td>
-                    <td />
-                    <td className="num strong">{r.onHand}</td>
-                    <td className="num">{usd(Math.round(r.averageCents))}</td>
-                    <td className="num strong">
-                      <Money cents={r.valueCents} />
-                    </td>
-                  </tr>,
-                  ...r.components.map((c) => (
-                    <tr key={`${r.itemId}-${c.itemId}`}>
-                      <td style={{ paddingLeft: "var(--space-6)", color: "var(--text-muted)" }}>{c.name}</td>
-                      <td className="mono" style={{ color: "var(--text-muted)" }}>
-                        {c.sku}
-                      </td>
-                      <td className="num" style={{ color: "var(--text-muted)" }}>
-                        {c.qtyPerBundle}
-                      </td>
-                      <td className="num" style={{ color: "var(--text-muted)" }}>
-                        {c.onHand}
-                      </td>
-                      <td className="num" style={{ color: "var(--text-muted)" }}>
-                        {usd(Math.round(c.averageCents))}
-                      </td>
-                      <td />
-                    </tr>
-                  )),
-                ])}
-              </tbody>
-            </table>
-          </div>
         ) : (
-          <div className="phone-inset-groups" role="group" aria-label="Bundles">
-            {rows.map((r) => (
-              <section key={r.itemId} className="phone-inset">
-                <Group justify="space-between" align="flex-start" gap="xs" className="phone-group-title">
-                  <div>
-                    <Text fw={600} size="sm">
-                      {r.name}
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      {r.sku} · {r.onHand} can assemble
-                    </Text>
-                  </div>
-                  <Money cents={r.valueCents} strong />
-                </Group>
-                <Ruled label={`${r.name} components`}>
-                  {r.components.map((c) => (
-                    <RuledRow
-                      key={c.itemId}
-                      title={c.name}
-                      meta={`${c.sku} · ${c.qtyPerBundle} per bundle · ${c.onHand} on hand`}
-                      aside={usd(Math.round(c.averageCents))}
-                    />
-                  ))}
-                </Ruled>
-              </section>
-            ))}
-          </div>
+          <>
+            <div className="report-wide">
+              <div className="data-table-scroll" data-variant="card">
+                <table className="data-table" style={{ minWidth: 640 }}>
+                  <caption className="visually-hidden">Bundles</caption>
+                  <colgroup>
+                    <col />
+                    <col style={{ width: 150 }} />
+                    <col style={{ width: 120 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 120 }} />
+                    <col style={{ width: 120 }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">Bundle Name</th>
+                      <th scope="col">Bundle SKU</th>
+                      <th scope="col" className="num">
+                        Qty per bundle
+                      </th>
+                      <th scope="col" className="num">
+                        On hand
+                      </th>
+                      <th scope="col" className="num">
+                        Average
+                      </th>
+                      <th scope="col" className="num">
+                        Value
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.flatMap((r) => [
+                      <tr key={r.itemId}>
+                        <td className="strong">{r.name}</td>
+                        <td className="mono">{r.sku}</td>
+                        <td />
+                        <td className="num strong">{r.onHand}</td>
+                        <td className="num">{usd(Math.round(r.averageCents))}</td>
+                        <td className="num strong">
+                          <Money cents={r.valueCents} />
+                        </td>
+                      </tr>,
+                      ...r.components.map((c) => (
+                        <tr key={`${r.itemId}-${c.itemId}`}>
+                          <td style={{ paddingLeft: "var(--space-6)", color: "var(--text-muted)" }}>{c.name}</td>
+                          <td className="mono" style={{ color: "var(--text-muted)" }}>
+                            {c.sku}
+                          </td>
+                          <td className="num" style={{ color: "var(--text-muted)" }}>
+                            {c.qtyPerBundle}
+                          </td>
+                          <td className="num" style={{ color: "var(--text-muted)" }}>
+                            {c.onHand}
+                          </td>
+                          <td className="num" style={{ color: "var(--text-muted)" }}>
+                            {usd(Math.round(c.averageCents))}
+                          </td>
+                          <td />
+                        </tr>
+                      )),
+                    ])}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="report-narrow">
+              <div className="phone-inset-groups" role="group" aria-label="Bundles">
+                {rows.map((r) => (
+                  <section key={r.itemId} className="phone-inset">
+                    <Group justify="space-between" align="flex-start" gap="xs" className="phone-group-title">
+                      <div>
+                        <Text fw={600} size="sm">
+                          {r.name}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {r.sku} · {r.onHand} can assemble
+                        </Text>
+                      </div>
+                      <Money cents={r.valueCents} strong />
+                    </Group>
+                    <Ruled label={`${r.name} components`}>
+                      {r.components.map((c) => (
+                        <RuledRow
+                          key={c.itemId}
+                          title={c.name}
+                          meta={`${c.sku} · ${c.qtyPerBundle} per bundle · ${c.onHand} on hand`}
+                          aside={usd(Math.round(c.averageCents))}
+                        />
+                      ))}
+                    </Ruled>
+                  </section>
+                ))}
+              </div>
+            </div>
+          </>
         )}
-      </Card>
+      </ReportSection>
     </Stack>
   );
 }
 
 function StockValue() {
-  const wide = useMediaQuery("(min-width: 900px)", true);
   const filters = useReportFilters("stock", { q: "", hideZero: "" });
   const v = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
   if (v.error) return <Problem error={v.error} retry={() => v.refetch()} />;
@@ -1136,120 +1162,122 @@ function StockValue() {
           <SegmentBar label={`Total ${usd(totalValue)}`} segments={categorySegments} />
         </Card>
       ) : null}
-      <Card title="Filters">
-        <Stack gap="sm">
-          <Group align="flex-end" wrap="wrap" gap="md">
-            <TextInput label="Search items" placeholder="SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", minWidth: 0 }} />
-            <Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} mb="xs" />
-          </Group>
+      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter stock value">
+        <TextInput aria-label="Search items" placeholder="Search SKU or name" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 400, minWidth: 0 }} />
+        <Checkbox label="Hide zero stock" checked={filters.values.hideZero === "1"} onChange={(e) => filters.set("hideZero", e.currentTarget.checked ? "1" : "")} />
+        <div style={{ marginLeft: "auto" }}>
           <FilterSummary count={rows.length} noun="item" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
-      <Card
+        </div>
+      </Group>
+      <ReportSection
         title="Stock valuation"
         subtitle="Owned stock value item by item, compared with inventory ledger postings."
         action={<ExportCsvButton filename="stock-value.csv" {...stockValueCsv(rows)} />}
-        className="pi-bills-list"
       >
         {rows.length === 0 ? (
           <Ruled label="Stock value" empty={filters.active ? "Nothing matches these filters." : "No stock items yet."} />
-        ) : wide ? (
-          <div className="data-table-scroll" data-variant="card">
-            <table className="data-table" style={{ minWidth: 720 }}>
-              <caption className="visually-hidden">Stock value</caption>
-              <colgroup>
-                <col style={{ minWidth: 200 }} />
-                <col style={{ width: 170 }} />
-                <col style={{ width: 90 }} />
-                <col style={{ width: 110 }} />
-                <col style={{ width: 120 }} />
-                <col style={{ width: 120 }} />
-                <col style={{ width: 110 }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">Item</th>
-                  <th scope="col">Brand · Category</th>
-                  <th scope="col" className="num">
-                    On hand
-                  </th>
-                  <th scope="col" className="num">
-                    Average
-                  </th>
-                  <th scope="col" className="num">
-                    Value
-                  </th>
-                  <th scope="col" className="num">
-                    Ledger
-                  </th>
-                  <th scope="col" className="num">
-                    Awaiting bill
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.itemId}>
-                    <td className="name">
-                      {r.sku} · {r.name}
-                    </td>
-                    <td>{[r.brand, r.category].filter(Boolean).join(" · ") || "—"}</td>
-                    <td className="num">{r.onHand}</td>
-                    <td className="num">{usd(Math.round(r.averageCents))}</td>
-                    <td className="num strong">
-                      <Money cents={r.valueCents} />
-                    </td>
-                    <td className={`num${r.varianceCents ? " warn" : ""}`}>
-                      <Money cents={r.glCents} />
-                    </td>
-                    <td className="num">{r.held || ""}</td>
-                  </tr>
-                ))}
-                <tr style={{ borderTop: "1px solid var(--ink)" }}>
-                  <td colSpan={4} className="strong">
-                    Total
-                  </td>
-                  <td className="num strong">
-                    <Money cents={totalValue} />
-                  </td>
-                  <td className={`num strong${totalVariance ? " warn" : ""}`}>
-                    <Money cents={totalGl} />
-                  </td>
-                  <td />
-                </tr>
-              </tbody>
-            </table>
-          </div>
         ) : (
-          <div className="phone-inset-groups" role="group" aria-label="Stock value">
-            {[...phoneGroups].map(([category, groupRows]) => (
-              <section key={category} className="phone-inset">
-                <Group justify="space-between" gap="xs" className="phone-group-title">
-                  <Text fw={600} size="sm">
-                    {category}
-                  </Text>
-                  <Money cents={groupRows.reduce((s, r) => s + r.valueCents, 0)} strong />
-                </Group>
-                <Ruled label={category}>
-                  {groupRows.map((r) => (
-                    <RuledRow
-                      key={r.itemId}
-                      title={`${r.sku} · ${r.name}`}
-                      meta={`${r.onHand} on hand · avg ${usd(Math.round(r.averageCents))}${r.held ? ` · ${r.held} awaiting bill` : ""}`}
-                      aside={
-                        <>
-                          <Money cents={r.valueCents} strong />
-                          {r.varianceCents ? <StatusPill status="OVERDUE" label={`GL ${usd(r.glCents)}`} /> : null}
-                        </>
-                      }
-                    />
-                  ))}
-                </Ruled>
-              </section>
-            ))}
-          </div>
+          <>
+            <div className="report-wide">
+              <div className="data-table-scroll" data-variant="card">
+                <table className="data-table" style={{ minWidth: 720 }}>
+                  <caption className="visually-hidden">Stock value</caption>
+                  <colgroup>
+                    <col style={{ minWidth: 200 }} />
+                    <col style={{ width: 170 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 110 }} />
+                    <col style={{ width: 120 }} />
+                    <col style={{ width: 120 }} />
+                    <col style={{ width: 110 }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">Item</th>
+                      <th scope="col">Brand · Category</th>
+                      <th scope="col" className="num">
+                        On hand
+                      </th>
+                      <th scope="col" className="num">
+                        Average
+                      </th>
+                      <th scope="col" className="num">
+                        Value
+                      </th>
+                      <th scope="col" className="num">
+                        Ledger
+                      </th>
+                      <th scope="col" className="num">
+                        Awaiting bill
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r.itemId}>
+                        <td className="name">
+                          {r.sku} · {r.name}
+                        </td>
+                        <td>{[r.brand, r.category].filter(Boolean).join(" · ") || "—"}</td>
+                        <td className="num">{r.onHand}</td>
+                        <td className="num">{usd(Math.round(r.averageCents))}</td>
+                        <td className="num strong">
+                          <Money cents={r.valueCents} />
+                        </td>
+                        <td className={`num${r.varianceCents ? " warn" : ""}`}>
+                          <Money cents={r.glCents} />
+                        </td>
+                        <td className="num">{r.held || ""}</td>
+                      </tr>
+                    ))}
+                    <tr style={{ borderTop: "1px solid var(--ink)" }}>
+                      <td colSpan={4} className="strong">
+                        Total
+                      </td>
+                      <td className="num strong">
+                        <Money cents={totalValue} />
+                      </td>
+                      <td className={`num strong${totalVariance ? " warn" : ""}`}>
+                        <Money cents={totalGl} />
+                      </td>
+                      <td />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="report-narrow">
+              <div className="phone-inset-groups" role="group" aria-label="Stock value">
+                {[...phoneGroups].map(([category, groupRows]) => (
+                  <section key={category} className="phone-inset">
+                    <Group justify="space-between" gap="xs" className="phone-group-title">
+                      <Text fw={600} size="sm">
+                        {category}
+                      </Text>
+                      <Money cents={groupRows.reduce((s, r) => s + r.valueCents, 0)} strong />
+                    </Group>
+                    <Ruled label={category}>
+                      {groupRows.map((r) => (
+                        <RuledRow
+                          key={r.itemId}
+                          title={`${r.sku} · ${r.name}`}
+                          meta={`${r.onHand} on hand · avg ${usd(Math.round(r.averageCents))}${r.held ? ` · ${r.held} awaiting bill` : ""}`}
+                          aside={
+                            <>
+                              <Money cents={r.valueCents} strong />
+                              {r.varianceCents ? <StatusPill status="OVERDUE" label={`GL ${usd(r.glCents)}`} /> : null}
+                            </>
+                          }
+                        />
+                      ))}
+                    </Ruled>
+                  </section>
+                ))}
+              </div>
+            </div>
+          </>
         )}
-      </Card>
+      </ReportSection>
     </Stack>
   );
 }
@@ -1283,13 +1311,13 @@ function HeldStock() {
           />
         </Card>
       ) : null}
-      <Card title="Filters">
-        <Stack gap="sm">
-          <TextInput label="Search awaiting bill" placeholder="PO number, vendor or item" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
+      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter awaiting bill">
+        <TextInput aria-label="Search awaiting bill" placeholder="Search PO number, vendor or item" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 400, minWidth: 0 }} />
+        <div style={{ marginLeft: "auto" }}>
           <FilterSummary count={rows.length} noun="line" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
-      <Card title="Stock awaiting a bill" subtitle="Received at the dock, counted, not yet sellable or valued. Oldest first." className="pi-bills-list">
+        </div>
+      </Group>
+      <ReportSection title="Stock awaiting a bill" subtitle="Received at the dock, counted, not yet sellable or valued. Oldest first.">
         <DataTable
           label="Stock awaiting a bill"
           rows={rows}
@@ -1324,7 +1352,7 @@ function HeldStock() {
             ),
           })}
         />
-      </Card>
+      </ReportSection>
     </Stack>
   );
 }
@@ -1375,16 +1403,14 @@ function ToReceiveReport() {
           />
         </Card>
       ) : null}
-      <Card title="Filters">
-        <Stack gap="sm">
-          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-            <TextInput label="Search orders" placeholder="PO number, vendor or item" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
-            <Select label="Warehouse" placeholder="All warehouses" data={warehouses} value={filters.values.warehouse || null} onChange={(value) => filters.set("warehouse", value ?? "")} clearable searchable />
-          </SimpleGrid>
+      <Group gap="sm" align="center" wrap="wrap" role="toolbar" aria-label="Filter orders to receive">
+        <TextInput aria-label="Search orders" placeholder="Search PO number, vendor or item" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 360, minWidth: 0 }} />
+        <Select aria-label="Warehouse" placeholder="All warehouses" data={warehouses} value={filters.values.warehouse || null} onChange={(value) => filters.set("warehouse", value ?? "")} clearable searchable style={{ minWidth: 180 }} />
+        <div style={{ marginLeft: "auto" }}>
           <FilterSummary count={orders.length} noun="order" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
-      <Card title="Orders to receive" subtitle="Oldest order first. Tap one to receive it." className="pi-bills-list">
+        </div>
+      </Group>
+      <ReportSection title="Orders to receive" subtitle="Oldest order first. Tap one to receive it.">
         <DataTable
           label="Orders to receive"
           rows={orders}
@@ -1429,7 +1455,7 @@ function ToReceiveReport() {
             ),
           })}
         />
-      </Card>
+      </ReportSection>
     </Stack>
   );
 }
@@ -1493,21 +1519,18 @@ function ReorderReport() {
           />
         </Card>
       ) : null}
-      <Card title="Filters">
-        <Stack gap="sm">
-          <SimpleGrid cols={{ base: 1, sm: warehouses.data && warehouses.data.length > 1 ? 2 : 1 }} spacing="sm">
-            <TextInput label="Search items" placeholder="Name, SKU or vendor" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} />
-            {warehouses.data && warehouses.data.length > 1 ? (
-              <Select label="Deliver to" data={warehouses.data.map((warehouse) => ({ value: String(warehouse.id), label: warehouse.name }))} value={deliverTo} onChange={setWarehouseId} />
-            ) : null}
-          </SimpleGrid>
+      <Group gap="sm" align="flex-end" wrap="wrap" role="toolbar" aria-label="Filter items to reorder">
+        <TextInput aria-label="Search items" placeholder="Search name, SKU or vendor" value={filters.values.q} onChange={(e) => filters.set("q", e.currentTarget.value)} style={{ flex: "1 1 220px", maxWidth: 360, minWidth: 0 }} />
+        {warehouses.data && warehouses.data.length > 1 ? (
+          <Select label="Deliver to" data={warehouses.data.map((warehouse) => ({ value: String(warehouse.id), label: warehouse.name }))} value={deliverTo} onChange={setWarehouseId} style={{ minWidth: 180 }} />
+        ) : null}
+        <div style={{ marginLeft: "auto" }}>
           <FilterSummary count={rows.length} noun="item" clear={filters.clear} active={filters.active} />
-        </Stack>
-      </Card>
-      <Card
+        </div>
+      </Group>
+      <ReportSection
         title="Items to reorder"
         subtitle="On hand plus units still to receive. The suggested quantity is the reorder quantity, or the shortfall if that is larger, at the item's last cost."
-        className="pi-bills-list"
       >
         <DataTable
           label="Items to reorder"
@@ -1551,7 +1574,7 @@ function ReorderReport() {
             ),
           }}
         />
-      </Card>
+      </ReportSection>
     </Stack>
   );
 }

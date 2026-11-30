@@ -17,7 +17,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
 import { IconAlertTriangle, IconArrowRight, IconBarcode, IconCheck, IconCloudOff, IconFileText, IconMinus, IconPlus, IconQuestionMark } from "@tabler/icons-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card } from "../../components/Card";
 import { type PrinterStage, ReceiptPrinter } from "../../components/kitchen/ReceiptPrinter";
@@ -119,9 +119,9 @@ export function ReceiveWizard() {
         subtitle="A delivery has arrived: count it against its order."
         action={<StatusPill status="OPEN" label={`Step ${Math.min(step + 1, 5)} of 5`} />}
       />
-      <Stack gap="md">
+      <Stack gap="md" style={{ maxWidth: 720, marginInline: "auto" }}>
         {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
-        <Progress aria-label={`Step ${Math.min(step + 1, 5)} of 5`} value={(Math.min(step + 1, 5) / 5) * 100} color="lime.4" size="sm" />
+        <Progress aria-label={`Step ${Math.min(step + 1, 5)} of 5`} value={(Math.min(step + 1, 5) / 5) * 100} color="lime.4" size="md" />
         {step === 0 && warehouses.data && onlyWarehouse == null && (
           <WhereStep
             warehouses={warehouses.data ?? []}
@@ -230,13 +230,14 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
   const vendors = useQuery({ queryKey: ["vendors", "SUPPLIER"], queryFn: () => get<Vendor[]>("/vendors?kind=SUPPLIER") });
   const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<{ available: boolean }>("/ai/status") });
   const [vendorId, setVendorId] = useState<string | null>(null);
+  const startReasonId = useId();
   const orders = [...(expected.data ?? [])].sort((a, b) => Number(b.id === wantedPo) - Number(a.id === wantedPo));
   const missingWanted = wantedPo != null && expected.data != null && !expected.data.some((po) => po.id === wantedPo);
   return (
     <Stack gap="md">
       {expected.error ? <Problem error={expected.error} retry={() => expected.refetch()} /> : null}
       {missingWanted ? (
-        <AlertBanner tone="warn" action={onBack ? <Button variant="subtle" size="compact-md" onClick={onBack}>Change warehouse</Button> : null}>
+        <AlertBanner tone="warn" action={onBack ? <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={onBack}>Change warehouse</Button> : null}>
           That order isn't expected at this warehouse. It may be fully received already, or going to another warehouse.
         </AlertBanner>
       ) : null}
@@ -275,10 +276,29 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
       </Card>
       <Card title="Other supplier" subtitle="For an unscheduled delivery or a different order">
         <Stack gap="sm">
-          <Select label="Or pick the supplier" data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))} value={vendorId} onChange={setVendorId} searchable size="md" />
-          <Button size="lg" disabled={!vendorId} onClick={() => onStart({ vendorId: Number(vendorId) })}>
+          <Select
+            label="Or pick the supplier"
+            data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))}
+            value={vendorId}
+            onChange={setVendorId}
+            searchable
+            size="md"
+            styles={{ input: { minHeight: 48 } }}
+          />
+          <Button
+            size="lg"
+            style={{ minHeight: 48 }}
+            disabled={!vendorId}
+            aria-describedby={!vendorId ? startReasonId : undefined}
+            onClick={() => onStart({ vendorId: Number(vendorId) })}
+          >
             Start scanning
           </Button>
+          {!vendorId ? (
+            <Text id={startReasonId} size="sm" c="dimmed">
+              Pick a supplier above first to start scanning.
+            </Text>
+          ) : null}
         </Stack>
       </Card>
       {ai.data?.available ? (
@@ -291,11 +311,11 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
       ) : null}
       <Group justify={onBack ? "space-between" : "flex-end"}>
         {onBack ? (
-          <Button variant="subtle" size="md" onClick={onBack}>
+          <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={onBack}>
             Back
           </Button>
         ) : null}
-        <Button variant="default" size="md" leftSection={<IconQuestionMark size={18} aria-hidden="true" />} onClick={() => onStart({})}>
+        <Button variant="default" size="md" style={{ minHeight: 48 }} leftSection={<IconQuestionMark size={18} aria-hidden="true" />} onClick={() => onStart({})}>
           Not sure
         </Button>
       </Group>
@@ -498,10 +518,10 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
           <LineList title="Scanned items" lines={lines} onBump={bump} onName={setNaming} />
           <AddByHand items={(items.data ?? []).filter((i) => !i.isBundle)} taken={lines.flatMap((l) => l.serials)} onAdd={(item, qty, serial) => record({ code: null, itemId: item.id, qty, serial, unknownName: null, photo: null, source: "MANUAL" })} />
           <Group justify="space-between" mt="xs">
-            <Button variant="subtle" color="red" size="md" onClick={onAbandon}>
+            <Button variant="subtle" color="red" size="md" style={{ minHeight: 48 }} onClick={onAbandon}>
               Abandon delivery
             </Button>
-            <Button size="lg" onClick={() => onStep(3)} disabled={lines.length === 0}>
+            <Button size="lg" style={{ minHeight: 48 }} onClick={() => onStep(3)} disabled={lines.length === 0}>
               Check & finish
             </Button>
           </Group>
@@ -525,7 +545,7 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
             </AlertBanner>
           ) : null}
           <Group justify="space-between" mt="xs">
-            <Button variant="subtle" size="md" onClick={() => onStep(2)}>
+            <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={() => onStep(2)}>
               Back to scanning
             </Button>
             <TactileButton tone="signal" disabled={finishing || missingSerials.length > 0} onClick={finish}>
@@ -557,7 +577,7 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
         </Scanner>
       ) : null}
 
-      <Modal opened={slip != null} onClose={() => setSlip(null)} title="From the packing slip" fullScreen>
+      <Modal opened={slip != null} onClose={() => setSlip(null)} title="From the packing slip" fullScreen closeButtonProps={{ "aria-label": "Close", style: { minWidth: 48, minHeight: 48 } }}>
         {slip ? (
           <Stack gap="md">
             <Text size="sm" c="dimmed">
@@ -585,7 +605,7 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
                 ))}
               </Ruled>
             </Card>
-            <Button size="lg" onClick={acceptSlip}>
+            <Button size="lg" style={{ minHeight: 48 }} onClick={acceptSlip}>
               Add the matched lines
             </Button>
           </Stack>
@@ -617,20 +637,20 @@ function LineList({ title, lines, onBump, onName }: { title: string; lines: Line
               {!l.itemId ? (
                 <Group gap="xs" wrap="wrap" mt={4}>
                   <StatusPill status="DRAFT" label="Unknown" />
-                  <Anchor component="button" type="button" size="sm" onClick={() => onName(l)}>
+                  <Anchor component="button" type="button" size="sm" style={{ minHeight: 48, display: "inline-flex", alignItems: "center" }} onClick={() => onName(l)}>
                     describe it
                   </Anchor>
                 </Group>
               ) : null}
             </div>
             <Group gap={6} wrap="nowrap" style={{ flex: "0 0 auto" }}>
-              <ActionIcon size={44} variant="default" onClick={() => onBump(l, -1)} aria-label={`One fewer ${l.item?.name ?? "item"}`} disabled={l.qty <= 0 || l.serials.length > 0}>
+              <ActionIcon size={48} variant="default" onClick={() => onBump(l, -1)} aria-label={`One fewer ${l.item?.name ?? "item"}`} disabled={l.qty <= 0 || l.serials.length > 0}>
                 <IconMinus />
               </ActionIcon>
               <Text fw={700} size="xl" w={40} ta="center" style={{ fontVariantNumeric: "tabular-nums" }}>
                 {l.qty}
               </Text>
-              <ActionIcon size={44} variant="default" onClick={() => onBump(l, 1)} aria-label={`One more ${l.item?.name ?? "item"}`} disabled={l.item?.trackingMode === "SERIAL"}>
+              <ActionIcon size={48} variant="default" onClick={() => onBump(l, 1)} aria-label={`One more ${l.item?.name ?? "item"}`} disabled={l.item?.trackingMode === "SERIAL"}>
                 <IconPlus />
               </ActionIcon>
             </Group>
@@ -670,9 +690,10 @@ function AddByHand({ items, taken, onAdd }: { items: Item[]; taken: string[]; on
             searchable
             style={{ flex: "1 1 200px" }}
             size="md"
+            styles={{ input: { minHeight: 48 } }}
           />
           {needsSerial ? null : (
-            <Button size="md" h={44} variant="light" disabled={!item} onClick={add}>
+            <Button size="lg" h={48} variant="light" disabled={!item} onClick={add}>
               Add 1
             </Button>
           )}
@@ -690,8 +711,9 @@ function AddByHand({ items, taken, onAdd }: { items: Item[]; taken: string[]; on
               error={duplicate ? "This serial is already on this delivery" : undefined}
               style={{ flex: "1 1 200px" }}
               size="md"
+              styles={{ input: { minHeight: 48 } }}
             />
-            <Button size="md" h={44} variant="light" disabled={!typed || duplicate} onClick={add}>
+            <Button size="lg" h={48} variant="light" disabled={!typed || duplicate} onClick={add}>
               Add unit
             </Button>
           </Group>
@@ -704,14 +726,15 @@ function AddByHand({ items, taken, onAdd }: { items: Item[]; taken: string[]; on
 function NameUnknown({ line, onClose, onSave }: { line: Line | null; onClose: () => void; onSave: (name: string) => Promise<unknown> }) {
   const [name, setName] = useState("");
   return (
-    <Modal opened={line != null} onClose={onClose} title="What is it?">
+    <Modal opened={line != null} onClose={onClose} title="What is it?" closeButtonProps={{ "aria-label": "Close", style: { minWidth: 48, minHeight: 48 } }}>
       <Stack>
         <Text size="sm" c="dimmed">
           A few words for accounting, e.g. "blue box, 6-axis arm". They'll match it to an item.
         </Text>
-        <TextInput value={name} onChange={(e) => setName(e.currentTarget.value)} size="md" autoFocus />
+        <TextInput value={name} onChange={(e) => setName(e.currentTarget.value)} size="md" styles={{ input: { minHeight: 48 } }} autoFocus />
         <Button
-          size="md"
+          size="lg"
+          style={{ minHeight: 48 }}
           onClick={async () => {
             await onSave(name);
             setName("");
@@ -804,10 +827,10 @@ function DoneStep({ result, lines, warehouseName, onAnother, onHome }: { result:
         Receive another delivery
       </TactileButton>
       <Group justify="center" className="no-print">
-        <Button variant="subtle" size="md" onClick={() => window.print()}>
+        <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={() => window.print()}>
           Print receipt
         </Button>
-        <Button variant="subtle" size="md" onClick={onHome} component={Link} to="/">
+        <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={onHome} component={Link} to="/">
           Back to home
         </Button>
       </Group>
