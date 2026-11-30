@@ -1,8 +1,9 @@
 #!/bin/sh
-# Ship the current branch: push it, start the deploy unit at once (no timer),
-# and wait until the live API reports the pushed commit. Prints the timings.
+# Check and push the current branch, start the deploy unit at once, and wait
+# until the live API reports the pushed commit. Prints the stage timings.
 #
-#   sh v2/deploy/ship.sh            # push + deploy + wait (default 600 s)
+#   sh v2/deploy/ship.sh            # check + push + deploy + wait (default 600 s)
+#   sh v2/deploy/ship.sh --skip-check
 #   SHIP_WAIT_S=900 sh v2/deploy/ship.sh
 #
 # The deploy itself is unchanged: profitindex-autodeploy.service runs
@@ -11,17 +12,34 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
+case "${1:-}" in
+  "") skip_check=0 ;;
+  --skip-check) skip_check=1 ;;
+  *) echo "usage: sh v2/deploy/ship.sh [--skip-check]" >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "usage: sh v2/deploy/ship.sh [--skip-check]" >&2; exit 2; }
+
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" = "profitindex" ] || { echo "ship.sh deploys the profitindex branch; you are on $branch"; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes to tracked files: commit them first"; exit 1; }
 
-short=$(git rev-parse --short=7 HEAD)
+sha=$(git rev-parse HEAD)
+short=$(git rev-parse --short=7 "$sha")
 url=${SHIP_HEALTH_URL:-https://profit.doctor/api/health}
 t0=$(date +%s)
 
-git push --quiet origin "$branch"
+if [ "$skip_check" -eq 0 ]; then
+  (cd v2 && npm run check)
+  t_check=$(date +%s)
+  echo "related check passed in $((t_check - t0)) s"
+else
+  t_check=$t0
+  echo "related check skipped"
+fi
+
+git push --quiet origin "$sha:refs/heads/$branch"
 t1=$(date +%s)
-echo "pushed $short in $((t1 - t0)) s"
+echo "pushed $short in $((t1 - t_check)) s"
 
 sudo systemctl start --no-block profitindex-autodeploy.service
 echo "deploy started (journalctl -u profitindex-autodeploy -f to watch)"
@@ -31,7 +49,7 @@ while :; do
   build=$(curl -fsS -m 10 "$url" 2>/dev/null | sed -n 's/.*"build":"\([^"]*\)".*/\1/p') || true
   if [ "$build" = "$short" ]; then
     t2=$(date +%s)
-    echo "live $short: push $((t1 - t0)) s, deploy $((t2 - t1)) s, total $((t2 - t0)) s"
+    echo "live $short: check $((t_check - t0)) s, push $((t1 - t_check)) s, deploy $((t2 - t1)) s, total $((t2 - t0)) s"
     exit 0
   fi
   [ "$(date +%s)" -lt "$deadline" ] || { echo "not live after ${SHIP_WAIT_S:-600} s (live build: ${build:-none}); see journalctl -u profitindex-autodeploy"; exit 1; }

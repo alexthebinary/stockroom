@@ -233,8 +233,12 @@ pull, rebuild, wait for health, notify on failure. Since 2026-11-29 nothing
 polls: you start it right after pushing. From the working copy:
 
 ```bash
-sh v2/deploy/ship.sh     # push profitindex, start the deploy, wait until live, print timings
+sh v2/deploy/ship.sh     # run related tests, push profitindex, start the deploy, wait until live
+sh v2/deploy/ship.sh --skip-check  # skip the local test step
 ```
+
+Run `npm ci` in `v2/` to install the test tools. A failed related check stops
+the ship before the push. The script reports check, push, deploy, and total time.
 
 Install the unit once (no timer):
 

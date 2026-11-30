@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/server.ts",
     "build": "prisma generate && tsc -p tsconfig.json && node build.mjs",
+    "build:runtime": "prisma generate && tsc -p ../../scripts/tsconfig.api-runtime.json && node build.mjs",
     "start": "node dist/server.js",
     "test": "vitest run",
     "fresh": "tsx --env-file-if-exists=../../.env scripts/fresh.ts",
