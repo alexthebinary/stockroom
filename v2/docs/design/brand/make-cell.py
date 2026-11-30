@@ -31,7 +31,7 @@ def full():
     W=rowW+cellW+4; H=hdr+cellH+4
     cx=rowW; cy=hdr
     wd,_=wordmark(cx+pad,cy+pad+cap,cap)
-    s=42/RCAP; a,ax0,ax1=text(RG,RC,"A",0,0,s); a,_,_=text(RG,RC,"A",cx+cellW/2-(ax1-ax0)/2-ax0,hdr-20,s)
+    s=50/RCAP; a,ax0,ax1=text(RG,RC,"A",0,0,s); a,_,_=text(RG,RC,"A",cx+cellW/2-(ax1-ax0)/2-ax0,hdr-20,s)
     one,ox0,ox1=text(RG,RC,"1",0,0,s); one,_,_=text(RG,RC,"1",rowW/2-(ox1-ox0)/2-ox0,cy+cellH/2+21,s)
     tri=f'M{rowW-8} {hdr-50} L{rowW-8} {hdr-8} L{rowW-50} {hdr-8} Z'
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.0f} {H:.0f}" role="img" aria-label="Profit.Doctor">

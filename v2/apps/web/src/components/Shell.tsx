@@ -175,7 +175,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
             <div className="shell-identity">
               <Link to="/" className="brand-link" aria-label="Profit.Doctor, home" viewTransition={viewTransition || undefined}>
                 <span className="brand-mark">
-                  <BrandLogo height={32} />
+                  <BrandLogo height={46} />
                 </span>
               </Link>
               <div id="shell-page-title" aria-hidden="true" />
