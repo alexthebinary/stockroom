@@ -9,7 +9,9 @@ import { syncChart } from "../src/ledger";
 let db: Db | undefined;
 
 export function testDb(): Db {
-  db ??= createDb(process.env.TEST_DATABASE_URL);
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error("The API test database was not initialized");
+  db ??= createDb(url);
   return db;
 }
 
