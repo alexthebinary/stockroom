@@ -58,7 +58,7 @@ export default defineConfig((): UserConfig => {
         // The manifest is fetched with cookies, so turning on a Cloudflare Access
         // login in front of the app later does not break "Add to Home Screen".
         useCredentials: true,
-        includeAssets: ["icon.svg"],
+        includeAssets: ["icon.svg", "logo.svg", "apple-touch-icon.png"],
         manifest: {
           name: "Profit.Doctor",
           short_name: "Profit.Doctor",
@@ -71,7 +71,7 @@ export default defineConfig((): UserConfig => {
           icons: [
             { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
             { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-            { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+            { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
           ],
         },
         workbox: {

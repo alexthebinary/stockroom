@@ -1,3 +1,4 @@
+import { BrandLogo } from "./BrandLogo";
 import { ActionIcon, AppShell, Avatar, Box, Drawer, Menu, NavLink, Stack, Text, Tooltip, useMantineColorScheme } from "@mantine/core";
 import {
   IconArrowBackUp,
@@ -174,8 +175,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
             <div className="shell-identity">
               <Link to="/" className="brand-link" aria-label="Profit.Doctor, home" viewTransition={viewTransition || undefined}>
                 <span className="brand-mark">
-                  <img src="/icon.svg" width={28} height={28} alt="" />
-                  <Text fw={650} size="lg" style={{ fontWeight: 650 }}>Profit.Doctor</Text>
+                  <BrandLogo height={30} />
                 </span>
               </Link>
               <div id="shell-page-title" aria-hidden="true" />
