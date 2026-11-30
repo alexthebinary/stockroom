@@ -1,6 +1,6 @@
-import { ActionIcon, Anchor, Button, Collapse, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Collapse, Group, Menu, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconAdjustmentsHorizontal, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconBookmark, IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -125,6 +125,19 @@ function filterOrders(orders: SalesOrder[], filters: Record<FilterKey, string>) 
   });
 }
 
+function ViewsMenu({ storageKey, current, apply }: { storageKey: string; current: Record<string, string>; apply: (values: Record<string, string>) => void }) {
+  return (
+    <Menu position="bottom-end" width={320} withinPortal closeOnItemClick={false}>
+      <Menu.Target>
+        <Button variant="default" size="compact-md" leftSection={<IconBookmark size={16} aria-hidden="true" />}>Views</Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <SavedViews storageKey={storageKey} current={current} apply={apply} />
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
 function Axes({ order }: { order: SalesOrder }) {
   return (
     <Group gap={6}>
@@ -170,35 +183,33 @@ export function SalesOrders() {
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
       <Stack gap="md">
-      <Card title="Find orders">
-      <Stack gap="sm">
-        <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} />
-        <Group justify="space-between">
-          <Button variant="default" size="compact-md" leftSection={<IconAdjustmentsHorizontal size={16} />} onClick={() => setFiltersOpen(!showFilters)} aria-expanded={showFilters} aria-controls="sales-order-filters">
-            Filters{activeCount ? ` (${activeCount})` : ""}
-          </Button>
-          {activeCount > 0 || filters.search ? <Button variant="subtle" onClick={clearFilters}>Clear filters</Button> : null}
-        </Group>
-        <Collapse expanded={showFilters} id="sales-order-filters">
-          <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} style={{ minWidth: 0 }}>
-            <Select label="Customer" placeholder="All customers" data={customers} value={filters.customerId || null} onChange={(value) => updateFilter("customerId", value)} searchable clearable nothingFoundMessage="No customers found" />
-            <Select label="Invoicing" placeholder="All invoicing statuses" data={filterOptions.invoicingStatus} value={filters.invoicingStatus || null} onChange={(value) => updateFilter("invoicingStatus", value)} clearable />
-            <Select label="Payment" placeholder="All payment statuses" data={filterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
-            <Select label="Shipping" placeholder="All shipping statuses" data={filterOptions.shippingStatus} value={filters.shippingStatus || null} onChange={(value) => updateFilter("shippingStatus", value)} clearable />
-            <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
-            <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
-          </SimpleGrid>
-        </Collapse>
-        <SavedViews
+      <section className="pi-bills-list">
+      <h2 className="visually-hidden">Sales orders</h2>
+      <h2 className="visually-hidden">Find orders</h2>
+      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
+      <Group align="flex-end" wrap="wrap" gap="xs">
+        <TextInput label="Search orders" placeholder="SO number, customer, item SKU or name" value={filters.search} onChange={(event) => updateFilter("search", event.currentTarget.value)} style={{ flex: "1 1 16rem", maxWidth: 480, minWidth: 0 }} />
+        <Button variant="default" size="compact-md" leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />} onClick={() => setFiltersOpen(!showFilters)} aria-expanded={showFilters} aria-controls="sales-order-filters">
+          Filters{activeCount ? ` (${activeCount})` : ""}
+        </Button>
+        <ViewsMenu
           storageKey="sales-orders"
           current={Object.fromEntries(filterKeys.flatMap((key) => (searchParams.get(key) ? [[key, searchParams.get(key)!] as const] : [])))}
           apply={(values) => setSearchParams((cur) => { const next = new URLSearchParams(cur); filterKeys.forEach((key) => next.delete(key)); Object.entries(values).forEach(([k, v]) => next.set(k, v)); return next; }, { replace: true })}
         />
-        <Text size="sm" c="dimmed" role="status">{filtered.length} of {orders.data.length} orders</Text>
-      </Stack>
-      </Card>
-      <Card title="Sales orders" className="pi-bills-list">
-      <PageTabs tabs={tabs} value={filters.lifecycle} onChange={(value) => updateFilter("lifecycle", value)} label="Order views" />
+        <Text size="sm" c="dimmed" role="status" style={{ marginInlineStart: "auto" }}>{filtered.length} of {orders.data.length} orders</Text>
+        {activeCount > 0 || filters.search ? <Button variant="subtle" size="compact-md" onClick={clearFilters}>Clear filters</Button> : null}
+      </Group>
+      <Collapse expanded={showFilters} id="sales-order-filters">
+        <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} mt="xs" style={{ minWidth: 0 }}>
+          <Select label="Customer" placeholder="All customers" data={customers} value={filters.customerId || null} onChange={(value) => updateFilter("customerId", value)} searchable clearable nothingFoundMessage="No customers found" />
+          <Select label="Invoicing" placeholder="All invoicing statuses" data={filterOptions.invoicingStatus} value={filters.invoicingStatus || null} onChange={(value) => updateFilter("invoicingStatus", value)} clearable />
+          <Select label="Payment" placeholder="All payment statuses" data={filterOptions.paymentStatus} value={filters.paymentStatus || null} onChange={(value) => updateFilter("paymentStatus", value)} clearable />
+          <Select label="Shipping" placeholder="All shipping statuses" data={filterOptions.shippingStatus} value={filters.shippingStatus || null} onChange={(value) => updateFilter("shippingStatus", value)} clearable />
+          <TextInput type="date" label="Created from" value={filters.from} onChange={(event) => updateFilter("from", event.currentTarget.value)} />
+          <TextInput type="date" label="Created to" value={filters.to} onChange={(event) => updateFilter("to", event.currentTarget.value)} />
+        </SimpleGrid>
+      </Collapse>
       <DataTable
         variant="card"
         id="sales-orders"
@@ -226,7 +237,7 @@ export function SalesOrders() {
           aside: <Text fw={600}><Money cents={order.totalCents} /></Text>,
         })}
       />
-      </Card>
+      </section>
       </Stack>
     </PullToRefresh>
     </div>
@@ -419,8 +430,10 @@ export function SalesOrderDetail() {
   return (
     <div className="pi-pilot">
     <Stack gap="md">
-      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={current.customer?.name ?? "Customer not set"} action={<Axes order={current} />} />
-      <Text size="sm" c="dimmed">From {current.warehouse?.name ?? "warehouse"} · by {current.createdBy}</Text>
+      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={`${current.customer?.name ?? "Customer not set"} · from ${current.warehouse?.name ?? "warehouse"} · by ${current.createdBy}`} action={<Axes order={current} />} />
+      <div className="pi-kpis">
+        <KpiCard label="Order total" value={usd(current.totalCents)} figure={current.totalCents} />
+      </div>
       <Card title="Lines">
         <Table.ScrollContainer minWidth={640}>
           <Table>
@@ -477,6 +490,7 @@ export function SalesOrderDetail() {
       <Card title="Notes">
         <Textarea label="Notes" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} disabled={!open} autosize minRows={2} />
       </Card>
+      <h2 className="pi-subheading">Related documents</h2>
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <Card title="Invoices">
           <Stack gap="sm">
@@ -524,10 +538,14 @@ export function Invoices() {
   ];
   const selection = usePageTab(tabs, "all", unpaid === undefined ? undefined : unpaid ? "unpaid" : "all");
   const overdueCount = groups?.flatMap((group) => group.entries).filter((entry) => entry.bucket !== "current" && entry.openCents > 0).length ?? 0;
+  const customerCount = groups?.length;
+  const subtitle = customerCount != null && invoices.data
+    ? `${plural(customerCount, "customer")} · ${plural(invoices.data.length, "invoice")}. Track what customers owe.`
+    : "Track what customers owe.";
   return (
     <div className="pi-pilot">
     <PullToRefresh onRefresh={() => Promise.all([invoices.refetch(), aging.refetch()])}>
-      <PageHeader title="Invoices" subtitle="Track what customers owe." />
+      <PageHeader title="Invoices" subtitle={subtitle} />
       <Stack gap="md">
         <AgingSummary kind="invoice" groups={groups} />
         {overdueCount > 0 ? (
@@ -535,7 +553,7 @@ export function Invoices() {
             {overdueCount === 1 ? "1 invoice is past due" : `${overdueCount} invoices are past due`}
           </AlertBanner>
         ) : null}
-        <Card title="Customer invoices" className="pi-bills-list">
+        <section className="pi-bills-list">
           <PageTabs tabs={tabs} {...selection} label="Invoice views">
             <PageTabPanel value="unpaid" className="tab-fade">
               {aging.error ? <Problem error={aging.error} retry={aging.refetch} /> : groups ? <AgingList kind="invoice" groups={groups} phoneActions={(entry) => entry.openCents > 0 ? invoicePaymentAction(entry.id, "unpaid") : null} /> : <Loading />}
@@ -544,7 +562,7 @@ export function Invoices() {
               {invoices.error ? <Problem error={invoices.error} retry={invoices.refetch} /> : invoices.data ? <AllInvoices rows={invoices.data} /> : <Loading />}
             </PageTabPanel>
           </PageTabs>
-        </Card>
+        </section>
       </Stack>
     </PullToRefresh>
     </div>
@@ -651,7 +669,7 @@ export function InvoiceDetail() {
           </> : null}
         </Group>}
       />
-      <Text size="sm" c="dimmed">{current.customer?.name ?? "Customer"}{current.salesOrder ? ` · ${current.salesOrder.number}` : ""}</Text>
+      <Text size="sm" c="dimmed">{current.customer?.name ?? "Customer"}</Text>
       <div className="pi-kpis">
         <KpiCard label="Total" value={usd(current.totalCents)} />
         <KpiCard label={current.openCents < 0 ? "Customer credit" : "Open"} value={usd(current.openCents)} tone={overdue ? "warn" : undefined} />
@@ -672,10 +690,15 @@ export function InvoiceDetail() {
         </Table>
         <Group mt="md" justify="flex-end"><SalesTotals {...current} /></Group>
       </Card>
-      {current.salesReturns?.length ? (
-        <Card title="Returns">
+      {current.salesOrder || current.salesReturns?.length ? (
+        <Card title="Related documents">
           <Stack gap="sm">
-          {current.salesReturns.map((doc) => (
+          {current.salesOrder ? (
+            <Group justify="space-between">
+              <Anchor component={Link} to={`/sales/orders/${current.salesOrder.id}`}>Sales order {current.salesOrder.number}</Anchor>
+            </Group>
+          ) : null}
+          {(current.salesReturns ?? []).map((doc) => (
             <Group key={doc.id} justify="space-between">
               <Anchor component={Link} to={`/sales/returns/${doc.id}`}>{doc.number}</Anchor>
               <Group gap="xs"><Money cents={doc.totalCents} /><StatusPill status={doc.status} /></Group>
