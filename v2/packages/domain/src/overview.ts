@@ -30,5 +30,6 @@ export type Overview = {
   current: OverviewWindow;
   previous: OverviewWindow;
   dueThisWeek: { id: number; number: string; vendor: string | null; dueDate: string; openCents: number }[];
+  dueThisWeekCents: number;
   recent: { number: string; label: string; memo: string | null; date: string; amountCents: number }[];
 };

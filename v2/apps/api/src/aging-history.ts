@@ -1,3 +1,5 @@
+import type { AgingBucket, Overview } from "@pi/domain";
+import { DAY } from "./aging";
 import type { Tx } from "./db";
 
 type Effect = { documentId: number; date: Date; cents: number };
@@ -58,4 +60,96 @@ export async function receivableHistory(tx: Tx, asOf: Date) {
     { type: "SALES_RETURN", ids: returns.map(({ id }) => id), parent: new Map(returns.map(({ id, invoiceId }) => [id, invoiceId])) },
   ]);
   return { invoices, customers, effects };
+}
+
+type OverviewAging = {
+  aging: { role: "payable" | "receivable"; isCurrent: boolean; bucket: AgingBucket; cents: number }[];
+  dueThisWeek: Overview["dueThisWeek"];
+  dueThisWeekCents: bigint;
+};
+
+export async function overviewAging(tx: Tx, previousAsOf: Date, currentAsOf: Date) {
+  // Attribute journal effects to documents for aging. The journal date controls
+  // inclusion, and the due date controls the bucket. Reversals keep the source.
+  const [summary] = await tx.$queryRaw<OverviewAging[]>`
+    WITH effects AS (
+      SELECT l.role, e.date, e."sourceType", e."sourceId",
+        CASE WHEN (l.role = 'payable' AND l.side = 'CREDIT') OR (l.role = 'receivable' AND l.side = 'DEBIT')
+          THEN l."amountCents" ELSE -l."amountCents" END AS cents
+      FROM "JournalEntry" e JOIN "JournalLine" l ON l."entryId" = e.id
+      WHERE e.date <= ${currentAsOf} AND l.role IN ('payable', 'receivable')
+    ), attributed AS (
+      SELECT e.role, e.date, e.cents,
+        CASE WHEN e.role = 'payable' THEN
+          CASE e."sourceType"
+            WHEN 'BILL' THEN e."sourceId"
+            WHEN 'BILL_VOID' THEN e."sourceId"
+            WHEN 'PAYMENT' THEN p."billId"
+            WHEN 'VENDOR_CREDIT' THEN vc."billId"
+          END
+        ELSE
+          CASE e."sourceType"
+            WHEN 'CUSTOMER_INVOICE' THEN e."sourceId"
+            WHEN 'CUSTOMER_PAYMENT' THEN cp."invoiceId"
+            WHEN 'SALES_RETURN' THEN sr."invoiceId"
+          END
+        END AS document_id
+      FROM effects e
+      LEFT JOIN "Payment" p ON e."sourceType" = 'PAYMENT' AND p.id = e."sourceId"
+      LEFT JOIN "VendorCredit" vc ON e."sourceType" = 'VENDOR_CREDIT' AND vc.id = e."sourceId"
+      LEFT JOIN "CustomerPayment" cp ON e."sourceType" = 'CUSTOMER_PAYMENT' AND cp.id = e."sourceId"
+      LEFT JOIN "SalesReturn" sr ON e."sourceType" = 'SALES_RETURN' AND sr.id = e."sourceId"
+    ), balances AS (
+      SELECT role, document_id, SUM(cents) AS current_cents,
+        SUM(cents) FILTER (WHERE date <= ${previousAsOf}) AS previous_cents
+      FROM attributed
+      WHERE document_id IS NOT NULL
+      GROUP BY role, document_id
+      HAVING SUM(cents) > 0 OR SUM(cents) FILTER (WHERE date <= ${previousAsOf}) > 0
+    ), documents AS (
+      SELECT b.*, COALESCE(bill."dueDate", invoice."dueDate") AS due_date,
+        bill.number, bill."vendorId"
+      FROM balances b
+      LEFT JOIN "VendorBill" bill ON b.role = 'payable' AND bill.id = b.document_id
+      LEFT JOIN "CustomerInvoice" invoice ON b.role = 'receivable' AND invoice.id = b.document_id
+      WHERE COALESCE(bill."dueDate", invoice."dueDate") IS NOT NULL
+    ), aging AS (
+      SELECT role, is_current AS "isCurrent", SUM(open_cents) AS cents,
+        CASE
+          WHEN due_date > as_of - INTERVAL '1 day' THEN 'current'
+          WHEN due_date > as_of - INTERVAL '31 days' THEN '1-30'
+          WHEN due_date > as_of - INTERVAL '61 days' THEN '31-60'
+          WHEN due_date > as_of - INTERVAL '91 days' THEN '61-90'
+          ELSE '90+'
+        END AS bucket
+      FROM documents
+      CROSS JOIN LATERAL (VALUES
+        (false, previous_cents, ${previousAsOf}::timestamp),
+        (true, current_cents, ${currentAsOf}::timestamp)
+      ) AS periods(is_current, open_cents, as_of)
+      WHERE open_cents > 0
+      GROUP BY role, is_current, bucket
+    ), upcoming AS (
+      SELECT *, SUM(current_cents) OVER () AS total_cents
+      FROM documents
+      WHERE role = 'payable' AND current_cents > 0
+        AND due_date > ${new Date(+currentAsOf - DAY)} AND due_date <= ${new Date(+currentAsOf + 7 * DAY)}
+      ORDER BY due_date, document_id
+      LIMIT 10
+    )
+    SELECT COALESCE((SELECT jsonb_agg(aging) FROM aging), '[]') AS aging,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'id', u.document_id, 'number', u.number, 'vendor', v.name,
+          'dueDate', u.due_date AT TIME ZONE 'UTC', 'openCents', u.current_cents
+        ) ORDER BY u.due_date, u.document_id)
+        FROM upcoming u LEFT JOIN "Vendor" v ON v.id = u."vendorId"
+      ), '[]') AS "dueThisWeek",
+      COALESCE((SELECT total_cents FROM upcoming LIMIT 1), 0)::bigint AS "dueThisWeekCents"`;
+
+  return {
+    aging: summary!.aging,
+    dueThisWeek: summary!.dueThisWeek.map((bill) => ({ ...bill, dueDate: new Date(bill.dueDate).toISOString() })),
+    dueThisWeekCents: Number(summary!.dueThisWeekCents),
+  };
 }
