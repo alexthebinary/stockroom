@@ -2,7 +2,7 @@
 
 On Reports, choose Accounting, Purchases or Inventory, then pick a report from the Report dropdown. Customer aging is available on Invoices → Unpaid.
 
-Accounting contains Books check, Trial balance and Journal entries. Books check compares total debits with credits, inventory on hand against the stock cost pools item by item, inventory in transit against billed units not yet landed, inventory shipped but not yet invoiced against the cost still on each sales order line, and Accounts Payable against open vendor bills. It also compares each inventory account balance with the stock value recorded in that account. Read the Details for any differences. Trial balance lists account balances and debit/credit totals. Journal entries lets you inspect the financial entries and their lines.
+Accounting contains Books check, Trial balance and Journal entries. Books check compares total debits with credits, inventory on hand against the stock cost pools item by item, inventory in transit against billed units not yet landed, inventory shipped but not yet invoiced against the cost still on each sales order line, and Accounts Payable against open vendor bills. It also compares each inventory account balance with the stock value recorded in that account and verifies physical stock registers. Read the Details for any differences. Trial balance lists account balances and debit/credit totals. Journal entries lets you inspect the financial entries and their lines.
 
 Purchases contains Awaiting bill, To receive and Reorder. Awaiting bill shows goods counted at the dock that need a posted bill, oldest first; its estimates are not booked inventory value. To receive lists open orders with outstanding units, their warehouse, vendor and age. Billed units not yet received are inventory in transit. Unbilled expected units have no posted inventory value.
 
@@ -10,6 +10,6 @@ Reorder lists items whose on hand plus units still to receive on open orders is 
 
 Inventory contains Stock value, showing on-hand quantities, held quantities, average cost, stock value, ledger value and any variance. Average cost is shared across all warehouses for each item. Units awaiting bill are held outside the valued pool. The report compares owned stock value with inventory postings in the ledger for each item. Owned stock includes billed units at the vendor, units in warehouse transfer and units shipped before invoicing.
 
-Bundles shows each bundle and the cost of its components. Inventory movement shows stock movements and the running balance.
+Bundles shows each bundle and the cost of its components. Inventory movement shows stock movements (including Transfer out and Transfer in) and the running balance, with period (7d, 30d, Month, Quarter), date range, item search, Type, Brand and Category filters.
 
 Bills, Unpaid shows vendor aging. Invoices, Unpaid shows customer aging. A past-due row shows how late it is (1–30, 31–60, 61–90 or 90+ days). Open a bill or invoice to record payments. The assistant can navigate to Reports or either Unpaid tab. The assistant cannot read totals, diagnose a specific entry or run a report against your company records.
