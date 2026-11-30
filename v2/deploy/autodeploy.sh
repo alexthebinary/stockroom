@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run every few minutes by the profitindex-autodeploy unit: when the branch has a
+# Run by profitindex-autodeploy.service (started by v2/deploy/ship.sh after a push; the 5-minute timer was removed 2026-11-29): when the branch has a
 # commit that isn't live yet, deploy exactly that commit and record it only once
 # the running app reports it (GET /api/health → build).
 #

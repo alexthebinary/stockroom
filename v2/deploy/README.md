@@ -223,23 +223,29 @@ It backs up first, then pulls, rebuilds, restarts, and prints the address.
 Database migrations apply when the app starts. Phones pick up the new version
 the next time they open the app.
 
-## 7. Auto-deploy
+## 7. Deploy (started on push, no timer)
 
-Every few minutes the Dell checks the branch it's on. When there's a commit it
-hasn't deployed yet, it runs `update.sh`: back up, pull, rebuild. Pushed fixes
-are live in about five minutes, and the link stays the same.
+`profitindex-autodeploy.service` deploys the branch's newest commit: back up,
+pull, rebuild, wait for health, notify on failure. Since 2026-11-29 nothing
+polls: you start it right after pushing. From the working copy:
+
+```bash
+sh v2/deploy/ship.sh     # push profitindex, start the deploy, wait until live, print timings
+```
+
+Install the unit once (no timer):
 
 ```bash
 cd /opt/stockroom/v2/deploy
 sed "s/^User=.*/User=$USER/" systemd/profitindex-autodeploy.service | sudo tee /etc/systemd/system/profitindex-autodeploy.service >/dev/null
-sudo cp systemd/profitindex-autodeploy.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now profitindex-autodeploy.timer
+sudo systemctl daemon-reload
 ```
 
+- **Deploy by hand:** `sudo systemctl start profitindex-autodeploy.service` (does nothing when the live commit is already the branch head).
 - **Watch it:** `journalctl -u profitindex-autodeploy -f`
-- **Pause it:** `sudo systemctl stop profitindex-autodeploy.timer`; `start` turns it back on.
-- **Roll back:** pause it, then `git checkout <commit> && ./start.sh`.
-- A failed build leaves the running version up, and is retried on the next check.
+- **Roll back:** `git checkout <commit> && ./start.sh` in `/opt/stockroom/v2/deploy`.
+- A failed build leaves the running version up; fix and ship again.
+- The old 5-minute poller (`systemd/profitindex-autodeploy.timer`) is disabled; `sudo systemctl enable --now profitindex-autodeploy.timer` turns polling back on.
 - **Notes fixed by a commit:** write `feedback #12` in the commit message and
   that note is marked done once the commit is live; the tester who sent it sees
   an "Updated: your note is fixed" banner next time they open the app.
