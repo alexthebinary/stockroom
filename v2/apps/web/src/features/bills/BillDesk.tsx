@@ -1,4 +1,4 @@
-import { Button, Card as MantineCard, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Button, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState } from "react";
@@ -64,6 +64,11 @@ export function BillDesk() {
   });
   const overdueCount = overdueGroups?.reduce((sum, group) => sum + group.entries.length, 0) ?? 0;
   const onlyOverdue = params.get("due") === "overdue";
+  const vendorCount = groups?.length;
+  const billCount = bills.data?.length;
+  const subtitle = vendorCount != null && billCount != null
+    ? `${plural(vendorCount, "vendor")} · ${plural(billCount, "bill")}. Review, then post.`
+    : "Bills from vendors. Review, then post.";
   const tabs = [
     { value: "review", label: "To review", count: bills.data && drafts.length },
     { value: "unpaid", label: "Unpaid", count: groups?.reduce((sum, group) => sum + group.entries.length, 0) },
@@ -80,7 +85,7 @@ export function BillDesk() {
       <PullToRefresh onRefresh={() => Promise.all([bills.refetch(), aging.refetch(), unknown.refetch()])}>
         <PageHeader
           title="Bills"
-          subtitle="Bills from vendors. Review, then post."
+          subtitle={subtitle}
           action={
             <Button component={Link} {...formLink("/bills/freight/new")} leftSection={<IconTruck size={18} />} variant="light">
               Freight bill
@@ -89,9 +94,8 @@ export function BillDesk() {
         />
         <Stack gap="md">
           <div className="pi-kpis pi-bills-kpis">
-            <KpiCard label="We owe" value={usd(groups?.reduce((sum, group) => sum + group.totalCents, 0))} />
-            <KpiCard label="Past due" value={usd(overdueGroups?.reduce((sum, group) => sum + group.totalCents, 0))} tone={overdueCount ? "warn" : undefined} />
-            <KpiCard label="Vendors" value={groups?.length ?? "—"} />
+            <KpiCard label="We owe" value={usd(groups?.reduce((sum, group) => sum + group.totalCents, 0))} figure={groups?.reduce((sum, group) => sum + group.totalCents, 0)} />
+            <KpiCard label="Past due" value={usd(overdueGroups?.reduce((sum, group) => sum + group.totalCents, 0))} figure={overdueGroups?.reduce((sum, group) => sum + group.totalCents, 0)} tone={overdueCount ? "warn" : undefined} />
           </div>
           {overdueCount > 0 ? (
             <AlertBanner action={<Link className="pi-card-link" to={tab === "unpaid" && onlyOverdue ? "/bills?tab=unpaid" : "/bills?tab=unpaid&due=overdue"}>
@@ -100,7 +104,7 @@ export function BillDesk() {
               {overdueCount === 1 ? "1 bill is past due" : `${overdueCount} bills are past due`}
             </AlertBanner>
           ) : null}
-          <Card title="Vendor bills" className="pi-bills-list">
+          <section className="pi-bills-list">
             <PageTabs tabs={tabs} {...selection} label="Bill views">
               <PageTabPanel value="unknown" className="tab-fade">
                 {unknown.error ? <Problem error={unknown.error} retry={unknown.refetch} /> : unknown.data ? <UnknownItems rows={unknown.data} /> : <Loading />}
@@ -116,7 +120,7 @@ export function BillDesk() {
               <PageTabPanel value="review" className="tab-fade">{billList}</PageTabPanel>
               <PageTabPanel value="all" className="tab-fade">{billList}</PageTabPanel>
             </PageTabs>
-          </Card>
+          </section>
         </Stack>
       </PullToRefresh>
     </div>
@@ -289,12 +293,11 @@ function UnknownCard({ row, busy, onSuggest, onChoose }: { row: UnknownRow; busy
   const body = suggestions.data ?? null;
   const list = body?.suggestions ?? [];
   return (
-    <MantineCard withBorder className="section">
-      <Text fw={600}>{row.name ?? "No description"}</Text>
-      <Text size="sm" c="dimmed">
-        Code {row.code ?? "—"} · {plural(row.qty, "unit")} · scanned by {row.startedBy} {formatDate(row.submittedAt)}
-      </Text>
-      <Stack gap="xs" mt="sm">
+    <Card
+      title={row.name ?? "No description"}
+      subtitle={`Code ${row.code ?? "—"} · ${plural(row.qty, "unit")} · scanned by ${row.startedBy} ${formatDate(row.submittedAt)}`}
+    >
+      <Stack gap="xs">
         {list.map((suggestion) => (
           <div key={suggestion.itemId}>
             <Button variant="light" disabled={busy} onClick={() => body && onSuggest(suggestion, body)}>
@@ -309,6 +312,6 @@ function UnknownCard({ row, busy, onSuggest, onChoose }: { row: UnknownRow; busy
           Match to an item
         </Button>
       </Stack>
-    </MantineCard>
+    </Card>
   );
 }
