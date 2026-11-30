@@ -96,7 +96,7 @@ export default async function setup(project: TestProject) {
       console.log("[global-setup] building test database template from migrations");
       await drop(template);
       await admin.query(`CREATE DATABASE "${template}" TEMPLATE template0`);
-      execFileSync(process.execPath, [resolve(v2Dir, "node_modules/prisma/build/index.js"), "migrate", "deploy"], {
+      execFileSync("npm", ["run", "migrate"], {
         cwd: apiDir,
         env: { ...process.env, DATABASE_URL: databaseUrl(url, template) },
         stdio: "pipe",
