@@ -1,4 +1,4 @@
-# ProfitIndex v2 — design
+# Profit.Doctor v2 — design
 
 **Mode: Operate.** People are in a task: a clerk at the dock with a phone and
 gloves, an accountant at a desk. The tool should disappear into the task; the
@@ -57,7 +57,7 @@ tabpanel roles. Phone route pages do not use the folder shape. The phone tab
 bar shortens "Purchase orders" to "Orders" and keeps the full name everywhere
 else.
 
-From 1100 px the job's sections sit in one 64 px bar: the ProfitIndex mark, the
+From 1100 px the job's sections sit in one 64 px bar: the Profit.Doctor mark, the
 section pills, a search field (icon until 1280 px, then a 240 px field; also
 opened with ⌘K or Ctrl+K), and the avatar menu. The mark, the pills and the
 page column share one 1440 px measure, including the feedback gutter. Admin and

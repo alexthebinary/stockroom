@@ -38,7 +38,7 @@ function renderInventory() {
 
 describe("Stock section", () => {
   it("sets the page title to Stock", () => {
-    expect(renderInventory()).toContain("<title>Stock · ProfitIndex</title>");
+    expect(renderInventory()).toContain("<title>Stock · Profit.Doctor</title>");
   });
 
   it("renders the Stock section heading at the existing /items route", () => {

@@ -21,7 +21,7 @@ function labelTables() {
 
 function nameTab() {
   const heading = document.querySelector("main h1, .ob-title")?.textContent?.trim();
-  const title = heading ? `${heading} · ProfitIndex` : "ProfitIndex";
+  const title = heading ? `${heading} · Profit.Doctor` : "Profit.Doctor";
   if (document.title !== title) document.title = title;
 }
 

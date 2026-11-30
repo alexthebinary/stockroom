@@ -172,10 +172,10 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         <div className="shell-bar-wrap">
           <div className="shell-bar">
             <div className="shell-identity">
-              <Link to="/" className="brand-link" aria-label="ProfitIndex, home" viewTransition={viewTransition || undefined}>
+              <Link to="/" className="brand-link" aria-label="Profit.Doctor, home" viewTransition={viewTransition || undefined}>
                 <span className="brand-mark">
                   <img src="/icon.svg" width={28} height={28} alt="" />
-                  <Text fw={650} size="lg" style={{ fontWeight: 650 }}>ProfitIndex</Text>
+                  <Text fw={650} size="lg" style={{ fontWeight: 650 }}>Profit.Doctor</Text>
                 </span>
               </Link>
               <div id="shell-page-title" aria-hidden="true" />
@@ -238,7 +238,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
       </AppShell.Header>
 
       <nav className="shell-rail no-print" aria-label="Sections" hidden={navHidden("rail")}>
-        <Link to="/" className="shell-rail-logo" aria-label="ProfitIndex, home">
+        <Link to="/" className="shell-rail-logo" aria-label="Profit.Doctor, home">
           <img src="/icon.svg" width={28} height={28} alt="" />
         </Link>
         {sectionLinks("rail")}

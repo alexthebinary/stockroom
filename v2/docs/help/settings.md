@@ -18,7 +18,7 @@ Select a document name to edit its class or choose accounts from the Chart of Ac
 
 ## Test companies
 
-To try ProfitIndex from the very first screen, make a test company: **Settings > Company > Test companies**, type a name and choose **Create and open** (or use **Switch company…** in the menu under your initial at the top right). A test company starts completely empty: setup opens, and you add yourself, a warehouse, vendors and items as a new customer would. The main company and its books are not touched.
+To try Profit.Doctor from the very first screen, make a test company: **Settings > Company > Test companies**, type a name and choose **Create and open** (or use **Switch company…** in the menu under your initial at the top right). A test company starts completely empty: setup opens, and you add yourself, a warehouse, vendors and items as a new customer would. The main company and its books are not touched.
 
 While you are in a test company, an orange **Test company: name · Switch** button sits at the bottom of every screen; tap it to go back to the main company or to another test company. Switching companies asks who's working again. A test company can be deleted from the same list; that removes everything in it and can't be undone. The main company can't be deleted.
 

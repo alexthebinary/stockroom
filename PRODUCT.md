@@ -1,10 +1,10 @@
-# ProfitIndex
+# Profit.Doctor
 
 ## Product
 
-ProfitIndex is the inventory, order and accounting system for a small robotics and fabrication retailer with a showroom and warehouse in Newtown, PA. One app keeps stock, sales across channels, purchasing and a real double-entry ledger in step, so the owner can close a month knowing the stock and the books agree.
+Profit.Doctor is the inventory, order and accounting system for a small robotics and fabrication retailer with a showroom and warehouse in Newtown, PA. One app keeps stock, sales across channels, purchasing and a real double-entry ledger in step, so the owner can close a month knowing the stock and the books agree.
 
-(The codebase and repository are still named "Stockroom"; ProfitIndex is the product name, confirmed by the operator 2026-09-24.)
+(The codebase and repository are still named "Stockroom"; Profit.Doctor is the product name, confirmed by the operator 2026-09-24.)
 
 ## What it sells
 

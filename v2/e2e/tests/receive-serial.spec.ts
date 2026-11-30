@@ -21,7 +21,7 @@ test("receive a serial-tracked item by hand, typing its serial", async ({ browse
   await expect(page.getByRole("radio", { name: "Try it with sample data" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "You're all set, Ada." })).toBeVisible();
-  await page.getByRole("button", { name: "Open ProfitIndex" }).click();
+  await page.getByRole("button", { name: "Open Profit.Doctor" }).click();
   await expect(page.getByText("The books are sound")).toBeVisible();
 
   await page.goto("/receive");

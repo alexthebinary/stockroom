@@ -1,7 +1,7 @@
 import { createTheme, type CSSVariablesResolver, defaultVariantColorsResolver, type MantineColorsTuple, parseThemeColor, type VariantColorsResolver } from "@mantine/core";
 
 /**
- * ProfitIndex's "machine-shop precision" look, carried over from v1: a
+ * Profit.Doctor's "machine-shop precision" look, carried over from v1: a
  * near-white plate, black ink, black pill actions, and one acid-lime signal
  * kept for go / done / selected. Both palettes run light → dark in order, so
  * Mantine's derived hover (the next shade) is always a small, sane step —

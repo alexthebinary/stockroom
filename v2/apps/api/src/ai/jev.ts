@@ -32,7 +32,7 @@ export function createJevHelp(apiKey: string, fetchImpl: typeof fetch = fetch, c
           questions: {
             topic: {
               type: "choice",
-              instructions: "Which help topic answers the user's question about how to use the ProfitIndex inventory and purchasing app? current_screen is context only.",
+              instructions: "Which help topic answers the user's question about how to use the Profit.Doctor inventory and purchasing app? current_screen is context only.",
               criteria,
             },
           },

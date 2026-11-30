@@ -267,7 +267,7 @@ export function SalesReturnDetail() {
   return (
     <div className="pi-pilot">
     <Stack gap="md">
-      <title>{doc.number} · ProfitIndex</title>
+      <title>{doc.number} · Profit.Doctor</title>
       <PageHeader title={doc.number} back={{ to: "/sales/returns", label: "Returns" }}
         subtitle={`Returned ${formatDate(doc.returnDate)}`}
         action={<StatusPill status={doc.status} />} />
