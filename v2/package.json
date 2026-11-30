@@ -16,6 +16,8 @@
     "test": "npm test -w @pi/domain && npm test -w @pi/api",
     "fresh": "npm run fresh -w @pi/api",
     "e2e": "npm test -w @pi/e2e",
-    "start": "npm start -w @pi/api"
+    "start": "npm start -w @pi/api",
+    "check": "node scripts/test-related.mjs",
+    "check:full": "npm run generate -w @pi/api && npm test && npm test -w @pi/web"
   }
 }
