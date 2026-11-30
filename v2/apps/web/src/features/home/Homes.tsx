@@ -176,7 +176,7 @@ function AccountingHome() {
               <KpiCard label="Overdue" value={usd(overview.data.current.overduePayableCents)} figure={overview.data.current.overduePayableCents} to={unpaidBills}
                 tone={overview.data.current.overduePayableCents ? "warn" : undefined}
                 delta={{ current: overview.data.current.overduePayableCents, previous: overview.data.previous.overduePayableCents, comparison: COMPARISON["30d"], lowerIsBetter: true }} />
-              <KpiCard label="Due in 7 days" value={usd(overview.data.dueThisWeek.reduce((total, bill) => total + bill.openCents, 0))} figure={overview.data.dueThisWeek.reduce((total, bill) => total + bill.openCents, 0)} to={unpaidBills} />
+              <KpiCard label="Due in 7 days" value={usd(overview.data.dueThisWeekCents)} figure={overview.data.dueThisWeekCents} to={unpaidBills} />
             </div>
             <DueCard bills={overview.data.dueThisWeek} />
             <AgingCard current={overview.data.current} />

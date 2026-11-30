@@ -106,6 +106,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const job = profile?.job ?? "CLERK";
   const mode = useShellMode();
   const phone = mode === "phone";
+  const navHidden = (kind: typeof mode) => mode === undefined ? undefined : mode !== kind;
   const [companiesOpen, setCompaniesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -122,12 +123,11 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const current = activePrimary(pathname, job);
   const section = sections.find((item) => item.id === current);
   const pages = section?.pages ?? [];
-  const showSub = !phone && pages.length > 0;
+  const showSub = pages.length > 0;
   const pageTo = activePage(pathname, pages);
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
-  const rail = mode === "rail";
   const { navRef, clip } = useNavIndicator(mode === "top");
   const avatarHere = pathname.startsWith("/settings") || pathname.startsWith("/guide") || pathname.startsWith("/feedback");
 
@@ -164,10 +164,10 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   });
 
   return (
-    <PageActionsProvider value={{ dock: showSub, host: showSub ? actionsHost : null, titleHost: phone ? null : titleHost }}>
+    <PageActionsProvider value={{ dock: showSub && !phone, host: showSub && !phone ? actionsHost : null, titleHost: phone ? null : titleHost }}>
     <a href="#main" className="skip-link">Skip to content</a>
     <AppShell data-job={job} header={{ height: SHELL_BAR_HEIGHT }} padding={0}>
-      <AppShell.Header className="shell-topbar no-print" data-scrolled={scrolled || undefined} style={{ height: SHELL_BAR_HEIGHT, left: rail ? 64 : 0, right: 0, width: "auto" }}>
+      <AppShell.Header className="shell-topbar no-print" data-scrolled={scrolled || undefined}>
         <div className="shell-bar-wrap">
           <div className="shell-bar">
             <div className="shell-identity">
@@ -179,7 +179,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
               </Link>
               <div id="shell-page-title" aria-hidden="true" />
             </div>
-            <nav ref={navRef} className="shell-sections pi-nav" aria-label="Sections" hidden={mode !== "top"}>
+            <nav ref={navRef} className="shell-sections pi-nav" aria-label="Sections" hidden={navHidden("top")}>
               <span className="pi-nav-indicator" style={{ clipPath: clip }} />
               {sectionLinks("top")}
             </nav>
@@ -187,6 +187,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
               <GlobalSearch />
               <HelpPanel />
               <div id="shell-feedback" />
+              <div id="shell-phone-feedback" />
               <Menu position="bottom-end" width={240}>
                 <Menu.Target>
                   <ActionIcon variant="subtle" size={44} aria-label="Who's working and settings" className={avatarHere ? "shell-avatar-here" : undefined}>
@@ -235,14 +236,14 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         </div>
       </AppShell.Header>
 
-      <nav className="shell-rail no-print" aria-label="Sections" hidden={!rail}>
+      <nav className="shell-rail no-print" aria-label="Sections" hidden={navHidden("rail")}>
         <Link to="/" className="shell-rail-logo" aria-label="ProfitIndex, home">
           <img src="/icon.svg" width={28} height={28} alt="" />
         </Link>
         {sectionLinks("rail")}
       </nav>
 
-      <AppShell.Main id="main" tabIndex={-1} className="shell-canvas" style={rail ? { paddingLeft: 64 } : undefined}>
+      <AppShell.Main id="main" tabIndex={-1} className="shell-canvas">
         <div className="shell-column">
           <div className="pi-title-row">
             <div id="shell-title-slot" ref={titleRef} />
@@ -250,7 +251,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
           </div>
           <div className="pi-folder">
             {showSub ? (
-              <nav className="pi-folder-tabs" aria-label={section ? `${section.label} pages` : "Pages"}>
+              <nav className="pi-folder-tabs shell-page-nav" aria-label={section ? `${section.label} pages` : "Pages"} hidden={mode === undefined ? undefined : phone}>
                 {pages.map((item, index) => {
                   const count = item.key === "bills" && reviewCount ? reviewCount : undefined;
                   return (
@@ -294,7 +295,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
           })}
         </Stack>
       </Drawer>
-      <Box component="nav" className="tabbar no-print" hidden={!phone} aria-label="Main">
+      <Box component="nav" className="tabbar no-print" hidden={navHidden("phone")} aria-label="Main">
         {TABS[job].map((key) => {
           const item = NAV[key];
           const Icon = ICONS[key];
@@ -312,7 +313,6 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
             More
           </button>
         ) : null}
-        <div id="shell-phone-feedback" />
       </Box>
     </AppShell>
     <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />

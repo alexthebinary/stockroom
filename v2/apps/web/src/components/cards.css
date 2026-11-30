@@ -45,12 +45,12 @@ a.pi-card-link:hover { color: var(--text-strong); }
 .pi-card .ruled-row-meta { font-size: var(--text-xs); }
 .pi-card .ruled-row-title { overflow-wrap: anywhere; }
 
-.pi-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); min-width: 0; }
+.pi-kpis { display: grid; grid-template-columns: repeat(3, minmax(min-content, 1fr)); gap: var(--space-3); min-width: 0; }
 .pi-kpi { display: grid; align-content: start; gap: var(--space-2); text-decoration: none; }
 a.pi-kpi { transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out), box-shadow 120ms var(--ease-out); }
 a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-border)); background: var(--surface-raised); }
 .pi-kpi-label { color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
-.pi-kpi-value { color: var(--text-strong); font-size: var(--text-xl); line-height: 1.18; font-weight: 650; overflow-wrap: anywhere; }
+.pi-kpi-value { color: var(--text-strong); font-size: var(--text-xl); line-height: 1.18; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pi-kpi-value[data-tone="warn"] { color: var(--warn-fg); }
 .pi-delta { display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.4; }
 .pi-delta-figure {
@@ -242,10 +242,13 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .pi-bills-list .aging-group { background: transparent; border: 0; }
 .pi-bills-list .phone-inset { background: transparent; border: 0; }
 
+.mantine-AppShell-root:has(.shell-topbar) { --shell-rail-width: 64px; }
 .shell-canvas { background: var(--canvas); }
 .shell-topbar.mantine-AppShell-header {
   display: flex;
   flex-direction: column;
+  inset-inline: 0;
+  width: auto;
   background: var(--canvas);
   border-color: transparent;
 }
@@ -270,7 +273,7 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .brand-mark img { border-radius: 7px; }
 .shell-sections.pi-nav {
   position: relative;
-  display: flex;
+  display: none;
   align-items: center;
   gap: 2px;
   flex: none;
@@ -431,8 +434,8 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   top: 0;
   bottom: 0;
   left: 0;
-  width: 64px;
-  display: flex;
+  width: var(--shell-rail-width);
+  display: none;
   flex-direction: column;
   align-items: center;
   gap: 4px;
@@ -454,18 +457,38 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .shell-rail-link:hover { background: var(--surface); color: var(--text-strong); }
 .shell-rail-link[aria-current="page"]:hover { background: var(--ink); color: var(--surface); }
 .shell-more .mantine-NavLink-root[data-active="true"] { background: var(--ink); color: var(--surface); }
-.shell-sections[hidden], .shell-rail[hidden], .tabbar[hidden] { display: none !important; }
 @media (min-width: 641px) and (max-width: 1099px) {
+  .shell-rail { display: flex; }
+  .shell-topbar.mantine-AppShell-header { inset-inline-start: var(--shell-rail-width); }
+  .shell-canvas.mantine-AppShell-main { padding-inline-start: var(--shell-rail-width); }
   .shell-identity { display: none; }
+}
+@media (min-width: 1100px) {
+  .shell-sections.pi-nav { display: flex; }
+}
+@media (min-width: 641px) {
+  .tabbar { display: none; }
 }
 @media (pointer: coarse) {
   .shell-section { height: 44px; min-height: 44px; }
 }
 @media (max-width: 640px) {
-  /* The round feedback button sits at the right, above the tab bar. Keep row actions clear of it. */
-  .shell-column {
-    padding-inline-end: calc(var(--page-x) + 52px);
-    padding-bottom: calc(56px + 44px + var(--space-5) + env(safe-area-inset-bottom));
+  .shell-page-nav { display: none; }
+  .shell-column { padding-bottom: calc(56px + var(--space-5) + env(safe-area-inset-bottom)); }
+  .shell-bar { gap: var(--space-2); }
+  .shell-tools { flex: none; }
+  .shell-tools #shell-phone-feedback { position: static; }
+  .shell-tools #shell-phone-feedback:empty { display: none; }
+  .pi-folder-sheet {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+  .pi-folder-sheet .pi-card:not(.pi-hero) { background: var(--surface); }
+  .pi-folder-sheet .pi-card:not(.pi-hero):is(.pi-bills-list, :has(.pi-card, .phone-inset, .aging-group, .pi-quick-actions)) {
+    background: transparent;
+    padding: 0;
   }
 }
 .pi-folder-tabs .mantine-Tabs-indicator, .pi-view-switch .mantine-Tabs-indicator { display: none; }
@@ -550,9 +573,10 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 }
 @media (max-width: 640px) {
   .pi-kpis {
+    position: relative;
     grid-template-columns: none;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(10rem, 52%);
+    grid-auto-columns: minmax(max(10rem, 52%), max-content);
     overflow-x: auto;
     padding: var(--space-1);
     margin: calc(-1 * var(--space-1));
@@ -560,25 +584,15 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
     scroll-snap-type: x proximity;
   }
   .pi-kpi { scroll-snap-align: start; }
-  .pi-bills-kpis {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.62fr);
-    grid-auto-flow: row;
-    gap: var(--space-2);
-    overflow: visible;
-    padding: 0;
-    margin: 0;
-  }
-  .pi-bills-kpis .pi-kpi { padding: var(--space-3) var(--space-2); }
-  .pi-bills-kpis .pi-kpi-value { font-size: var(--text-lg); }
   .pi-hero { padding: var(--space-4); }
   .pi-hero-value { font-size: var(--text-2xl); }
   .pi-hero .pi-sparkline { height: var(--space-7); }
   .pi-hero-figure { grid-template-columns: minmax(0, 1fr) minmax(0, 0.4fr); }
   .pi-chart-plot { height: calc(3 * var(--space-7)); }
   .pi-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .pi-card .pi-card-link { min-height: 44px; }
+  :is(.pi-card, .pi-banner) .pi-card-link { min-width: 44px; min-height: 44px; }
+  .pi-banner .pi-card-link { justify-content: center; }
   .pi-card .pi-card-heading h2 { line-height: 1.4; }
   .pi-bills-list .page-segments .mantine-SegmentedControl-root { min-width: max-content; }
   .pi-bills-list .page-segments .mantine-SegmentedControl-label { padding-inline: var(--space-1); font-size: var(--text-xs); }
-  .pi-bills-list .phone-group-title { padding-inline: var(--space-1); }
 }

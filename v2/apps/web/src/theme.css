@@ -528,9 +528,11 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
 @media (max-width: 640px) {
   .page-header { position: relative; }
   .page-title-marker { position: absolute; top: var(--space-6); width: 1px; height: 1px; pointer-events: none; }
-  .shell-identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .shell-identity:has(.shell-page-title) .brand-link .mantine-Text-root { display: none; }
-  #shell-page-title { min-width: 0; }
+  .shell-identity .brand-link, .shell-identity .brand-mark { min-width: 0; }
+  .shell-identity .brand-mark img { flex: none; }
+  .shell-identity .brand-mark .mantine-Text-root { overflow: hidden; text-overflow: ellipsis; }
+  #shell-page-title { min-width: 0; flex: 1; }
   .shell-page-title {
     display: block;
     overflow: hidden;
@@ -557,6 +559,9 @@ button.fb-tab, .test-company-pill { font-size: var(--text-xs); }
   .phone-inset > .phone-group-title, .aging-group > .mantine-Group-root {
     padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--line);
+  }
+  .pi-folder-sheet :is(.phone-inset, .aging-group) > :is(.phone-group-title, .mantine-Group-root) {
+    padding-inline: 0;
   }
   :is(.phone-inset, .aging-group) > .ruled { border-top: 0; }
   :is(.phone-inset, .aging-group) .ruled-row { padding-inline: var(--space-4); }
