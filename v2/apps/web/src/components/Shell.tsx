@@ -19,7 +19,7 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink as RouterNavLink } from "react-router-dom";
 import { CompaniesModal } from "../features/settings/Companies";
 import { HelpPanel } from "../features/help/HelpPanel";
@@ -29,12 +29,12 @@ import { GlobalSearch } from "./GlobalSearch";
 import {
   NAV,
   SHELL_BAR_HEIGHT,
-  SHELL_SUB_HEIGHT,
   TABS,
   activePage,
   activePrimary,
   avatarLinks,
   phoneMore,
+  phoneTabLabel,
   primaryNav,
   type NavKey,
 } from "./nav/model";
@@ -57,6 +57,8 @@ const ICONS: Record<NavKey, typeof IconHome> = {
   feedback: IconMessageReport,
 };
 
+const viewTransition = typeof document !== "undefined" && "startViewTransition" in document;
+
 /** Draft bills already loaded for the desk. The same query key as the Bills page, so the pill reuses that cache. */
 function useReviewCount(job: Job) {
   const bills = useQuery({
@@ -69,6 +71,35 @@ function useReviewCount(job: Job) {
   return bills.data.filter((bill) => bill.status === "DRAFT").length;
 }
 
+function useNavIndicator(active: boolean) {
+  const navRef = useRef<HTMLElement>(null);
+  const [clip, setClip] = useState("inset(0 100% 0 0 round 999px)");
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!active || !nav) return;
+    const measure = () => {
+      const current = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!current) {
+        setClip("inset(0 100% 0 0 round 999px)");
+        return;
+      }
+      const bounds = nav.getBoundingClientRect();
+      const item = current.getBoundingClientRect();
+      const pad = 4;
+      const left = Math.max(0, item.left - bounds.left - pad);
+      const right = Math.max(0, bounds.right - item.right - pad);
+      setClip(`inset(0 ${right}px 0 ${left}px round 999px)`);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    nav.querySelectorAll("a").forEach((link) => observer.observe(link));
+    return () => observer.disconnect();
+  }, [active]);
+  return { navRef, clip };
+}
+
 export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
   const { profile, choose } = useProfile();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
@@ -77,10 +108,14 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const phone = mode === "phone";
   const [companiesOpen, setCompaniesOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
+  const [titleHost, setTitleHost] = useState<HTMLElement | null>(null);
   const actionsRef = useCallback((node: HTMLDivElement | null) => {
-    if (typeof window === "undefined") return;
     setActionsHost((current) => (current === node ? current : node));
+  }, []);
+  const titleRef = useCallback((node: HTMLDivElement | null) => {
+    setTitleHost((current) => (current === node ? current : node));
   }, []);
 
   const sections = primaryNav(job);
@@ -92,8 +127,21 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
-  const headerHeight = showSub ? SHELL_BAR_HEIGHT + SHELL_SUB_HEIGHT : SHELL_BAR_HEIGHT;
   const rail = mode === "rail";
+  const { navRef, clip } = useNavIndicator(mode === "top");
+  const avatarHere = pathname.startsWith("/settings") || pathname.startsWith("/guide") || pathname.startsWith("/feedback");
+
+  useLayoutEffect(() => {
+    const main = document.getElementById("main");
+    const onScroll = () => setScrolled((main?.scrollTop ?? 0) > 0 || window.scrollY > 0);
+    onScroll();
+    main?.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      main?.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
 
   const sectionLinks = (kind: "top" | "rail") => sections.map((item) => {
     const Icon = ICONS[item.icon];
@@ -101,7 +149,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
     if (kind === "rail") {
       return (
         <Tooltip key={item.id} label={item.label} position="right" openDelay={400}>
-          <Link to={item.to} className="shell-rail-link" aria-label={item.label} aria-current={currentPage ? "page" : undefined}>
+          <Link to={item.to} className="shell-rail-link" aria-label={item.label} aria-current={currentPage ? "page" : undefined} viewTransition={viewTransition || undefined}>
             <Icon size={22} stroke={1.75} />
             <span className="visually-hidden">{item.label}</span>
           </Link>
@@ -109,93 +157,81 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
       );
     }
     return (
-      <Link key={item.id} to={item.to} className="shell-section" aria-current={currentPage ? "page" : undefined}>
+      <Link key={item.id} to={item.to} className="shell-section" aria-current={currentPage ? "page" : undefined} viewTransition={viewTransition || undefined}>
         {item.label}
       </Link>
     );
   });
 
   return (
-    <PageActionsProvider value={{ dock: showSub, host: actionsHost }}>
+    <PageActionsProvider value={{ dock: showSub, host: showSub ? actionsHost : null, titleHost: phone ? null : titleHost }}>
     <a href="#main" className="skip-link">Skip to content</a>
-    <AppShell header={{ height: headerHeight }} padding="md">
-      <AppShell.Header className="shell-topbar no-print" style={{ height: headerHeight, left: rail ? 64 : 0, right: 0, width: "auto" }}>
-        <div className="shell-bar">
-          <div className="shell-identity">
-            <Link to="/" className="brand-link" aria-label="ProfitIndex, home">
-              <span className="brand-mark">
-                <img src="/icon.svg" width={28} height={28} alt="" />
-                <Text fw={700} size="lg">ProfitIndex</Text>
-              </span>
-            </Link>
-            <div id="shell-page-title" aria-hidden="true" />
-          </div>
-          <nav className="shell-sections" aria-label="Sections" hidden={mode !== "top"}>
-            {sectionLinks("top")}
-          </nav>
-          <div className="shell-tools">
-            <GlobalSearch />
-            <HelpPanel />
-            <div id="shell-feedback" />
-            <Menu position="bottom-end" width={240}>
-              <Menu.Target>
-                <ActionIcon variant="subtle" size={44} aria-label="Who's working and settings">
-                  <Avatar size={32} color="ink" radius="xl">
-                    {profile?.name.slice(0, 1) ?? <IconUserCircle />}
-                  </Avatar>
-                </ActionIcon>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Label>
-                  {profile?.name} · {JOB_LABEL[job]}
-                </Menu.Label>
-                <Menu.Item leftSection={<IconUserCircle size={16} />} onClick={() => choose(null)}>
-                  Switch person
-                </Menu.Item>
-                {job === "ADMIN" ? (
-                  <Menu.Item leftSection={<IconBuilding size={16} />} onClick={() => setCompaniesOpen(true)}>
-                    Switch company…
+    <AppShell data-job={job} header={{ height: SHELL_BAR_HEIGHT }} padding={0}>
+      <AppShell.Header className="shell-topbar no-print" data-scrolled={scrolled || undefined} style={{ height: SHELL_BAR_HEIGHT, left: rail ? 64 : 0, right: 0, width: "auto" }}>
+        <div className="shell-bar-wrap">
+          <div className="shell-bar">
+            <div className="shell-identity">
+              <Link to="/" className="brand-link" aria-label="ProfitIndex, home" viewTransition={viewTransition || undefined}>
+                <span className="brand-mark">
+                  <img src="/icon.svg" width={28} height={28} alt="" />
+                  <Text fw={650} size="lg" style={{ fontWeight: 650 }}>ProfitIndex</Text>
+                </span>
+              </Link>
+              <div id="shell-page-title" aria-hidden="true" />
+            </div>
+            <nav ref={navRef} className="shell-sections pi-nav" aria-label="Sections" hidden={mode !== "top"}>
+              <span className="pi-nav-indicator" style={{ clipPath: clip }} />
+              {sectionLinks("top")}
+            </nav>
+            <div className="shell-tools">
+              <GlobalSearch />
+              <HelpPanel />
+              <div id="shell-feedback" />
+              <Menu position="bottom-end" width={240}>
+                <Menu.Target>
+                  <ActionIcon variant="subtle" size={44} aria-label="Who's working and settings" className={avatarHere ? "shell-avatar-here" : undefined}>
+                    <Avatar size={32} color="ink" radius="xl">
+                      {profile?.name.slice(0, 1) ?? <IconUserCircle />}
+                    </Avatar>
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Label>
+                    {profile?.name} · {JOB_LABEL[job]}
+                  </Menu.Label>
+                  <Menu.Item leftSection={<IconUserCircle size={16} />} onClick={() => choose(null)}>
+                    Switch person
                   </Menu.Item>
-                ) : null}
-                {menu.map((item) => {
-                  const Icon = ICONS[item.key];
-                  return (
-                    <Menu.Item key={item.key} component={Link} to={item.to} leftSection={<Icon size={16} />}>
-                      {item.label}
+                  {job === "ADMIN" ? (
+                    <Menu.Item leftSection={<IconBuilding size={16} />} onClick={() => setCompaniesOpen(true)}>
+                      Switch company…
                     </Menu.Item>
-                  );
-                })}
-                <Menu.Divider />
-                <Menu.Label>Appearance</Menu.Label>
-                {(
-                  [
-                    ["auto", "Match this device", IconSunMoon],
-                    ["light", "Light", IconSun],
-                    ["dark", "Dark", IconMoon],
-                  ] as const
-                ).map(([scheme, label, Icon]) => (
-                  <Menu.Item key={scheme} leftSection={<Icon size={16} />} onClick={() => setColorScheme(scheme)} fw={colorScheme === scheme ? 600 : undefined}>
-                    {label}
-                  </Menu.Item>
-                ))}
-              </Menu.Dropdown>
-            </Menu>
+                  ) : null}
+                  {menu.map((item) => {
+                    const Icon = ICONS[item.key];
+                    return (
+                      <Menu.Item key={item.key} component={Link} to={item.to} leftSection={<Icon size={16} />}>
+                        {item.label}
+                      </Menu.Item>
+                    );
+                  })}
+                  <Menu.Divider />
+                  <Menu.Label>Appearance</Menu.Label>
+                  {(
+                    [
+                      ["auto", "Match this device", IconSunMoon],
+                      ["light", "Light", IconSun],
+                      ["dark", "Dark", IconMoon],
+                    ] as const
+                  ).map(([scheme, label, Icon]) => (
+                    <Menu.Item key={scheme} leftSection={<Icon size={16} />} onClick={() => setColorScheme(scheme)} fw={colorScheme === scheme ? 600 : undefined}>
+                      {label}
+                    </Menu.Item>
+                  ))}
+                </Menu.Dropdown>
+              </Menu>
+            </div>
           </div>
-        </div>
-        <div className="shell-subnav" hidden={!showSub}>
-          <span className="shell-subnav-label">{section?.label}</span>
-          <nav className="shell-pills" aria-label={section ? `${section.label} pages` : "Pages"}>
-            {pages.map((item) => {
-              const count = item.key === "bills" && reviewCount ? reviewCount : undefined;
-              return (
-                <Link key={item.key} to={item.to} className="shell-pill" aria-current={pageTo === item.to ? "page" : undefined} aria-label={count != null ? `${item.label}, ${count} to review` : undefined}>
-                  {item.label}
-                  {count != null ? <span className="shell-count">{count}</span> : null}
-                </Link>
-              );
-            })}
-          </nav>
-          <div id="shell-page-actions" ref={actionsRef} />
         </div>
       </AppShell.Header>
 
@@ -206,10 +242,37 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         {sectionLinks("rail")}
       </nav>
 
-      <AppShell.Main id="main" tabIndex={-1} className="shell-canvas" style={rail ? { paddingLeft: "calc(var(--app-shell-padding) + 64px)" } : undefined}>
-        <Box maw={1440} mx="auto" key={pathname} className="shell-content route-fade">
-          {children}
-        </Box>
+      <AppShell.Main id="main" tabIndex={-1} className="shell-canvas" style={rail ? { paddingLeft: 64 } : undefined}>
+        <div className="shell-column">
+          <div className="pi-title-row">
+            <div id="shell-title-slot" ref={titleRef} />
+            <div id="shell-page-actions" ref={showSub ? actionsRef : undefined} />
+          </div>
+          <div className="pi-folder">
+            {showSub ? (
+              <nav className="pi-folder-tabs" aria-label={section ? `${section.label} pages` : "Pages"}>
+                {pages.map((item, index) => {
+                  const count = item.key === "bills" && reviewCount ? reviewCount : undefined;
+                  return (
+                    <Link
+                      key={item.key}
+                      to={item.to}
+                      className="pi-folder-tab"
+                      data-first={index === 0 ? "" : undefined}
+                      aria-current={pageTo === item.to ? "page" : undefined}
+                      aria-label={count != null ? `${item.label}, ${count} to review` : undefined}
+                      viewTransition={viewTransition || undefined}
+                    >
+                      {item.label}
+                      {count != null ? <span className="pi-folder-count" data-attention="">{count}</span> : null}
+                    </Link>
+                  );
+                })}
+              </nav>
+            ) : null}
+            <section className="pi-folder-sheet route-fade" key={pathname}>{children}</section>
+          </div>
+        </div>
       </AppShell.Main>
 
       <Drawer opened={moreOpen && phone} onClose={() => setMoreOpen(false)} position="bottom" size="min(70dvh, 460px)" title="More sections" closeButtonProps={{ "aria-label": "Close more sections" }} zIndex={1100} radius="lg">
@@ -225,7 +288,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
                 leftSection={<Icon size={20} />}
                 active={item.to === "/" ? pathname === "/" : pathname === item.to || pathname.startsWith(`${item.to}/`)}
                 onClick={() => setMoreOpen(false)}
-                style={{ borderRadius: "var(--radius-control)", minHeight: 48 }}
+                style={{ borderRadius: 12, minHeight: 48 }}
               />
             );
           })}
@@ -237,9 +300,9 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
           const Icon = ICONS[key];
           const currentTab = item.to === "/" ? pathname === "/" : pathname === item.to || pathname.startsWith(`${item.to}/`);
           return (
-            <Link key={key} to={item.to} aria-current={currentTab ? "page" : undefined}>
+            <Link key={key} to={item.to} aria-current={currentTab ? "page" : undefined} viewTransition={viewTransition || undefined}>
               <Icon size={24} stroke={1.75} />
-              {item.label}
+              {phoneTabLabel(key, item.label)}
             </Link>
           );
         })}

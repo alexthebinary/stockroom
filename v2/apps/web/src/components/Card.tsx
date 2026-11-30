@@ -1,22 +1,28 @@
 import { IconArrowDownRight, IconArrowUpRight, IconMinus } from "@tabler/icons-react";
 import { type ReactNode, useId } from "react";
 import { Link } from "react-router-dom";
+import { TweenFigure } from "./ui";
 
-export function Card({ title, subtitle, action, className, children }: {
+export function Card({ title, subtitle, action, icon, tone, className, children }: {
   title?: ReactNode;
   subtitle?: ReactNode;
   action?: ReactNode;
+  icon?: ReactNode;
+  tone?: "ok" | "warn" | "go";
   className?: string;
   children: ReactNode;
 }) {
   const id = useId();
   return (
     <section className={`pi-card${className ? ` ${className}` : ""}`} aria-labelledby={title ? id : undefined}>
-      {title || subtitle || action ? (
+      {title || subtitle || action || icon ? (
         <header className="pi-card-heading">
-          <div>
-            {title ? <h2 id={id}>{title}</h2> : null}
-            {subtitle ? <p>{subtitle}</p> : null}
+          <div className="pi-card-lead">
+            {icon ? <span className="pi-card-icon" data-tone={tone}>{icon}</span> : null}
+            <div className="pi-card-titles">
+              {title ? <h2 id={id}>{title}</h2> : null}
+              {subtitle ? <p>{subtitle}</p> : null}
+            </div>
           </div>
           {action}
         </header>
@@ -41,16 +47,18 @@ function DeltaChip({ current, previous, comparison, lowerIsBetter }: Delta) {
       <span className="pi-delta-figure">
         <Icon size={15} aria-hidden="true" />
         {difference !== 0 && <span className="visually-hidden">{difference > 0 ? "Up " : "Down "}</span>}
-        {amount}
+        {amount}{lowerIsBetter && difference !== 0 ? (difference < 0 ? " lower" : " higher") : ""}
       </span>
       <span>vs {comparison}</span>
     </span>
   );
 }
 
-export function KpiCard({ label, value, delta, sparkline, to, tone }: {
+export function KpiCard({ label, value, figure, delta, sparkline, to, tone }: {
   label: string;
   value: ReactNode;
+  /** Cents. When set, the shown amount eases from the previous figure. */
+  figure?: number;
   delta?: Delta;
   sparkline?: ReactNode;
   to?: string;
@@ -59,7 +67,7 @@ export function KpiCard({ label, value, delta, sparkline, to, tone }: {
   const content = (
     <>
       <span className="pi-kpi-label">{label}</span>{" "}
-      <span className="pi-kpi-value" data-tone={tone}>{value}</span>{" "}
+      <span className="pi-kpi-value" data-tone={tone}>{figure != null ? <TweenFigure cents={figure} /> : value}</span>{" "}
       {delta ? <DeltaChip {...delta} /> : null}
       {sparkline}
     </>
@@ -67,19 +75,21 @@ export function KpiCard({ label, value, delta, sparkline, to, tone }: {
   return to ? <Link to={to} className="pi-card pi-kpi">{content}</Link> : <div className="pi-card pi-kpi">{content}</div>;
 }
 
-export function HeroCard({ label, subtitle, value, delta, sparkline, actions }: {
+export function HeroCard({ label, subtitle, value, figure, delta, sparkline, actions, icon }: {
   label: string;
   subtitle?: string;
   value: ReactNode;
+  figure?: number;
   delta: Delta;
   sparkline?: ReactNode;
   actions?: [ReactNode] | [ReactNode, ReactNode];
+  icon?: ReactNode;
 }) {
   return (
-    <Card title={label} subtitle={subtitle} className="pi-hero">
+    <Card title={label} subtitle={subtitle} className="pi-hero" icon={icon}>
       <div className="pi-hero-figure">
         <div>
-          <div className="pi-hero-value">{value}</div>
+          <div className="pi-hero-value">{figure != null ? <TweenFigure cents={figure} /> : value}</div>
           <DeltaChip {...delta} />
         </div>
         {sparkline}

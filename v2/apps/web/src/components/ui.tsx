@@ -33,7 +33,7 @@ function CountUp({ to }: { to: number }) {
     const started = performance.now();
     let frame = 0;
     const tick = (now: number) => {
-      const t = Math.min(1, (now - started) / 450);
+      const t = Math.min(1, (now - started) / 400);
       setShown(Math.round(to * (1 - (1 - t) ** 3)));
       if (t < 1) frame = requestAnimationFrame(tick);
     };
@@ -41,6 +41,34 @@ function CountUp({ to }: { to: number }) {
     return () => cancelAnimationFrame(frame);
   }, [to]);
   return <>{shown}</>;
+}
+
+/** A money figure that eases to a new amount. The first paint is the real value. */
+export function TweenFigure({ cents }: { cents: number }) {
+  const [shown, setShown] = useState(cents);
+  const from = useRef(cents);
+  useEffect(() => {
+    const start = from.current;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (start === cents || reduced) {
+      from.current = cents;
+      setShown(cents);
+      return;
+    }
+    const started = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - started) / 400);
+      const eased = 1 - (1 - t) ** 3;
+      const next = Math.round(start + (cents - start) * eased);
+      setShown(next);
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else from.current = cents;
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [cents]);
+  return <>{usd(shown)}</>;
 }
 
 /** A measured figure, not a card: label above, value below, one rule. */
@@ -78,7 +106,7 @@ export function PageHeader({ title, subtitle, action, back }: { title: string; s
     return () => observer.disconnect();
   }, [phone]);
   const slot = phone && collapsed ? document.getElementById("shell-page-title") : null;
-  return (
+  const header = (
     <Group className="page-header" justify="space-between" align="flex-start" gap="sm">
       {phone ? <span ref={marker} className="page-title-marker" aria-hidden="true" /> : null}
       {slot ? createPortal(<span className="shell-page-title">{title}</span>, slot) : null}
@@ -94,6 +122,8 @@ export function PageHeader({ title, subtitle, action, back }: { title: string; s
       {docked ? createPortal(action, pageActions.host!) : action}
     </Group>
   );
+  if (!phone && pageActions.titleHost) return createPortal(header, pageActions.titleHost);
+  return header;
 }
 
 export function StatusBadge(props: { status: string; label?: string }) {

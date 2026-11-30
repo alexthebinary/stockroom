@@ -1,9 +1,12 @@
-import { SegmentedControl, Tabs, Text, type TabsPanelProps } from "@mantine/core";
-import { createContext, type PropsWithChildren, useContext, useEffect, useRef, useState } from "react";
+import { Tabs, Text, type TabsPanelProps } from "@mantine/core";
+import { type PropsWithChildren, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usePhone } from "../lib/phone";
 
 type PageTab = { value: string; label: string; count?: number };
+
+/** Page-level folder tabs. Every other label is an in-sheet view switch. */
+const FOLDER_LABELS = new Set(["Settings views"]);
 
 export function usePageTab(tabs: PageTab[], fallback: string, initial?: string) {
   const [params, setParams] = useSearchParams();
@@ -21,8 +24,6 @@ export function usePageTab(tabs: PageTab[], fallback: string, initial?: string) 
   return { value, onChange };
 }
 
-const PhoneTabs = createContext<PageTab[] | null>(null);
-
 function TabLabel({ tab }: { tab: PageTab }) {
   return <>{tab.label}{tab.count !== undefined && <> <Text span inherit c={tab.count === 0 ? "dimmed" : undefined}>{tab.count}</Text></>}</>;
 }
@@ -30,42 +31,36 @@ function TabLabel({ tab }: { tab: PageTab }) {
 export function PageTabs({ tabs, value, onChange, label, keepMounted = false, children }: PropsWithChildren<{
   tabs: PageTab[]; value: string | null; onChange: (value: string) => void; label: string; keepMounted?: boolean;
 }>) {
-  const phone = usePhone();
-  const strip = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const container = strip.current;
-    const active = container?.querySelector("label[data-active]");
-    if (!container || !active) return;
-    const bounds = container.getBoundingClientRect();
-    const segment = active.getBoundingClientRect();
-    if (segment.left < bounds.left) container.scrollLeft += segment.left - bounds.left;
-    if (segment.right > bounds.right) container.scrollLeft += segment.right - bounds.right;
-  }, [phone, value]);
+  const phone = usePhone() === true;
+  const folder = FOLDER_LABELS.has(label) && !phone;
+  const many = phone && tabs.length > 3;
+  const list = tabs.map((tab, index) => (
+    <Tabs.Tab key={tab.value} value={tab.value} className={folder ? "pi-folder-tab" : undefined} data-first={folder && index === 0 ? "" : undefined}>
+      <TabLabel tab={tab} />
+    </Tabs.Tab>
+  ));
   return (
-    <PhoneTabs.Provider value={phone ? tabs : null}>
-      <Tabs value={value} onChange={(tab) => { if (tab) onChange(tab); }} keepMounted={keepMounted}>
-        {phone ? (
-          <div ref={strip} className="page-segments" data-scroll={tabs.length > 4 || undefined}>
-            <SegmentedControl fullWidth aria-label={label} value={value ?? ""} onChange={onChange}
-              data={tabs.map((tab) => ({ value: tab.value, label: <TabLabel tab={tab} /> }))} />
-          </div>
-        ) : (
-          <Tabs.List mb="md" aria-label={label}>
-            {tabs.map((tab) => <Tabs.Tab key={tab.value} value={tab.value}><TabLabel tab={tab} /></Tabs.Tab>)}
-          </Tabs.List>
-        )}
-        {children}
-      </Tabs>
-    </PhoneTabs.Provider>
+    <Tabs value={value} onChange={(tab) => { if (tab) onChange(tab); }} keepMounted={keepMounted} className={folder ? "pi-folder" : undefined}>
+      {many ? (
+        <label>
+          <span className="visually-hidden">{label}</span>
+          <select className="pi-segment-select" aria-label={label} value={value ?? ""} onChange={(event) => onChange(event.target.value)}>
+            {tabs.map((tab) => (
+              <option key={tab.value} value={tab.value}>{tab.label}{tab.count !== undefined ? ` ${tab.count}` : ""}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <Tabs.List className={folder ? "pi-folder-tabs" : many ? "visually-hidden" : "pi-view-switch"} aria-label={label}>
+        {list}
+      </Tabs.List>
+      {folder ? <section className="pi-folder-sheet">{children}</section> : children}
+    </Tabs>
   );
 }
 
 export function PageTabPanel(props: TabsPanelProps) {
-  const phoneTabs = useContext(PhoneTabs);
-  const label = phoneTabs?.find((tab) => tab.value === props.value)?.label;
-  return label
-    ? <Tabs.Panel {...props} role="region" aria-labelledby={undefined} aria-label={label} />
-    : <Tabs.Panel {...props} />;
+  return <Tabs.Panel {...props} />;
 }
 
 export function orderLifecycleTabs(rows: { lifecycle: string }[]) {

@@ -65,8 +65,8 @@ test("invoice aging summary uses KPI cards", () => {
   render(<AgingSummary kind="invoice" groups={[openGroup]} />);
   expect(screen.getByText("Net receivables")).toBeTruthy();
   expect(screen.getByText("Past due").closest(".pi-kpi")?.querySelector(".pi-kpi-value")?.getAttribute("data-tone")).toBe("warn");
-  expect(screen.getByText("Customers")).toBeTruthy();
-  expect(screen.getByText("1")).toBeTruthy();
+  expect(screen.queryByText("Customers")).toBeNull();
+  expect(screen.queryByText("Vendors")).toBeNull();
 });
 
 test("aging list keeps party groups and phone actions for bills", () => {
