@@ -8,57 +8,81 @@ every record a datasheet.
 
 ## Tokens
 
-The page behind the cards uses the sunken `--canvas`. The top bar is `--surface`.
-The phone keeps its bottom tabs.
+The page behind the work is the sunken `--canvas`. One page sheet (`--surface`,
+one border) holds the screen. The top bar is canvas too, and picks up a hairline
+after the page scrolls. The phone keeps its bottom tabs.
 
 | Role | Light | Dark |
 |---|---|---|
-| `--canvas` | #f0f1ec | #0c0d0b |
-| `--surface` | #fafaf7 | #121311 |
+| `--canvas` / `--surface-sunken` | #f0f1ec | #0a0b09 |
+| `--surface` | #fafaf7 | #161714 |
+| `--surface-raised` | #ffffff | #1d1f1a |
 | `--ink` | #111210 | #eeefe9 |
-| `--hero-ink` | #111210 | #111210 |
+| `--hero-ink` | #111210 | #1f2219 |
 | `--signal` | #c6d55a | #c6d55a |
 
-`theme.css` owns the spacing scale (4 / 8 / 12 / 16 / 24 / 32 / 48), type scale
-(12 / 14 / 16 / 20 / 25 / 31 and 44 for the hero), and color tints. Use Funnel
-Sans Variable and tabular numerals. A card uses one 1 px border and the 14 px
-`--radius-card`. Chips and inputs use the 8 px `--radius-control`. Where
-elevation helps, use `--shadow-card` once.
+`theme.css` owns the spacing scale (4 / 8 / 12 / 16 / 24 / 32 / 48) and the
+aliases `--page-x`, `--page-top`, `--title-gap`, `--title-to-folder`,
+`--sheet-pad`, `--group-gap`, `--grid-gap`, `--card-head`, `--toolbar-gap` and
+`--section-gap`. Type scale is 12 / 14 / 16 / 20 / 25 / 31 and 44 for the hero.
+Nothing on a screen is smaller than 12. Card titles are 16 / 1.4 / 600 beside a
+32 px icon circle. Table text is 14. Labels are sentence case. The hero tracks
+at −0.03em. Use Funnel Sans Variable and tabular numerals. The sheet uses the
+14 px `--radius-card`. Chips and inputs use the 8 px `--radius-control`.
 
-Lime signals the active tab, a completed step, the primary action, or data in a
-chart. Use plate and ink for surfaces. Use warning orange for overdue balances
-and other items that need attention. Reserve red for failed, void and error states.
-Mantine palettes run light to dark. Use `lime.4` when a control needs the signal
-as its fill.
+Lime is go, done, money in, and the 2 px top edge of the active folder tab.
+It does not mark "you are here". Section pills, the rail, folder tabs and the
+phone tab bar use ink for the current place. Warning orange is for overdue
+balances and other items that need attention. Reserve red for failed, void and
+error states. Mantine palettes run light to dark. Use `lime.4` when a control
+needs the signal as its fill.
+
+Buttons are 32, 40 and 48 px. The default is 40. The clerk's dock controls
+(56 and 72) and hold-to-confirm stay as they are.
+
+Motion tokens are `--dur-instant` 100 ms, `--dur-quick` 160, `--dur-base` 240,
+`--dur-slow` 320 and `--dur-tween` 400, with `--ease-out`, `--ease-in-out` and
+`--ease-in`. `prefers-reduced-motion` drops travel, scale and number tweens and
+keeps colour, border and opacity.
 
 ## Navigation
 
-From 1100 px the job's sections sit in a top bar: the ProfitIndex mark, the
-section links, a search field (also opened with ⌘K or Ctrl+K), and the avatar
-menu. Admin and accounting see Home, Sales, Purchases, Warehouse and Reports.
-A clerk keeps today's menu on that bar: Home, Receive, Stock count, Stock,
-Sales orders and Purchase orders.
+Three tiers. A section is the top-nav pill group (ink fill, a sliding
+indicator). A page is a folder tab joined to the one page sheet: the active tab
+is the sheet surface, with concave corners, a 2 px lime top edge, 44 px height
+and a 12 px radius. An in-page view (To review / Unpaid / All) is a segmented
+switch in the sheet toolbar. On a phone that switch is a 48 px track, or a
+select when there are more than three views, and it keeps tab, tablist and
+tabpanel roles. Phone route pages do not use the folder shape. The phone tab
+bar shortens "Purchase orders" to "Orders" and keeps the full name everywhere
+else.
 
-The row under the bar lists the current section's pages as pills. The active
-pill is filled with `--signal`. Bills shows how many drafts are waiting, from
-the same bills query the desk already loads. Home and Reports have no second
-row. Reports keeps its own category tabs. Settings, About, Feedback, the
-company switch and who's working live in the avatar menu.
+From 1100 px the job's sections sit in one 64 px bar: the ProfitIndex mark, the
+section pills, a search field (icon until 1280 px, then a 240 px field; also
+opened with ⌘K or Ctrl+K), and the avatar menu. The mark, the pills and the
+page column share one 1440 px measure, including the feedback gutter. Admin and
+accounting see Home, Sales, Purchases, Warehouse and Reports. A clerk keeps a
+flat menu: Home, Receive, Stock count, Stock, Sales orders and Purchase orders.
 
-From 641 px to 1099 px those sections collapse to an icon rail on the left,
-with tooltips and no labels. The page row stays. At 640 px and below (the
-same breakpoint as the phone layouts) the bottom tab bar and More are unchanged.
+Folder tabs for the current section sit under the page title, inside the
+content column. Bills shows how many drafts are waiting, from the same bills
+query the desk already loads. Home and Reports have no folder tabs. Reports
+keeps its category switch inside its card. Settings, About and Feedback live in
+the avatar menu; that menu's current page is an ink ring on the avatar.
 
-The page column is centred and stops at 1440 px. On a phone the page leaves
-room under the last card so the round feedback button, which sits above the
-tab bar, does not cover it. The edge Feedback tab and its element marking stay
-on wider screens.
+From 641 px to 1099 px the sections collapse to an icon rail. The active rail
+item is an ink tile. Folder tabs stay. At 640 px and below, the bottom tab bar
+and More replace both. The page column leaves room at the right and under the
+last row so the round feedback button does not cover a row action.
 
 ## Components
 
-- **Card.** Use one surface per section, with a title, optional subtitle, and
-  an optional action at the right. Keep records together on hairlines inside
-  the section.
+- **Card.** Inside the page sheet a card is a sunken tile: canvas fill, no
+  second border. It takes a title, an optional subtitle, an optional 32 px icon
+  circle (`ok`, `warn`, or `go`) and an optional action at the right. The hero
+  stays an ink slab with its own dark raised colour and border. Home uses the
+  icon on net position, money in vs out, aging, due this week, work waiting,
+  recent activity and the books check.
 - **KpiCard and HeroCard.** Put the measured value below its label and show the
   comparison period in the delta. The net position hero uses a fixed ink
   background, a sparkline, and at most two actions.
@@ -98,11 +122,14 @@ of avatar tiles. Choices and roles are real radios (`Choice`, `Chips`).
 
 ## Motion
 
-150–250 ms state changes on an exponential ease-out. One authored moment per
-flow: the receipt feeding out of the printer (dock), the lime rule drawing
-under a settled figure (bill paid). Tabs fade in over 160 ms. Existing stat
-figures count up once, and buttons dip on press. All of it is off under
-`prefers-reduced-motion`.
+Durations are the tokens above, on `--ease-out` unless a slide wants
+`--ease-in-out`. Route changes use the View Transitions API (a 160 ms fade and
+a 4 px rise) and fall back to the same fade where the API is missing. The
+section indicator slides. A KPI amount eases over 400 ms when its cents change.
+One authored moment per flow stays: the receipt feeding out of the printer
+(dock), the lime rule drawing under a settled figure (bill paid). Buttons dip
+on press. Reduced motion drops the travel and the tween and keeps the colour
+and opacity changes.
 
 ## Process
 
@@ -150,3 +177,4 @@ charts show positive open balances by due date.
 
 - 2026-11-29 card-based redesign. References in `docs/design/refs/`.
 - 2026-11-29 desktop navigation moves to a top bar. The phone tab bar stays.
+- 2026-11-29 polish: one sheet, folder tabs, ink for "you are here", motion tokens.

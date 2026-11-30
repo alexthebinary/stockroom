@@ -17,9 +17,8 @@ export function AgingSummary({ groups, kind }: { groups?: AgingGroup[]; kind: "b
     .reduce((sum, entry) => sum + entry.openCents, 0);
   return (
     <div className="pi-kpis pi-bills-kpis">
-      <KpiCard label={bills ? "We owe" : "Net receivables"} value={usd(total)} />
-      <KpiCard label="Past due" value={usd(late)} tone={late !== undefined && late > 0 ? "warn" : undefined} />
-      <KpiCard label={bills ? "Vendors" : "Customers"} value={groups ? String(groups.length) : "—"} />
+      <KpiCard label={bills ? "We owe" : "Net receivables"} value={usd(total)} figure={total} />
+      <KpiCard label="Past due" value={usd(late)} figure={late} tone={late !== undefined && late > 0 ? "warn" : undefined} />
     </div>
   );
 }
