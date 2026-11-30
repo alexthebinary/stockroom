@@ -1,11 +1,11 @@
-import { ActionIcon, Anchor, Autocomplete, Button, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Autocomplete, Button, FileButton, Group, Input, Modal, NumberInput, Popover, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import type { CSSProperties } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconTrash } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconSearch, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertBanner, Card, KpiCard } from "../../components/Card";
+import { AlertBanner } from "../../components/Card";
 import { useBlurErrors } from "../../components/form";
 import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
@@ -100,15 +100,18 @@ export function Items() {
   const onHandUnits = stockRows.reduce((sum, row) => sum + row.onHand, 0);
   const awaitingBill = stockRows.reduce((sum, row) => sum + row.held, 0);
   const inventoryValue = stockRows.reduce((sum, row) => sum + row.valueCents, 0);
-  const tabLabel = STOCK_TABS.find((entry) => entry.value === tab)?.label ?? "Stock";
+  const filterCount = Number(Boolean(brand)) + Number(Boolean(category));
   const closeProps = { "aria-label": "Close", style: phone ? { minWidth: 44, minHeight: 44 } : undefined };
   return (
     <>
       <title>Stock · ProfitIndex</title>
       <div className="pi-pilot">
       <PullToRefresh onRefresh={refreshList}>
-      <PageHeader title="Stock" action={{
-        inventory: <Group gap="xs">
+      <PageHeader
+        title="Stock"
+        subtitle={valuation.data ? `${plural(onHandUnits, "unit")} on hand · ${usd(inventoryValue)}` : "Catalog, receipts, shipments, adjustments and transfers."}
+        action={{
+        inventory: <Group gap="xs" wrap="wrap">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
           <Button variant="light" onClick={() => setBundleForm("new")}>Create bundle</Button>
           <ItemCsvImport onImported={refreshItems} />
@@ -119,17 +122,11 @@ export function Items() {
         transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} {...formLink("/transfers/new")}>New transfer</Button> : null,
       }[tab]} />
       <Stack gap="md">
-        <div className="pi-kpis">
-          <KpiCard label="On hand" value={valuation.data ? onHandUnits : "—"} />
-          <KpiCard label="Awaiting bill" value={valuation.data ? awaitingBill : "—"} tone={awaitingBill > 0 ? "warn" : undefined} />
-          <KpiCard label="Inventory value" value={valuation.data ? usd(inventoryValue) : "—"} />
-        </div>
         {valuation.data && awaitingBill > 0 ? (
           <AlertBanner action={<Link className="pi-card-link" to="/bills">Review bills</Link>}>
             {plural(awaitingBill, "unit")} {awaitingBill === 1 ? "is" : "are"} awaiting a bill
           </AlertBanner>
         ) : null}
-        <Card className="pi-bills-list" title={tabLabel}>
       <PageTabs tabs={[...STOCK_TABS]} value={tab} label="Stock views" onChange={(v) => setSearchParams((current) => {
         const next = new URLSearchParams(current);
         if (v === "inventory") next.delete("tab");
@@ -138,20 +135,44 @@ export function Items() {
       }, { replace: true })}>
       <PageTabPanel value="inventory" className="tab-fade">
       <Stack gap="md">
-      <Card title="Filters">
-        <Stack gap="xs">
-        <TextInput aria-label="Search stock" placeholder="Search name, SKU, brand or barcode" value={search} onChange={(e) => setSearch(e.currentTarget.value)} size="md" />
+      <Group gap={8} align="center" wrap="wrap" role="toolbar" aria-label="Filter stock">
+        <TextInput
+          aria-label="Search stock"
+          placeholder="Search name, SKU, brand or barcode"
+          leftSection={<IconSearch size={16} aria-hidden="true" />}
+          value={search}
+          onChange={(e) => setSearch(e.currentTarget.value)}
+          style={{ flex: "1 1 220px", maxWidth: 480, minWidth: 0 }}
+        />
+        <Popover position="bottom-start" width={280}>
+          <Popover.Target>
+            <Button variant="default" leftSection={<IconAdjustmentsHorizontal size={16} aria-hidden="true" />}>
+              Filters{filterCount ? ` (${filterCount})` : ""}
+            </Button>
+          </Popover.Target>
+          <Popover.Dropdown style={{ background: "var(--surface)", borderColor: "var(--surface-border)", borderRadius: "var(--radius-card)" }}>
+            <Stack gap="xs">
+              <Select label="Brand" aria-label="Brand" placeholder="All brands" data={facets.data?.brands ?? []} value={brand} onChange={setBrand} clearable searchable />
+              <Select label="Category" aria-label="Category" placeholder="All categories" data={facets.data?.categories ?? []} value={category} onChange={setCategory} clearable searchable />
+              {filterCount > 0 ? (
+                <Button variant="subtle" size="compact-md" onClick={() => { setBrand(null); setCategory(null); }}>
+                  Clear filters
+                </Button>
+              ) : null}
+            </Stack>
+          </Popover.Dropdown>
+        </Popover>
         <SavedViews
           storageKey="stock"
           current={Object.fromEntries([["search", search], ["brand", brand ?? ""], ["category", category ?? ""]].filter(([, v]) => v))}
           apply={(v) => { setSearch(v.search ?? ""); setBrand(v.brand || null); setCategory(v.category || null); }}
         />
-        <Group grow gap="xs">
-          <Select aria-label="Brand" placeholder="All brands" data={facets.data?.brands ?? []} value={brand} onChange={setBrand} clearable searchable />
-          <Select aria-label="Category" placeholder="All categories" data={facets.data?.categories ?? []} value={category} onChange={setCategory} clearable searchable />
-        </Group>
-        </Stack>
-      </Card>
+        {items.data ? (
+          <Text size="sm" c="dimmed" role="status" style={{ marginLeft: "auto", fontVariantNumeric: "tabular-nums" }}>
+            {plural(items.data.length, "item")}
+          </Text>
+        ) : null}
+      </Group>
       {items.error ? <Problem error={items.error} retry={() => items.refetch()} /> : (
       <DataTable
         variant="card"
@@ -180,11 +201,15 @@ export function Items() {
           { key: "name", label: "Item", primary: true, strong: true, render: (i) => <>{i.name}{i.isBundle ? <span className="tag">Bundle</span> : null}</> },
           { key: "sku", label: "SKU", width: 170, mono: true, render: (i) => i.sku },
           { key: "bc", label: "Brand · Category", width: 190, render: (i) => [i.brand, i.category].filter(Boolean).join(" · ") || "—" },
-          { key: "qty", label: "On hand", width: 150, align: "right", strong: true, render: (i) => {
+          { key: "qty", label: "On hand", width: 160, align: "right", strong: true, render: (i) => {
             const v = valuation.data?.rows.find((r) => r.itemId === i.id);
             const count = i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0);
-            return <>{!i.isBundle && v?.held ? <span className="unit warn" title="Counted at the dock, awaiting a bill">{v.held} awaiting bill · </span> : null}{count}{i.isBundle ? <span className="unit"> avail.</span> : null}
+            return <>{count}{i.isBundle ? <span className="unit"> avail.</span> : null}
               {!i.isBundle && v?.transferInTransit ? <span className="unit"> · {v.transferInTransit} in transfer</span> : null}</>;
+          } },
+          { key: "held", label: "Awaiting bill", width: 110, align: "right", render: (i) => {
+            const v = valuation.data?.rows.find((r) => r.itemId === i.id);
+            return !i.isBundle && v?.held ? <span className="warn" title="Counted at the dock, awaiting a bill">{v.held}</span> : "—";
           } },
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
@@ -325,7 +350,6 @@ export function Items() {
         </Stack>
       </PageTabPanel>
       </PageTabs>
-        </Card>
       </Stack>
       </PullToRefresh>
       </div>
@@ -451,14 +475,13 @@ export function NewTransaction({ kind, onChangeKind, onPosted }: {
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void post_(); }}>
     <Stack gap="md">
-      <Card title="Transaction">
+      <section className="pi-card" style={{ background: "var(--canvas)", border: 0 }}>
         <Stack gap="sm">
           {onChangeKind ? <Select label="Transaction type" value={kind} data={TX_CHOICES} disabled={busy}
             allowDeselect={false} onChange={(value) => { if (value) onChangeKind(value as TxKind); }} /> : null}
           <Text size="sm" c="dimmed">{TX_KINDS[kind].entry}. Posting is final; fix a mistake with a reversing adjustment.</Text>
         </Stack>
-      </Card>
-      <Card title="Line">
+      </section>
       <Stack gap="sm">
       <Select
         label="Item" withAsterisk searchable
@@ -525,7 +548,6 @@ export function NewTransaction({ kind, onChangeKind, onPosted }: {
         error={form.show("notes", notesOk ? null : "Type why this adjustment happened, at least 3 characters.")}
       />
       </Stack>
-      </Card>
       {failed ? <SaveAlert title="This was not posted" detail={`${failed} Nothing was saved; fix it and press Post again.`} /> : null}
       <Button type="submit" style={{ minHeight: 44 }} loading={busy}>Post</Button>
     </Stack>
@@ -574,7 +596,6 @@ function BundleForm({ bundle, seed, onSaved }: { bundle: Item | null; seed?: Row
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
     <Stack gap="md">
-      <Card title="Bundle">
       <Stack gap="sm">
       {!bundle ? (
         <TextInput
@@ -623,7 +644,6 @@ function BundleForm({ bundle, seed, onSaved }: { bundle: Item | null; seed?: Row
       </Input.Wrapper>
       <Text size="sm" fw={600}>Can make {canMake}</Text>
       </Stack>
-      </Card>
       {failed ? <SaveAlert title="The bundle was not saved" detail={`${failed} Nothing was saved; fix it and press Save again.`} /> : null}
       <Button type="submit" style={{ minHeight: 44 }} loading={busy}>Save</Button>
     </Stack>
@@ -661,7 +681,6 @@ function ShipBundle({ bundle, onShipped }: { bundle: Item; onShipped: (docNumber
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void ship(); }}>
     <Stack gap="md">
-      <Card title="Shipment">
       <Stack gap="sm">
       <Select
         label="Warehouse" withAsterisk
@@ -684,7 +703,6 @@ function ShipBundle({ bundle, onShipped }: { bundle: Item; onShipped: (docNumber
         error={form.show("reference", referenceOk ? null : "Type a reference of at least 3 characters.")}
       />
       </Stack>
-      </Card>
       {failed ? <SaveAlert title="The shipment was not recorded" detail={`${failed} Nothing was saved; fix it and press Ship again.`} /> : null}
       <Button type="submit" style={{ minHeight: 44 }} loading={busy}>Ship</Button>
     </Stack>
@@ -760,7 +778,6 @@ export function EditItem({ item, facets, onSaved }: { item: Item | null; facets:
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
     <Stack gap="md">
-      <Card title="Item">
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
       <TextInput
         label="SKU" withAsterisk value={form.sku} onChange={(e) => setForm({ ...form, sku: e.currentTarget.value })} maxLength={64}
@@ -796,7 +813,6 @@ export function EditItem({ item, facets, onSaved }: { item: Item | null; facets:
       <NumberInput label="Reorder minimum" value={form.reorderPoint} onChange={(reorderPoint) => setForm({ ...form, reorderPoint })} min={0} allowDecimal={false} allowNegative={false} hideControls inputMode="numeric" />
       <NumberInput label="Reorder quantity" value={form.reorderQty} onChange={(reorderQty) => setForm({ ...form, reorderQty })} min={0} allowDecimal={false} allowNegative={false} hideControls inputMode="numeric" />
       </SimpleGrid>
-      </Card>
       {failed ? <SaveAlert title="The item was not saved" detail={`${failed} Nothing was saved; fix it and press Save again.`} /> : null}
       <Button className="modal-save" type="submit" style={{ minHeight: 44 }} loading={busy}>
         Save
@@ -860,30 +876,30 @@ function ItemCsvImport({ onImported }: { onImported: () => Promise<void> }) {
       <Modal styles={sheetStyles} opened={preview != null} onClose={() => { if (!busy) setPreview(null); }} title="Import items" size="lg" closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy} closeButtonProps={{ "aria-label": "Close", style: { minWidth: 44, minHeight: 44 } }}>
         {preview ? (
           <Stack gap="md">
-            <Card title={preview.filename} subtitle="This import adds new items. Edit existing SKUs individually. Nothing is saved until you confirm.">
-              <Stack gap="sm">
-                <Text size="sm">{count} items to add{bad ? ` · ${bad} rows need fixing` : ""}</Text>
-                {bad > 0 ? <AlertBanner tone="warn" action={null}>Fix the row errors in your CSV, then cancel and upload the corrected file.</AlertBanner> : null}
-                <DataTable
-                  variant="card"
-                  label="Import preview"
-                  rows={preview.rows}
-                  rowKey={(row) => row.row}
-                  empty="No rows in this file."
-                  columns={[
-                    { key: "row", label: "Row", width: 72, render: (row) => row.row },
-                    { key: "sku", label: "SKU", primary: true, mono: true, render: (row) => row.data?.sku ?? "—" },
-                    { key: "name", label: "Name", minWidth: 140, render: (row) => row.data?.name ?? "—" },
-                    { key: "result", label: "Result", render: (row) => row.ok ? <StatusPill status="POSTED" label="Add" /> : <StatusPill status="FAILED" label="Fix" /> },
-                  ]}
-                  phone={(row) => ({
-                    title: row.data?.sku ?? `Row ${row.row}`,
-                    meta: row.ok ? row.data?.name ?? "No name" : row.error ?? "Fix this row",
-                    aside: <StatusPill status={row.ok ? "POSTED" : "FAILED"} label={row.ok ? "Add" : "Fix"} />,
-                  })}
-                />
-              </Stack>
-            </Card>
+            <div>
+              <Text fw={600} size="sm">{preview.filename}</Text>
+              <Text size="sm" c="dimmed">This import adds new items. Edit existing SKUs individually. Nothing is saved until you confirm.</Text>
+            </div>
+            <Text size="sm">{count} items to add{bad ? ` · ${bad} rows need fixing` : ""}</Text>
+            {bad > 0 ? <AlertBanner tone="warn" action={null}>Fix the row errors in your CSV, then cancel and upload the corrected file.</AlertBanner> : null}
+            <DataTable
+              variant="card"
+              label="Import preview"
+              rows={preview.rows}
+              rowKey={(row) => row.row}
+              empty="No rows in this file."
+              columns={[
+                { key: "row", label: "Row", width: 72, render: (row) => row.row },
+                { key: "sku", label: "SKU", primary: true, mono: true, render: (row) => row.data?.sku ?? "—" },
+                { key: "name", label: "Name", minWidth: 140, render: (row) => row.data?.name ?? "—" },
+                { key: "result", label: "Result", render: (row) => row.ok ? <StatusPill status="POSTED" label="Add" /> : <StatusPill status="FAILED" label="Fix" /> },
+              ]}
+              phone={(row) => ({
+                title: row.data?.sku ?? `Row ${row.row}`,
+                meta: row.ok ? row.data?.name ?? "No name" : row.error ?? "Fix this row",
+                aside: <StatusPill status={row.ok ? "POSTED" : "FAILED"} label={row.ok ? "Add" : "Fix"} />,
+              })}
+            />
             <Group justify="flex-end">
               <Button variant="default" style={{ minHeight: 44 }} onClick={() => setPreview(null)} disabled={busy}>Cancel</Button>
               <Button style={{ minHeight: 44 }} onClick={commit} loading={busy} disabled={bad > 0 || count === 0}>Import {count} items</Button>
