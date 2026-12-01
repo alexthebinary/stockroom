@@ -1,0 +1,29 @@
+// Profit.Doctor on Cloudflare: a Worker in front of one container that runs the
+// same image as the Dell (../../Dockerfile). The database is outside Cloudflare
+// (Neon), reached with DATABASE_URL. Deploy by hand:  npx wrangler deploy
+// Secrets (never here):  npx wrangler secret put DATABASE_URL  (and the others in src/index.ts)
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "profit-doctor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "App",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "../../Dockerfile",
+          "build_context": "../.."
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "APP", "class_name": "App" }]
+  },
+  "exports": {
+    "App": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
