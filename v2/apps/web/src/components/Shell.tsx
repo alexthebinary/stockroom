@@ -9,6 +9,7 @@ import {
   IconChartBar,
   IconClipboardList,
   IconFileInvoice,
+  IconHelp,
   IconHome,
   IconMenu2,
   IconMessageReport,
@@ -38,6 +39,7 @@ import {
   phoneMore,
   phoneTabLabel,
   primaryNav,
+  type NavItem,
   type NavKey,
 } from "./nav/model";
 import { PageActionsProvider } from "./nav/pageActions";
@@ -72,6 +74,9 @@ function useReviewCount(job: Job) {
   if (!bills.data) return undefined;
   return bills.data.filter((bill) => bill.status === "DRAFT").length;
 }
+
+const UTILITY = new Set(["reports", "settings", "guide"]);
+type Tab = { key: string; label: string; to: string; groupStart: boolean };
 
 function useNavIndicator(active: boolean, current: string | null, job: Job) {
   const navRef = useRef<HTMLElement>(null);
@@ -118,9 +123,18 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const current = activePrimary(pathname, job);
   const section = sections.find((item) => item.id === current);
   const pages = section?.pages ?? [];
-  const showSub = pages.length > 0;
-  const folderTitled = showSub && phone === false;
-  const pageTo = activePage(pathname, pages);
+  const top = mode === "top";
+  // Wide screens: Reports, Settings and About live in the glass bar; every other page is one continuous row of folder tabs.
+  const utility = sections.filter((item) => UTILITY.has(item.id));
+  const allTabs: Tab[] = sections.flatMap((item): Tab[] => {
+    if (UTILITY.has(item.id)) return [];
+    if (item.pages.length === 0) return [{ key: item.id, label: item.label, to: item.to, groupStart: false }];
+    return item.pages.map((page, index) => ({ key: page.key, label: page.label, to: page.to, groupStart: index === 0 }));
+  });
+  const tabs: Tab[] = top ? allTabs : pages.map((page) => ({ key: page.key, label: page.label, to: page.to, groupStart: false }));
+  const showSub = tabs.length > 0;
+  const pageTo = activePage(pathname, tabs as NavItem[]);
+  const folderTitled = phone === false && (top ? pageTo != null : showSub);
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
@@ -161,78 +175,93 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
     );
   });
 
+  const profileMenu = (
+    <Menu position="bottom-end" width={240}>
+      <Menu.Target>
+        <ActionIcon variant="subtle" size={44} aria-label="Profile menu" className={avatarHere ? "shell-avatar-here" : undefined}>
+          <Avatar size={32} color="ink" radius="xl">
+            {profile?.name.slice(0, 1) ?? <IconUserCircle />}
+          </Avatar>
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>
+          {profile?.name} · {JOB_LABEL[job]}
+        </Menu.Label>
+        <Menu.Item leftSection={<IconHelp size={16} />} onClick={() => window.dispatchEvent(new Event("pi:help"))}>
+        Help
+      </Menu.Item>
+      <Menu.Item leftSection={<IconUserCircle size={16} />} onClick={() => choose(null)}>
+          Switch person
+        </Menu.Item>
+        {job === "ADMIN" ? (
+          <Menu.Item leftSection={<IconBuilding size={16} />} onClick={() => setCompaniesOpen(true)}>
+            Switch company…
+          </Menu.Item>
+        ) : null}
+        {menu.map((item) => {
+          const Icon = ICONS[item.key];
+          return (
+            <Menu.Item key={item.key} component={Link} to={item.to} leftSection={<Icon size={16} />}>
+              {item.label}
+            </Menu.Item>
+          );
+        })}
+        <Menu.Divider />
+        <Menu.Label>Appearance</Menu.Label>
+        {(
+          [
+            ["auto", "Match this device", IconSunMoon],
+            ["light", "Light", IconSun],
+            ["dark", "Dark", IconMoon],
+          ] as const
+        ).map(([scheme, label, Icon]) => (
+          <Menu.Item key={scheme} leftSection={<Icon size={16} />} onClick={() => setColorScheme(scheme)} fw={colorScheme === scheme ? 600 : undefined}>
+            {label}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+
   return (
-    <PageActionsProvider value={{ dock: showSub && !phone, host: showSub && !phone ? actionsHost : null, titleHost: phone ? null : titleHost }}>
+    <PageActionsProvider value={{ dock: folderTitled, host: folderTitled ? actionsHost : null, titleHost: phone ? null : titleHost }}>
     <a href="#main" className="skip-link">Skip to content</a>
     <AppShell data-job={job} header={{ height: SHELL_BAR_HEIGHT }} padding={0}>
       <AppShell.Header className="shell-topbar no-print" data-scrolled={scrolled || undefined}>
         <div className="shell-bar-wrap">
+          {/* One markup for every width (the first render can't know the width). At 1100px and up, CSS turns
+              .shell-glass into the centred glass bar and shows the Reports / Settings / About links. */}
           <div className="shell-bar">
-            <div className="shell-identity">
-              <Link to="/" className="brand-link" aria-label="Profit.Doctor, home" viewTransition={viewTransition || undefined}>
-                <span className="brand-mark">
-                  <BrandLogo height={46} />
-                </span>
-              </Link>
-              <div id="shell-page-title" aria-hidden="true" />
-            </div>
-            <nav ref={navRef} className="shell-sections pi-nav" aria-label="Sections" hidden={navHidden("top")}>
-              <span
-                className="pi-nav-selection"
-                aria-hidden="true"
-                data-shown={box ? "" : undefined}
-                style={box ? { transform: `translateX(${box.x}px)`, width: box.w } : undefined}
-              />
-              {sectionLinks("top")}
-            </nav>
-            <div className="shell-tools">
-              <GlobalSearch />
-              <HelpPanel />
-              <div id="shell-feedback" />
-              <div id="shell-phone-feedback" />
-              <Menu position="bottom-end" width={240}>
-                <Menu.Target>
-                  <ActionIcon variant="subtle" size={44} aria-label="Profile menu" className={avatarHere ? "shell-avatar-here" : undefined}>
-                    <Avatar size={32} color="ink" radius="xl">
-                      {profile?.name.slice(0, 1) ?? <IconUserCircle />}
-                    </Avatar>
-                  </ActionIcon>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Label>
-                    {profile?.name} · {JOB_LABEL[job]}
-                  </Menu.Label>
-                  <Menu.Item leftSection={<IconUserCircle size={16} />} onClick={() => choose(null)}>
-                    Switch person
-                  </Menu.Item>
-                  {job === "ADMIN" ? (
-                    <Menu.Item leftSection={<IconBuilding size={16} />} onClick={() => setCompaniesOpen(true)}>
-                      Switch company…
-                    </Menu.Item>
-                  ) : null}
-                  {menu.map((item) => {
-                    const Icon = ICONS[item.key];
-                    return (
-                      <Menu.Item key={item.key} component={Link} to={item.to} leftSection={<Icon size={16} />}>
-                        {item.label}
-                      </Menu.Item>
-                    );
-                  })}
-                  <Menu.Divider />
-                  <Menu.Label>Appearance</Menu.Label>
-                  {(
-                    [
-                      ["auto", "Match this device", IconSunMoon],
-                      ["light", "Light", IconSun],
-                      ["dark", "Dark", IconMoon],
-                    ] as const
-                  ).map(([scheme, label, Icon]) => (
-                    <Menu.Item key={scheme} leftSection={<Icon size={16} />} onClick={() => setColorScheme(scheme)} fw={colorScheme === scheme ? 600 : undefined}>
-                      {label}
-                    </Menu.Item>
+            <div className="shell-glass">
+              <div className="shell-identity">
+                <Link to="/" className="brand-link" aria-label="Profit.Doctor, home" viewTransition={viewTransition || undefined}>
+                  <span className="brand-mark">
+                    <BrandLogo bare height={17} />
+                  </span>
+                </Link>
+                <div id="shell-page-title" aria-hidden="true" />
+              </div>
+              <div className="shell-tools">
+                <GlobalSearch />
+                <nav ref={navRef} className="shell-sections shell-glass-nav" aria-label="Sections" hidden={navHidden("top")}>
+                  <span
+                    className="shell-glass-lens"
+                    aria-hidden="true"
+                    data-shown={box ? "" : undefined}
+                    style={box ? { transform: `translateX(${box.x}px)`, width: box.w } : undefined}
+                  />
+                  {utility.map((item) => (
+                    <Link key={item.id} to={item.to} className="shell-glass-link" aria-current={item.id === current ? "page" : undefined} viewTransition={viewTransition || undefined}>
+                      {item.label}
+                    </Link>
                   ))}
-                </Menu.Dropdown>
-              </Menu>
+                </nav>
+                <HelpPanel />
+                <div id="shell-feedback" />
+                <div id="shell-phone-feedback" />
+                {profileMenu}
+              </div>
             </div>
           </div>
         </div>
@@ -256,8 +285,8 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
           <div className="pi-folder">
             {showSub ? (
               <div className="pi-folder-head">
-              <nav className="pi-folder-tabs shell-page-nav" aria-label={section ? `${section.label} pages` : "Pages"} hidden={mode === undefined ? undefined : phone}>
-                {pages.map((item, index) => {
+              <nav className="pi-folder-tabs shell-page-nav" aria-label={top ? "Pages" : section ? `${section.label} pages` : "Pages"} hidden={mode === undefined ? undefined : phone}>
+                {tabs.map((item, index) => {
                   const count = item.key === "bills" && reviewCount ? reviewCount : undefined;
                   return (
                     <Link
@@ -265,6 +294,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
                       to={item.to}
                       className="pi-folder-tab"
                       data-first={index === 0 ? "" : undefined}
+                      data-group={item.groupStart && index > 0 ? "" : undefined}
                       aria-current={pageTo === item.to ? "page" : undefined}
                       aria-label={count != null ? `${item.label}, ${count} to review` : undefined}
                       viewTransition={viewTransition || undefined}

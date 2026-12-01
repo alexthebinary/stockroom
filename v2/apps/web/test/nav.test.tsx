@@ -86,7 +86,7 @@ test("admin sections and the active page follow the path", () => {
   expect(activePage("/receipts/4", primaryNav("ADMIN").find((section) => section.id === "warehouse")!.pages)).toBe("/items");
 });
 
-test("wide admin shell shows the top sections, page pills and the review count", async () => {
+test("wide admin shell: glass bar holds Reports, Settings and About; every page is a folder tab", async () => {
   mount(
     <Shell pagePath="/bills">
       <PageHeader title="Bills" action={<button type="button">Freight bill</button>} />
@@ -94,9 +94,13 @@ test("wide admin shell shows the top sections, page pills and the review count",
     1440,
   );
   const sections = screen.getByRole("navigation", { name: "Sections" });
-  expect(within(sections).getByRole("link", { name: "Purchases" }).getAttribute("aria-current")).toBe("page");
+  expect(within(sections).getByRole("link", { name: "Reports" }).getAttribute("aria-current")).toBeNull();
+  expect(within(sections).queryByRole("link", { name: "Purchases" })).toBeNull();
   expect(within(sections).queryByRole("link", { name: "Bills" })).toBeNull();
-  const pages = screen.getByRole("navigation", { name: "Purchases pages" });
+  const pages = screen.getByRole("navigation", { name: "Pages" });
+  expect(within(pages).getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/");
+  expect(within(pages).getByRole("link", { name: "Invoices" }).getAttribute("href")).toBe("/sales/invoices");
+  expect(within(pages).getByRole("link", { name: "Stock count" }).getAttribute("href")).toBe("/stocktake");
   expect(within(pages).getByRole("link", { name: "Purchase orders" }).getAttribute("aria-current")).toBeNull();
   expect((await within(pages).findByRole("link", { name: "Bills, 2 to review" })).getAttribute("aria-current")).toBe("page");
   expect(document.getElementById("shell-page-actions")?.contains(screen.getByRole("button", { name: "Freight bill" }))).toBe(true);
@@ -108,12 +112,14 @@ test("wide admin shell shows the top sections, page pills and the review count",
   expect(screen.queryByRole("menuitem", { name: "About" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Feedback" })).toBeTruthy();
   expect(screen.getByRole("menuitem", { name: "Switch person" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "Help" })).toBeTruthy();
 });
 
-test("home and reports have no section row, and a clerk keeps a flat top menu", () => {
+test("home is the first folder tab, and a clerk gets a flat row of tabs", () => {
   mount(<Shell pagePath="/"><PageHeader title="Home" action={<button type="button">Open</button>} /></Shell>, 1440, "/");
-  expect(screen.queryByRole("navigation", { name: /pages/ })).toBeNull();
-  expect(document.getElementById("shell-page-actions")?.contains(screen.getByRole("button", { name: "Open" }))).toBe(false);
+  const homeTabs = screen.getByRole("navigation", { name: "Pages" });
+  expect(within(homeTabs).getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+  expect(document.getElementById("shell-page-actions")?.contains(screen.getByRole("button", { name: "Open" }))).toBe(true);
   cleanup();
   localStorage.setItem("pi.profile", JSON.stringify({ id: 2, name: "Cal Rivera", job: "CLERK" }));
   setWidth(1440);
@@ -128,9 +134,9 @@ test("home and reports have no section row, and a clerk keeps a flat top menu", 
       </QueryClientProvider>
     </MantineProvider>,
   );
-  const sections = screen.getByRole("navigation", { name: "Sections" });
-  expect(within(sections).getByRole("link", { name: "Receive" }).getAttribute("aria-current")).toBe("page");
-  expect(within(sections).queryByRole("link", { name: "Purchases" })).toBeNull();
+  const tabs = screen.getByRole("navigation", { name: "Pages" });
+  expect(within(tabs).getByRole("link", { name: "Receive" }).getAttribute("aria-current")).toBe("page");
+  expect(within(tabs).queryByRole("link", { name: "Purchases" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Profile menu" }));
   expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull();
 });

@@ -271,87 +271,80 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .shell-identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex: 1 1 0; }
 .brand-mark { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .brand-mark img { border-radius: 7px; }
-/* Top menu as row 1 of a spreadsheet: the logo is cell A1 (BrandLogo, 46px tall), sections are cells B1, C1…
-   The column-header band (13px) and grid lines line up with the logo's own. The active section carries a
-   selection box with a fill handle that slides between cells. */
-.shell-sections.pi-nav {
-  --grid-line: color-mix(in srgb, var(--text-strong) 22%, transparent);
-  --col-head: 13px;
-  /* Same manila as the folders behind the front one; the active cell is the front folder's paper. */
-  --cell-bg: color-mix(in srgb, var(--surface-sunken) 70%, var(--surface-border));
-  --cell-bg-hover: color-mix(in srgb, var(--surface-sunken) 35%, var(--surface));
-  position: relative;
-  display: none;
-  align-items: stretch;
-  flex: none;
-  height: 46px;
-  max-width: min(760px, 100%);
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-inline-end: 1px solid var(--grid-line);
-  border-block-end: 1px solid var(--grid-line);
+/* Wide screens: one centred bar of liquid glass (wordmark, search, Reports, Settings, About, profile) floating
+   over the page, and a frosted lens that slides under the current item. Pages scroll under it. */
+.shell-glass { display: contents; }
+.shell-glass-nav { display: none; }
+@media (min-width: 1100px) {
+.shell-topbar.mantine-AppShell-header, .shell-topbar[data-scrolled] { background: transparent; border-bottom: 0; pointer-events: none; }
+.shell-bar { justify-content: center; }
+.shell-glass .shell-identity, .shell-glass .shell-tools { flex: none; }
+.shell-glass .help-trigger { display: none; }
+.shell-glass-nav:not([hidden]) { display: flex; }
+.shell-glass {
+  --glass-bg: color-mix(in srgb, var(--surface) 62%, transparent);
+  --glass-edge: rgb(255 255 255 / 0.65);
+  --glass-shine: rgb(255 255 255 / 0.85);
+  --glass-shadow: 0 10px 30px -14px rgb(17 18 16 / 0.35), 0 1px 3px rgb(17 18 16 / 0.08);
+  --lens-bg: color-mix(in srgb, var(--surface) 92%, transparent);
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  padding: 0 6px 0 18px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-shine), inset 0 -1px 0 rgb(17 18 16 / 0.04), var(--glass-shadow);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
 }
-.shell-section {
+:root[data-mantine-color-scheme="dark"] .shell-glass {
+  --glass-bg: color-mix(in srgb, var(--surface) 55%, transparent);
+  --glass-edge: rgb(255 255 255 / 0.12);
+  --glass-shine: rgb(255 255 255 / 0.14);
+  --glass-shadow: 0 12px 32px -14px rgb(0 0 0 / 0.8), 0 1px 3px rgb(0 0 0 / 0.4);
+  --lens-bg: rgb(255 255 255 / 0.12);
+}
+.shell-glass .brand-link { display: inline-flex; align-items: center; height: 40px; padding-right: 10px; color: var(--text-strong); }
+.shell-glass-nav { position: relative; align-items: center; gap: 2px; }
+.shell-glass-link {
   position: relative;
-  display: grid;
-  grid-template-rows: var(--col-head) 1fr;
-  min-width: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
-  border-inline-start: 1px solid var(--grid-line);
+  transition: color var(--dur-quick) var(--ease-out);
 }
-.shell-section-col {
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0;
-  color: color-mix(in srgb, var(--text-strong) 55%, transparent);
-  border-block-end: 1px solid var(--grid-line);
-  transition: background-color var(--dur-quick) var(--ease-out), color var(--dur-quick) var(--ease-out);
-}
-.shell-section-cell {
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  background: var(--cell-bg);
-  transition: background-color 120ms var(--ease-out), color var(--dur-quick) var(--ease-out);
-}
-.shell-section:hover .shell-section-cell { background: var(--cell-bg-hover); color: var(--text-strong); }
-.shell-section:focus-visible { outline: none; }
-.shell-section:focus-visible .shell-section-cell { box-shadow: inset 0 0 0 2px var(--focus-ring, var(--ink)); }
-/* Selected column: header shaded like a spreadsheet, cell text full strength. */
-.shell-section[aria-current="page"] .shell-section-col { background: color-mix(in srgb, var(--text-strong) 14%, transparent); color: var(--text-strong); }
-.shell-section[aria-current="page"] .shell-section-cell { color: var(--text-strong); background: var(--surface); box-shadow: inset 0 2px 0 var(--signal); }
-.pi-nav-selection {
+.shell-glass-link:hover, .shell-glass-link[aria-current="page"] { color: var(--text-strong); }
+.shell-glass-link:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.shell-glass-lens {
   position: absolute;
-  top: var(--col-head);
-  bottom: -1px;
+  top: 0;
   left: 0;
+  height: 40px;
   width: 0;
-  border: 2px solid var(--ink);
-  pointer-events: none;
-  z-index: 1;
+  border-radius: 999px;
+  background: var(--lens-bg);
+  box-shadow: inset 0 1px 0 var(--glass-shine), 0 2px 8px -2px rgb(17 18 16 / 0.18);
   opacity: 0;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms var(--ease-out);
+  pointer-events: none;
+  /* slight overshoot, like a drop of glass settling */
+  transition: transform 420ms cubic-bezier(0.34, 1.4, 0.64, 1), width 420ms cubic-bezier(0.34, 1.4, 0.64, 1), opacity 160ms var(--ease-out);
 }
-.pi-nav-selection[data-shown] { opacity: 1; }
-/* Fill handle, bottom-right, as in a spreadsheet selection. */
-.pi-nav-selection::after {
-  content: "";
-  position: absolute;
-  right: -4px;
-  bottom: -4px;
-  width: 6px;
-  height: 6px;
-  background: var(--ink);
-  box-shadow: 0 0 0 1px var(--canvas);
+.shell-glass-lens[data-shown] { opacity: 1; }
 }
+@media (min-width: 1100px) { .shell-glass .mantine-Avatar-root { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25); } }
+/* Folder tabs on wide screens are one continuous row; a small gap separates Sales, Purchases and Warehouse. */
+.pi-folder-tabs .pi-folder-tab + .pi-folder-tab[data-group] { margin-inline-start: 10px; }
 .shell-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 0; min-width: 0; }
 .shell-avatar-here { box-shadow: 0 0 0 2px var(--ink); }
 .pi-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
@@ -369,10 +362,6 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   --tab-behind: color-mix(in srgb, var(--surface-sunken) 70%, var(--surface-border));
   --tab-behind-hover: color-mix(in srgb, var(--surface-sunken) 35%, var(--surface));
   --tab-lift-shadow: 0 -1px 2px rgb(17 18 16 / 0.05), 0 -4px 10px -6px rgb(17 18 16 / 0.12);
-}
-:root[data-mantine-color-scheme="dark"] .shell-sections.pi-nav {
-  --cell-bg: color-mix(in srgb, var(--surface) 55%, var(--surface-sunken));
-  --cell-bg-hover: color-mix(in srgb, var(--surface) 80%, var(--surface-sunken));
 }
 :root[data-mantine-color-scheme="dark"] .pi-folder {
   --tab-behind: color-mix(in srgb, var(--surface) 55%, var(--surface-sunken));
@@ -550,14 +539,8 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   .shell-canvas.mantine-AppShell-main { padding-inline-start: var(--shell-rail-width); }
   .shell-identity { display: none; }
 }
-@media (min-width: 1100px) {
-  .shell-sections.pi-nav { display: flex; }
-}
 @media (min-width: 641px) {
   .tabbar { display: none; }
-}
-@media (pointer: coarse) {
-  .shell-sections.pi-nav { height: calc(var(--col-head) + 44px); }
 }
 @media (max-width: 640px) {
   .shell-page-nav { display: none; }

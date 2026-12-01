@@ -12,10 +12,16 @@ type Turn = HelpMessage & { navigate?: HelpResult["navigate"] };
 const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Purchase orders", bills: "Bills", "sales/orders": "Sales orders", "sales/invoices": "Invoices", "sales/returns": "Returns", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
 
 /** Route context is sent with each question; no company records or page contents are sent. */
-export function HelpPanel() {
+/** Opens from its own button, or from anywhere with `window.dispatchEvent(new Event("pi:help"))`. */
+export function HelpPanel({ trigger = true }: { trigger?: boolean } = {}) {
   const status = useQuery({ queryKey: ["help-status"], queryFn: () => get<{ configured: boolean }>("/help/status"), staleTime: 5 * 60_000 });
   const { pathname } = useLocation();
   const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    const open = () => setOpened(true);
+    window.addEventListener("pi:help", open);
+    return () => window.removeEventListener("pi:help", open);
+  }, []);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,7 +76,7 @@ export function HelpPanel() {
   if (!status.data?.configured) return null;
   return (
     <>
-      <ActionIcon variant="subtle" size={44} aria-label="Open help" onClick={() => setOpened(true)}><IconHelp size={23} /></ActionIcon>
+      {trigger ? <ActionIcon className="help-trigger" variant="subtle" size={44} aria-label="Open help" onClick={() => setOpened(true)}><IconHelp size={23} /></ActionIcon> : null}
       <Drawer opened={opened} onClose={() => setOpened(false)} title="Help" position="right" size="min(100vw, 440px)"
         styles={{ content: { display: "flex", flexDirection: "column", height: "100dvh" }, body: { display: "flex", flex: 1, minHeight: 0, paddingBottom: "max(16px, env(safe-area-inset-bottom))" } }}>
         <Stack style={{ flex: 1, minHeight: 0, minWidth: 0 }} gap="sm">
