@@ -8,6 +8,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
   "observability": { "enabled": true },
+  "routes": [
+    { "pattern": "profit.doctor", "custom_domain": true },
+    { "pattern": "www.profit.doctor", "custom_domain": true }
+  ],
   "containers": [
     {
       "class_name": "App",

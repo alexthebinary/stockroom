@@ -41,8 +41,13 @@ git push --quiet origin "$sha:refs/heads/$branch"
 t1=$(date +%s)
 echo "pushed $short in $((t1 - t_check)) s"
 
-sudo systemctl start --no-block profitindex-autodeploy.service
-echo "deploy started (journalctl -u profitindex-autodeploy -f to watch)"
+# Cloudflare Worker + container since 2026-12-01 (the Dell no longer serves the app).
+[ -d v2/deploy/cloudflare/node_modules ] || (cd v2/deploy/cloudflare && npm ci --no-audit --no-fund >/dev/null)
+(cd v2/deploy/cloudflare \
+  && CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-$(cat ~/.config/cloudflare/claude.token)} \
+     CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-$(cat ~/.config/cloudflare/account.id)} \
+     npx wrangler deploy --var "APP_VERSION:$short")
+echo "deployed to Cloudflare; waiting for the container to report $short"
 
 deadline=$((t1 + ${SHIP_WAIT_S:-600}))
 while :; do
@@ -52,6 +57,6 @@ while :; do
     echo "live $short: check $((t_check - t0)) s, push $((t1 - t_check)) s, deploy $((t2 - t1)) s, total $((t2 - t0)) s"
     exit 0
   fi
-  [ "$(date +%s)" -lt "$deadline" ] || { echo "not live after ${SHIP_WAIT_S:-600} s (live build: ${build:-none}); see journalctl -u profitindex-autodeploy"; exit 1; }
+  [ "$(date +%s)" -lt "$deadline" ] || { echo "not live after ${SHIP_WAIT_S:-600} s (live build: ${build:-none}); see the Containers tab in the Cloudflare dashboard"; exit 1; }
   sleep 3
 done

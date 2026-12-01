@@ -1,5 +1,9 @@
 # ProfitIndex on the Dell, behind Cloudflare
 
+> **Retired 2026-12-01.** profit.doctor now runs on Cloudflare (Worker + container, `../deploy/cloudflare/`) with the database on Neon.
+> Deploy: `sh v2/deploy/ship.sh`. This runbook is kept for running the stack on a machine again.
+
+
 The Dell runs the app and its database. A **Cloudflare Tunnel** gives it an
 HTTPS address with no router port-forwarding and no certificates to manage:
 
