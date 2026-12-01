@@ -277,6 +277,9 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .shell-sections.pi-nav {
   --grid-line: color-mix(in srgb, var(--text-strong) 22%, transparent);
   --col-head: 13px;
+  /* Same manila as the folders behind the front one; the active cell is the front folder's paper. */
+  --cell-bg: color-mix(in srgb, var(--surface-sunken) 70%, var(--surface-border));
+  --cell-bg-hover: color-mix(in srgb, var(--surface-sunken) 35%, var(--surface));
   position: relative;
   display: none;
   align-items: stretch;
@@ -316,14 +319,15 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   display: flex;
   align-items: center;
   padding: 0 16px;
+  background: var(--cell-bg);
   transition: background-color 120ms var(--ease-out), color var(--dur-quick) var(--ease-out);
 }
-.shell-section:hover .shell-section-cell { background: var(--surface-sunken); color: var(--text-strong); }
+.shell-section:hover .shell-section-cell { background: var(--cell-bg-hover); color: var(--text-strong); }
 .shell-section:focus-visible { outline: none; }
 .shell-section:focus-visible .shell-section-cell { box-shadow: inset 0 0 0 2px var(--focus-ring, var(--ink)); }
 /* Selected column: header shaded like a spreadsheet, cell text full strength. */
 .shell-section[aria-current="page"] .shell-section-col { background: color-mix(in srgb, var(--text-strong) 14%, transparent); color: var(--text-strong); }
-.shell-section[aria-current="page"] .shell-section-cell { color: var(--text-strong); background: color-mix(in srgb, var(--text-strong) 4%, transparent); }
+.shell-section[aria-current="page"] .shell-section-cell { color: var(--text-strong); background: var(--surface); box-shadow: inset 0 2px 0 var(--signal); }
 .pi-nav-selection {
   position: absolute;
   top: var(--col-head);
@@ -366,12 +370,22 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   --tab-behind-hover: color-mix(in srgb, var(--surface-sunken) 35%, var(--surface));
   --tab-lift-shadow: 0 -1px 2px rgb(17 18 16 / 0.05), 0 -4px 10px -6px rgb(17 18 16 / 0.12);
 }
+:root[data-mantine-color-scheme="dark"] .shell-sections.pi-nav {
+  --cell-bg: color-mix(in srgb, var(--surface) 55%, var(--surface-sunken));
+  --cell-bg-hover: color-mix(in srgb, var(--surface) 80%, var(--surface-sunken));
+}
 :root[data-mantine-color-scheme="dark"] .pi-folder {
   --tab-behind: color-mix(in srgb, var(--surface) 55%, var(--surface-sunken));
   --tab-behind-hover: color-mix(in srgb, var(--surface) 80%, var(--surface-sunken));
   --tab-lift-shadow: 0 -1px 2px rgb(0 0 0 / 0.35), 0 -4px 10px -6px rgb(0 0 0 / 0.5);
 }
 .pi-folder-scroll { min-width: 0; }
+/* Tab row = page title row: folder tabs on the left, the page action (+ New) at the right end on the tab baseline. */
+.pi-folder-head { display: flex; align-items: flex-end; gap: var(--space-3); min-width: 0; }
+.pi-folder-head > .pi-folder-tabs { flex: 1 1 auto; }
+.pi-folder-head > #shell-page-actions { max-width: 50%; padding: 0 0 6px; }
+/* Less air between the top menu and the folder when the tabs are the title. */
+.shell-column:has(.pi-folder-head .shell-page-nav:not([hidden])) { padding-top: 16px; }
 .pi-folder-tabs {
   display: flex;
   align-items: flex-end;

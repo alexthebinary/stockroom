@@ -119,6 +119,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const section = sections.find((item) => item.id === current);
   const pages = section?.pages ?? [];
   const showSub = pages.length > 0;
+  const folderTitled = showSub && phone === false;
   const pageTo = activePage(pathname, pages);
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
@@ -246,12 +247,15 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
 
       <AppShell.Main id="main" tabIndex={-1} className="shell-canvas">
         <div className="shell-column">
-          <div className="pi-title-row">
+          {/* With folder tabs the tabs are the page title: the H1 stays for screen readers only, and the page action
+              sits at the right end of the tab row. Pages without tabs keep their visible title. */}
+          <div className={folderTitled ? "pi-title-row visually-hidden" : "pi-title-row"}>
             <div id="shell-title-slot" ref={titleRef} />
-            <div id="shell-page-actions" ref={showSub ? actionsRef : undefined} />
+            {folderTitled ? null : <div id="shell-page-actions" ref={showSub ? actionsRef : undefined} />}
           </div>
           <div className="pi-folder">
             {showSub ? (
+              <div className="pi-folder-head">
               <nav className="pi-folder-tabs shell-page-nav" aria-label={section ? `${section.label} pages` : "Pages"} hidden={mode === undefined ? undefined : phone}>
                 {pages.map((item, index) => {
                   const count = item.key === "bills" && reviewCount ? reviewCount : undefined;
@@ -271,6 +275,8 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
                   );
                 })}
               </nav>
+              {folderTitled ? <div id="shell-page-actions" ref={actionsRef} /> : null}
+              </div>
             ) : null}
             <section className="pi-folder-sheet route-fade" key={pathname}>{children}</section>
           </div>
