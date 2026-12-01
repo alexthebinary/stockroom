@@ -32,7 +32,7 @@ Transit units stay in inventory value at the item's company-wide average cost. T
 
 For a single opening stock entry, gain, loss or reclassification, open Stock → Stock adjustments and choose New adjustment at the top of the page.
 
-For a shelf count, open Stock count. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.
+For a shelf count, open Scanner. Choose the warehouse. When the company has only one warehouse, that warehouse is already selected.
 
 The count starts empty. Scan a barcode or search for an item to add a line. Each line shows the SKU, the name, how many are on hand in that warehouse, and the number you counted. Use the minus and plus buttons or type the count. The difference reads short, over, or ok. Scanning or picking the same item again adds to its count.
 

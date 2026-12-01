@@ -12,11 +12,13 @@ export type ListToolbarProps = {
   filters?: ReactNode;
   filterCount?: number;
   savedViews?: ComponentProps<typeof SavedViews>;
+  /** More Views-menu entries under the saved views, such as import and export. */
+  viewsExtra?: ReactNode;
   count?: { shown: number; total?: number; noun: string; plural?: string };
   clear?: () => void;
 };
 
-export function ListToolbar({ label, viewSwitch, search, filters, filterCount = 0, savedViews, count, clear, columns }: ListToolbarProps & { columns?: ReactNode }) {
+export function ListToolbar({ label, viewSwitch, search, filters, filterCount = 0, savedViews, viewsExtra, count, clear, columns }: ListToolbarProps & { columns?: ReactNode }) {
   const filterId = useId();
   const stacked = useMediaQuery("(max-width: 1099px)");
   const [filtersOpen, setFiltersOpen] = useState<boolean>();
@@ -57,6 +59,7 @@ export function ListToolbar({ label, viewSwitch, search, filters, filterCount = 
                 </Menu.Target>
                 <Menu.Dropdown>
                   <SavedViews {...savedViews} />
+                  {viewsExtra ? <><Menu.Divider />{viewsExtra}</> : null}
                 </Menu.Dropdown>
               </Menu>
             ) : null}

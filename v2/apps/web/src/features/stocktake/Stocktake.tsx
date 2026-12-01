@@ -82,7 +82,7 @@ export function Stocktake() {
   return (
     <div className="pi-pilot">
       <PageHeader
-        title="Stock count"
+        title="Scanner"
         subtitle="Count what is on the shelf and correct any difference."
         action={<StatusPill status="OPEN" label={`Step ${visibleStep} of ${visibleSteps}`} />}
       />

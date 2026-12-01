@@ -31,8 +31,8 @@ function media(width: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
 }
 
-test("phone tab bar shortens Purchase orders only", () => {
-  expect(phoneTabLabel("orders", "Purchase orders")).toBe("Orders");
+test("phone tab bar uses the nav labels as they are", () => {
+  expect(phoneTabLabel("orders", "Purchases")).toBe("Purchases");
   expect(phoneTabLabel("bills", "Bills")).toBe("Bills");
 });
 
@@ -68,7 +68,7 @@ test("a card can carry an icon circle", () => {
   expect(document.querySelector(".pi-card-icon")?.querySelector("svg")).toBeTruthy();
 });
 
-test("the phone tab bar says Orders and does not cover the pages nav", () => {
+test("the phone tab bar says Purchases and does not cover the pages nav", () => {
   media(390);
   localStorage.setItem("pi.profile", JSON.stringify({ id: 1, name: "Ada Morgan", job: "ADMIN" }));
   render(
@@ -83,7 +83,7 @@ test("the phone tab bar says Orders and does not cover the pages nav", () => {
     </MantineProvider>,
   );
   const tabs = screen.getByRole("navigation", { name: "Main" });
-  expect(within(tabs).getByRole("link", { name: "Orders" }).getAttribute("aria-current")).toBe("page");
+  expect(within(tabs).getByRole("link", { name: "Purchases" }).getAttribute("aria-current")).toBe("page");
   expect(within(tabs).queryByRole("link", { name: "Purchase orders" })).toBeNull();
   expect(screen.queryByRole("navigation", { name: "Purchases pages" })).toBeNull();
 });

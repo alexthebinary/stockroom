@@ -47,7 +47,7 @@ export function HomePage() {
 
 const CLERK_ACTIONS = [
   { label: "Receive", to: "/receive", icon: IconBarcode },
-  { label: "Stock count", to: "/stocktake", icon: IconClipboardList },
+  { label: "Scanner", to: "/stocktake", icon: IconClipboardList },
   { label: "Print label", to: "/labels", icon: IconPrinter },
   { label: "Returns", to: "/sales/returns", icon: IconArrowBackUp },
 ];

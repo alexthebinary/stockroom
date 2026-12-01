@@ -97,7 +97,8 @@ test("sales orders list puts filters and the table in cards with status pills", 
     }]);
   });
   expect(screen.getByRole("heading", { name: "Find orders" })).toBeTruthy();
-  expect(screen.getAllByRole("heading", { name: "Sales orders" })).toHaveLength(2);
+  expect(screen.getByRole("heading", { level: 1, name: "Sales" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Sales orders" })).toBeTruthy();
   expect(screen.getByRole("status", { name: "1 of 1 order" }).textContent).toBe("1 of 1");
   const pills = Array.from(document.querySelectorAll(".pi-status")).map((node) => node.textContent);
   expect(pills).toEqual(expect.arrayContaining(["Not invoiced", "Unpaid", "Part shipped"]));

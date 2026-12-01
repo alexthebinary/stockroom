@@ -51,7 +51,7 @@ test("the initial shell renders every navigation at the same viewport-independen
 
   expect(phone).toBe(desktop);
   const initial = new DOMParser().parseFromString(phone, "text/html");
-  expect(initial.querySelectorAll("nav.shell-sections, nav.shell-rail, nav.tabbar, nav.shell-page-nav")).toHaveLength(4);
+  expect(initial.querySelectorAll("nav.shell-rail, nav.tabbar, nav.shell-page-nav")).toHaveLength(3);
 });
 
 test("Accounting Home shows the full due total when the overview lists only some bills", async () => {

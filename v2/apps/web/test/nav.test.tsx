@@ -76,7 +76,7 @@ test("admin sections and the active page follow the path", () => {
     expect(activePrimary("/settings/team", job)).toBe("settings");
     expect(activePrimary("/guide", job)).toBe("guide");
   }
-  expect(primaryNav("CLERK").map((section) => section.label)).toEqual(["Home", "Receive", "Stock count", "Stock", "Sales orders", "Purchase orders"]);
+  expect(primaryNav("CLERK").map((section) => section.label)).toEqual(["Home", "Receive", "Scanner", "Stock", "Sales", "Purchases"]);
   expect(primaryNav("CLERK").every((section) => section.pages.length === 0)).toBe(true);
   expect(activePrimary("/bills/8", "ADMIN")).toBe("purchases");
   expect(activePrimary("/reports", "ADMIN")).toBe("reports");
@@ -86,30 +86,28 @@ test("admin sections and the active page follow the path", () => {
   expect(activePage("/receipts/4", primaryNav("ADMIN").find((section) => section.id === "warehouse")!.pages)).toBe("/items");
 });
 
-test("wide admin shell: glass bar holds Reports, Settings and About; every page is a folder tab", async () => {
+test("wide admin shell: every page but About is a folder tab; About is in the profile menu", async () => {
   mount(
     <Shell pagePath="/bills">
       <PageHeader title="Bills" action={<button type="button">Freight bill</button>} />
     </Shell>,
     1440,
   );
-  const sections = screen.getByRole("navigation", { name: "Sections" });
-  expect(within(sections).getByRole("link", { name: "Reports" }).getAttribute("aria-current")).toBeNull();
-  expect(within(sections).queryByRole("link", { name: "Purchases" })).toBeNull();
-  expect(within(sections).queryByRole("link", { name: "Bills" })).toBeNull();
+  expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   const pages = screen.getByRole("navigation", { name: "Pages" });
   expect(within(pages).getByRole("link", { name: "Home" }).getAttribute("href")).toBe("/");
   expect(within(pages).getByRole("link", { name: "Invoices" }).getAttribute("href")).toBe("/sales/invoices");
-  expect(within(pages).getByRole("link", { name: "Stock count" }).getAttribute("href")).toBe("/stocktake");
-  expect(within(pages).getByRole("link", { name: "Purchase orders" }).getAttribute("aria-current")).toBeNull();
+  expect(within(pages).getByRole("link", { name: "Scanner" }).getAttribute("href")).toBe("/stocktake");
+  expect(within(pages).getByRole("link", { name: "Reports" }).getAttribute("href")).toBe("/reports");
+  expect(within(pages).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
+  expect(within(pages).queryByRole("link", { name: "About" })).toBeNull();
+  expect(within(pages).getByRole("link", { name: "Purchases" }).getAttribute("aria-current")).toBeNull();
   expect((await within(pages).findByRole("link", { name: "Bills, 2 to review" })).getAttribute("aria-current")).toBe("page");
   expect(document.getElementById("shell-page-actions")?.contains(screen.getByRole("button", { name: "Freight bill" }))).toBe(true);
   expect(document.querySelector("nav.tabbar")?.hasAttribute("hidden")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Profile menu" }));
-  expect(within(sections).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
-  expect(within(sections).getByRole("link", { name: "About" }).getAttribute("href")).toBe("/guide");
   expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull();
-  expect(screen.queryByRole("menuitem", { name: "About" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "About" }).getAttribute("href")).toBe("/guide");
   expect(screen.getByRole("menuitem", { name: "Feedback" })).toBeTruthy();
   expect(screen.getByRole("menuitem", { name: "Switch person" })).toBeTruthy();
   expect(screen.getByRole("menuitem", { name: "Help" })).toBeTruthy();
@@ -136,7 +134,7 @@ test("home is the first folder tab, and a clerk gets a flat row of tabs", () => 
   );
   const tabs = screen.getByRole("navigation", { name: "Pages" });
   expect(within(tabs).getByRole("link", { name: "Receive" }).getAttribute("aria-current")).toBe("page");
-  expect(within(tabs).queryByRole("link", { name: "Purchases" })).toBeNull();
+  expect(within(tabs).queryByRole("link", { name: "Bills" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Profile menu" }));
   expect(screen.queryByRole("menuitem", { name: "Settings" })).toBeNull();
 });

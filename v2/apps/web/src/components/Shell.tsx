@@ -21,7 +21,7 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useState, type ReactNode } from "react";
 import { Link, NavLink as RouterNavLink } from "react-router-dom";
 import { CompaniesModal } from "../features/settings/Companies";
 import { HelpPanel } from "../features/help/HelpPanel";
@@ -75,30 +75,10 @@ function useReviewCount(job: Job) {
   return bills.data.filter((bill) => bill.status === "DRAFT").length;
 }
 
-const UTILITY = new Set(["reports", "settings", "guide"]);
+/** About lives in the profile menu on wide screens; everything else is a folder tab. */
+const UTILITY = new Set(["guide"]);
 type Tab = { key: string; label: string; to: string; groupStart: boolean };
 
-function useNavIndicator(active: boolean, current: string | null, job: Job) {
-  const navRef = useRef<HTMLElement>(null);
-  const [box, setBox] = useState<{ x: number; w: number } | null>(null);
-  useLayoutEffect(() => {
-    const nav = navRef.current;
-    if (!active || !nav) return;
-    const measure = () => {
-      const cell = nav.querySelector<HTMLElement>('[aria-current="page"]');
-      // offsetLeft is relative to the nav and ignores transforms, so it can't land on the wrong cell.
-      setBox(cell ? { x: cell.offsetLeft - nav.scrollLeft, w: cell.offsetWidth } : null);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(nav);
-    nav.querySelectorAll("a").forEach((link) => observer.observe(link));
-    document.fonts?.ready.then(measure).catch(() => {});
-    return () => observer.disconnect();
-  }, [active, current, job]);
-  return { navRef, box };
-}
 
 export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
   const { profile, choose } = useProfile();
@@ -124,11 +104,10 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const section = sections.find((item) => item.id === current);
   const pages = section?.pages ?? [];
   const top = mode === "top";
-  // Wide screens: Reports, Settings and About live in the glass bar; every other page is one continuous row of folder tabs.
-  const utility = sections.filter((item) => UTILITY.has(item.id));
+  // Wide screens: every page but About is one continuous row of folder tabs under the glass bar.
   const allTabs: Tab[] = sections.flatMap((item): Tab[] => {
     if (UTILITY.has(item.id)) return [];
-    if (item.pages.length === 0) return [{ key: item.id, label: item.label, to: item.to, groupStart: false }];
+    if (item.pages.length === 0) return [{ key: item.id, label: item.label, to: item.to, groupStart: item.id === "reports" }];
     return item.pages.map((page, index) => ({ key: page.key, label: page.label, to: page.to, groupStart: index === 0 }));
   });
   const tabs: Tab[] = top ? allTabs : pages.map((page) => ({ key: page.key, label: page.label, to: page.to, groupStart: false }));
@@ -138,7 +117,6 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
-  const { navRef, box } = useNavIndicator(mode === "top", current, job);
   const avatarHere = menu.some((item) => isActive(pathname, item.to));
 
   useLayoutEffect(() => {
@@ -244,19 +222,6 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
               </div>
               <div className="shell-tools">
                 <GlobalSearch />
-                <nav ref={navRef} className="shell-sections shell-glass-nav" aria-label="Sections" hidden={navHidden("top")}>
-                  <span
-                    className="shell-glass-lens"
-                    aria-hidden="true"
-                    data-shown={box ? "" : undefined}
-                    style={box ? { transform: `translateX(${box.x}px)`, width: box.w } : undefined}
-                  />
-                  {utility.map((item) => (
-                    <Link key={item.id} to={item.to} className="shell-glass-link" aria-current={item.id === current ? "page" : undefined} viewTransition={viewTransition || undefined}>
-                      {item.label}
-                    </Link>
-                  ))}
-                </nav>
                 <HelpPanel />
                 <div id="shell-feedback" />
                 <div id="shell-phone-feedback" />

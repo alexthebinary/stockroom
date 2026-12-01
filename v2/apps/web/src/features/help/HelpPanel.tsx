@@ -9,7 +9,7 @@ import "../feedback/feedback.css";
 import { streamHelp, type HelpMessage, type HelpResult } from "./stream";
 
 type Turn = HelpMessage & { navigate?: HelpResult["navigate"] };
-const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Purchase orders", bills: "Bills", "sales/orders": "Sales orders", "sales/invoices": "Invoices", "sales/returns": "Returns", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
+const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Purchases", bills: "Bills", "sales/orders": "Sales", "sales/invoices": "Invoices", "sales/returns": "Returns", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
 
 /** Route context is sent with each question; no company records or page contents are sent. */
 /** Opens from its own button, or from anywhere with `window.dispatchEvent(new Event("pi:help"))`. */

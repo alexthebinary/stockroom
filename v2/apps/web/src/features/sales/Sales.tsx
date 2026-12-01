@@ -154,8 +154,8 @@ export function SalesOrders() {
   });
   const activeCount = (["customerId", "invoicingStatus", "paymentStatus", "shippingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const orders = useQuery({ queryKey: ["sales-orders", "ALL"], queryFn: () => get<SalesOrder[]>("/sales-orders?lifecycle=ALL") });
-  if (orders.error) return <><PageHeader title="Sales orders" /><Problem error={orders.error} retry={() => void orders.refetch()} /></>;
-  if (!orders.data) return <><PageHeader title="Sales orders" /><Loading /></>;
+  if (orders.error) return <><PageHeader title="Sales" /><Problem error={orders.error} retry={() => void orders.refetch()} /></>;
+  if (!orders.data) return <><PageHeader title="Sales" /><Loading /></>;
   const filtered = filterOrders(orders.data, filters);
   const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const customers = [...new Map(orders.data.flatMap((order) => order.customer ? [[String(order.customer.id), order.customer.name] as const] : [])).entries()]
@@ -164,7 +164,7 @@ export function SalesOrders() {
     <div className="pi-pilot">
     <PullToRefresh onRefresh={orders.refetch}>
       <PageHeader
-        title="Sales orders"
+        title="Sales"
         subtitle="Orders from customers, invoicing and shipping."
         action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
       />
@@ -298,7 +298,7 @@ export function NewSalesOrder() {
     <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <div className="pi-pilot">
       <Stack gap="md" maw={880}>
-        <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title="New sales order" />
+        <PageHeader back={{ to: "/sales/orders", label: "Sales" }} title="New sales order" />
         {loadError ? <Problem error={loadError} retry={() => { void customers.refetch(); void warehouses.refetch(); void items.refetch(); }} /> : null}
         <Card title="Customer and shipping">
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -425,7 +425,7 @@ export function SalesOrderDetail() {
   return (
     <div className="pi-pilot">
     <Stack gap="md">
-      <PageHeader back={{ to: "/sales/orders", label: "Sales orders" }} title={current.number} subtitle={`${current.customer?.name ?? "Customer not set"} · from ${current.warehouse?.name ?? "warehouse"} · by ${current.createdBy}`} action={<Axes order={current} />} />
+      <PageHeader back={{ to: "/sales/orders", label: "Sales" }} title={current.number} subtitle={`${current.customer?.name ?? "Customer not set"} · from ${current.warehouse?.name ?? "warehouse"} · by ${current.createdBy}`} action={<Axes order={current} />} />
       <div className="pi-kpis">
         <KpiCard label="Order total" value={usd(current.totalCents)} figure={current.totalCents} />
       </div>

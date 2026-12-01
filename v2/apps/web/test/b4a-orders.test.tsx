@@ -129,7 +129,7 @@ test("Orders list renders card filter bar, card DataTable, and StatusPills on de
 
   const { unmount } = mount(<Orders />, ["/orders"]);
   await screen.findByText("PO-00001");
-  expect(screen.getByRole("heading", { name: "Purchase orders" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Purchases" })).toBeTruthy();
   expect(screen.getByText("Part received · awaiting bill").className).toContain("pi-status");
   expect(document.querySelector(".data-table-scroll")?.getAttribute("data-variant")).toBe("card");
 

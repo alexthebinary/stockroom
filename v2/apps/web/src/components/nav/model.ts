@@ -20,13 +20,13 @@ export type NavItem = { key: NavKey; label: string; to: string };
 export const NAV: Record<NavKey, NavItem> = {
   home: { key: "home", label: "Home", to: "/" },
   receive: { key: "receive", label: "Receive", to: "/receive" },
-  salesOrders: { key: "salesOrders", label: "Sales orders", to: "/sales/orders" },
+  salesOrders: { key: "salesOrders", label: "Sales", to: "/sales/orders" },
   invoices: { key: "invoices", label: "Invoices", to: "/sales/invoices" },
   salesReturns: { key: "salesReturns", label: "Returns", to: "/sales/returns" },
-  orders: { key: "orders", label: "Purchase orders", to: "/orders" },
+  orders: { key: "orders", label: "Purchases", to: "/orders" },
   bills: { key: "bills", label: "Bills", to: "/bills" },
   items: { key: "items", label: "Stock", to: "/items" },
-  stocktake: { key: "stocktake", label: "Stock count", to: "/stocktake" },
+  stocktake: { key: "stocktake", label: "Scanner", to: "/stocktake" },
   reports: { key: "reports", label: "Reports", to: "/reports" },
   settings: { key: "settings", label: "Settings", to: "/settings" },
   guide: { key: "guide", label: "About", to: "/guide" },
@@ -114,8 +114,9 @@ export function activePage(pathname: string, pages: NavItem[]): string | null {
   return hits[0]?.to ?? null;
 }
 
+/** The profile menu: About and Feedback (wide screens have no other place for About). */
 export function avatarLinks(job: Job): NavItem[] {
-  return RAIL[job].includes("feedback") ? [NAV.feedback] : [];
+  return (["guide", "feedback"] as NavKey[]).filter((key) => RAIL[job].includes(key)).map((key) => NAV[key]);
 }
 
 export function phoneMore(job: Job): NavItem[] {
@@ -136,7 +137,7 @@ export const SHELL_BAR_HEIGHT = 64;
 /** Kept for callers that still read the old second-row height. The folder tabs live in the page column now. */
 export const SHELL_SUB_HEIGHT = 0;
 
-/** Phone tab bar only. "Purchase orders" does not fit a five-item bar. */
-export function phoneTabLabel(key: NavKey, label: string) {
-  return key === "orders" ? "Orders" : label;
+/** Phone tab bar labels: the nav labels all fit now. */
+export function phoneTabLabel(_key: NavKey, label: string) {
+  return label;
 }

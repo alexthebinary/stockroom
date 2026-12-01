@@ -1,9 +1,9 @@
-import { ActionIcon, Anchor, Autocomplete, Button, FileButton, Group, Input, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Autocomplete, Button, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import type { CSSProperties } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconTrash } from "@tabler/icons-react";
+import { IconDownload, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertBanner } from "../../components/Card";
 import { useBlurErrors } from "../../components/form";
@@ -109,12 +109,20 @@ export function Items() {
   const awaitingBill = stockRows.reduce((sum, row) => sum + row.held, 0);
   const inventoryValue = stockRows.reduce((sum, row) => sum + row.valueCents, 0);
   const filterCount = Number(Boolean(brand)) + Number(Boolean(category));
+  const csvInput = useRef<HTMLInputElement>(null);
   const inventoryToolbar = {
     label: "Filter stock",
     search: { label: "Search stock", placeholder: "Search name, SKU, brand or barcode", value: search, onChange: setSearch },
     filterCount,
     count: items.data ? { shown: items.data.length, total: totalItems, noun: "item" } : undefined,
     clear: filterCount || search ? () => { setSearch(""); setBrand(null); setCategory(null); } : undefined,
+    viewsExtra: (
+      <>
+        <Menu.Label>Import items</Menu.Label>
+        <Menu.Item leftSection={<IconUpload size={16} />} onClick={() => csvInput.current?.click()}>Upload CSV</Menu.Item>
+        <Menu.Item leftSection={<IconDownload size={16} />} component="a" href={ITEM_CSV_TEMPLATE} download="items-template.csv">Download template</Menu.Item>
+      </>
+    ),
     savedViews: {
       storageKey: "stock",
       current: Object.fromEntries([["search", search], ["brand", brand ?? ""], ["category", category ?? ""]].filter(([, value]) => value)),
@@ -131,6 +139,7 @@ export function Items() {
   return (
     <>
       <title>Stock · Profit.Doctor</title>
+      <ItemCsvImport onImported={refreshItems} input={csvInput} />
       <div className="pi-pilot">
       <PullToRefresh onRefresh={refreshList}>
       <PageHeader
@@ -140,7 +149,6 @@ export function Items() {
         inventory: <Group gap="xs" wrap="wrap">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
           <Button variant="light" onClick={() => setBundleForm("new")}>Create bundle</Button>
-          <ItemCsvImport onImported={refreshItems} />
         </Group>,
         receipts: <Button component={Link} to="/receive">Receive</Button>,
         shipments: null,
@@ -821,8 +829,10 @@ type ImportRow = { row: number; ok: boolean; error?: string; data?: { sku: strin
 type ImportResult = { commit: boolean; results: ImportRow[] };
 const ITEM_CSV_COLUMNS = "sku,name,weight_kg,length_cm,width_cm,height_cm,brand,category,barcode,pack_qty,tracking,vendor,vendor_sku,cost";
 
-function ItemCsvImport({ onImported }: { onImported: () => Promise<void> }) {
-  const resetFile = useRef<() => void>(null);
+const ITEM_CSV_TEMPLATE = `data:text/csv;charset=utf-8,${encodeURIComponent(`${ITEM_CSV_COLUMNS}\r\n`)}`;
+
+/** The import flow. Its triggers live in the Views menu: a hidden file input, opened through `input`. */
+function ItemCsvImport({ onImported, input }: { onImported: () => Promise<void>; input: RefObject<HTMLInputElement | null> }) {
   const [preview, setPreview] = useState<{ csv: string; filename: string; rows: ImportRow[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const pick = async (file: File | null) => {
@@ -836,7 +846,7 @@ function ItemCsvImport({ onImported }: { onImported: () => Promise<void> }) {
       toastErr(error);
     } finally {
       setBusy(false);
-      resetFile.current?.();
+      if (input.current) input.current.value = "";
     }
   };
   const commit = async () => {
@@ -862,12 +872,7 @@ function ItemCsvImport({ onImported }: { onImported: () => Promise<void> }) {
 
   return (
     <>
-      <FileButton accept=".csv,text/csv" onChange={pick} resetRef={resetFile}>
-        {(props) => <Button {...props} variant="light" loading={busy} disabled={busy}>Upload CSV</Button>}
-      </FileButton>
-      <Anchor size="sm" href={`data:text/csv;charset=utf-8,${encodeURIComponent(`${ITEM_CSV_COLUMNS}\r\n`)}`} download="items-template.csv">
-        Download template
-      </Anchor>
+      <input ref={input} type="file" accept=".csv,text/csv" hidden aria-hidden="true" tabIndex={-1} disabled={busy} onChange={(event) => void pick(event.currentTarget.files?.[0] ?? null)} />
       <Modal styles={sheetStyles} opened={preview != null} onClose={() => { if (!busy) setPreview(null); }} title="Import items" size="lg" closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy} closeButtonProps={{ "aria-label": "Close", style: { minWidth: 44, minHeight: 44 } }}>
         {preview ? (
           <Stack gap="md">

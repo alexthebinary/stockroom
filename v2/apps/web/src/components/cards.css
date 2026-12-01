@@ -345,6 +345,17 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 @media (min-width: 1100px) { .shell-glass .mantine-Avatar-root { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25); } }
 /* Folder tabs on wide screens are one continuous row; a small gap separates Sales, Purchases and Warehouse. */
 .pi-folder-tabs .pi-folder-tab + .pi-folder-tab[data-group] { margin-inline-start: 10px; }
+/* Tabs keep their width and tighten below 1400px. When tabs and actions don't fit on one line, the actions move
+   to a line above, right-aligned (wrap-reverse), so the tabs keep the full width. */
+.pi-folder-tabs .pi-folder-tab { flex: none; }
+@media (max-width: 1399px) {
+  .pi-folder-tabs .pi-folder-tab { padding-inline: 12px; }
+  .pi-folder-tabs .pi-folder-tab + .pi-folder-tab[data-group] { margin-inline-start: 6px; }
+}
+.pi-folder-head { flex-wrap: wrap-reverse; row-gap: 4px; }
+.pi-folder-head > #shell-page-actions { flex: none; margin-left: auto; max-width: 100%; }
+.pi-folder-head > #shell-page-actions .mantine-Group-root { flex-wrap: nowrap; }
+.pi-folder-head > .pi-folder-tabs { flex: 0 1 auto; max-width: 100%; }
 .shell-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 0; min-width: 0; }
 .shell-avatar-here { box-shadow: 0 0 0 2px var(--ink); }
 .pi-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
@@ -371,7 +382,7 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .pi-folder-scroll { min-width: 0; }
 /* Tab row = page title row: folder tabs on the left, the page action (+ New) at the right end on the tab baseline. */
 .pi-folder-head { display: flex; align-items: flex-end; gap: var(--space-3); min-width: 0; }
-.pi-folder-head > .pi-folder-tabs { flex: 1 1 auto; }
+
 .pi-folder-head > #shell-page-actions { max-width: 50%; padding: 0 0 6px; }
 /* Less air between the top menu and the folder when the tabs are the title. */
 .shell-column:has(.pi-folder-head .shell-page-nav:not([hidden])) { padding-top: 16px; }

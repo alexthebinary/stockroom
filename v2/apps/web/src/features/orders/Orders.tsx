@@ -52,8 +52,8 @@ export function Orders() {
   });
   const activeCount = (["vendorId", "billingStatus", "paymentStatus", "receivingStatus", "from", "to"] as const).filter((key) => filters[key]).length;
   const orders = useQuery({ queryKey: ["orders", "ALL"], queryFn: () => get<PurchaseOrder[]>("/purchase-orders?lifecycle=ALL") });
-  if (orders.error) return <div className="pi-pilot"><PageHeader title="Purchase orders" /><Problem error={orders.error} retry={orders.refetch} /></div>;
-  if (!orders.data) return <div className="pi-pilot"><PageHeader title="Purchase orders" /><Loading /></div>;
+  if (orders.error) return <div className="pi-pilot"><PageHeader title="Purchases" /><Problem error={orders.error} retry={orders.refetch} /></div>;
+  if (!orders.data) return <div className="pi-pilot"><PageHeader title="Purchases" /><Loading /></div>;
   const filtered = filterOrders(orders.data, filters);
   const tabs = orderLifecycleTabs(filterOrders(orders.data, { ...filters, lifecycle: "ALL" }));
   const vendors = [...new Map(orders.data.flatMap((po) => po.vendor ? [[String(po.vendor.id), po.vendor.name] as const] : [])).entries()]
@@ -62,7 +62,7 @@ export function Orders() {
     <div className="pi-pilot">
       <PullToRefresh onRefresh={orders.refetch}>
         <PageHeader
-          title="Purchase orders"
+          title="Purchases"
           subtitle="Orders to vendors, deliveries and bills."
           action={
             <Button component={Link} to="/orders/new" leftSection={<IconPlus size={18} aria-hidden="true" />}>
@@ -192,7 +192,7 @@ export function NewOrder() {
     <div className="pi-pilot">
       <form noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Stack gap="md" maw={880}>
-          <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title="New purchase order" subtitle="Choose a vendor, warehouse, and the items to order." />
+          <PageHeader back={{ to: "/orders", label: "Purchases" }} title="New purchase order" subtitle="Choose a vendor, warehouse, and the items to order." />
           {loadError ? <Problem error={loadError} retry={() => { void vendors.refetch(); void warehouses.refetch(); void items.refetch(); }} /> : null}
           <Card title="Vendor and delivery">
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -276,7 +276,7 @@ export function OrderDetail() {
   const totalEstimateCents = p.totalEstimateCents ?? p.lines.reduce((s, l) => s + l.qtyOrdered * l.unitCostCents, 0);
   return (
     <div className="pi-pilot">
-      <PageHeader back={{ to: "/orders", label: "Purchase orders" }} title={p.number} subtitle={p.vendor?.name ?? "Vendor not set"} action={<Axes po={p} />} />
+      <PageHeader back={{ to: "/orders", label: "Purchases" }} title={p.number} subtitle={p.vendor?.name ?? "Vendor not set"} action={<Axes po={p} />} />
       <Stack gap="md">
         <div className="pi-kpis">
           <KpiCard label="Order total" value={usd(totalEstimateCents)} />
