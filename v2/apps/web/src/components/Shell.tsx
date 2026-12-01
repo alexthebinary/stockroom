@@ -75,31 +75,24 @@ function useReviewCount(job: Job) {
 
 function useNavIndicator(active: boolean, current: string | null, job: Job) {
   const navRef = useRef<HTMLElement>(null);
-  const [clip, setClip] = useState("inset(0 100% 0 0 round 999px)");
+  const [box, setBox] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
     const nav = navRef.current;
     if (!active || !nav) return;
     const measure = () => {
-      const current = nav.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!current) {
-        setClip("inset(0 100% 0 0 round 999px)");
-        return;
-      }
-      const bounds = nav.getBoundingClientRect();
-      const item = current.getBoundingClientRect();
-      const pad = 4;
-      const left = Math.max(0, item.left - bounds.left - pad);
-      const right = Math.max(0, bounds.right - item.right - pad);
-      setClip(`inset(0 ${right}px 0 ${left}px round 999px)`);
+      const cell = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      // offsetLeft is relative to the nav and ignores transforms, so it can't land on the wrong cell.
+      setBox(cell ? { x: cell.offsetLeft - nav.scrollLeft, w: cell.offsetWidth } : null);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(nav);
     nav.querySelectorAll("a").forEach((link) => observer.observe(link));
+    document.fonts?.ready.then(measure).catch(() => {});
     return () => observer.disconnect();
   }, [active, current, job]);
-  return { navRef, clip };
+  return { navRef, box };
 }
 
 export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
@@ -130,7 +123,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
-  const { navRef, clip } = useNavIndicator(mode === "top", current, job);
+  const { navRef, box } = useNavIndicator(mode === "top", current, job);
   const avatarHere = menu.some((item) => isActive(pathname, item.to));
 
   useLayoutEffect(() => {
@@ -145,7 +138,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
     };
   }, []);
 
-  const sectionLinks = (kind: "top" | "rail") => sections.map((item) => {
+  const sectionLinks = (kind: "top" | "rail") => sections.map((item, index) => {
     const Icon = ICONS[item.icon];
     const currentPage = item.id === current;
     if (kind === "rail") {
@@ -160,7 +153,9 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
     }
     return (
       <Link key={item.id} to={item.to} className="shell-section" aria-current={currentPage ? "page" : undefined} viewTransition={viewTransition || undefined}>
-        {item.label}
+        {/* The logo is cell A1, so sections are columns B, C, D… of row 1. */}
+        <span className="shell-section-col" aria-hidden="true">{String.fromCharCode(66 + index)}</span>
+        <span className="shell-section-cell">{item.label}</span>
       </Link>
     );
   });
@@ -181,7 +176,12 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
               <div id="shell-page-title" aria-hidden="true" />
             </div>
             <nav ref={navRef} className="shell-sections pi-nav" aria-label="Sections" hidden={navHidden("top")}>
-              <span className="pi-nav-indicator" style={{ clipPath: clip }} />
+              <span
+                className="pi-nav-selection"
+                aria-hidden="true"
+                data-shown={box ? "" : undefined}
+                style={box ? { transform: `translateX(${box.x}px)`, width: box.w } : undefined}
+              />
               {sectionLinks("top")}
             </nav>
             <div className="shell-tools">

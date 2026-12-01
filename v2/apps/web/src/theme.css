@@ -502,7 +502,7 @@ body:has([role="dialog"]) .fb-tab { display: none; }
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-slow: 160ms; --dur-base: 120ms; --dur-tween: 0ms; }
   .route-fade, .tab-fade { animation-name: fade-only; animation-duration: 120ms; }
-  .pi-nav-indicator { transition: none; }
+  .pi-nav-selection { transition: none; }
   ::view-transition-group(*) { animation-duration: 120ms; }
   ::view-transition-old(page), ::view-transition-new(page) { animation-name: fade-only; }
   .mantine-Button-root:active, .mantine-ActionIcon-root:active { transform: none; }
