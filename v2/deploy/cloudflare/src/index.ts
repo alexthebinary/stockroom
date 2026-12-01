@@ -22,6 +22,7 @@ const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", 
 
 export class App extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
+  private ready = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -31,10 +32,10 @@ export class App extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    this.starting ??= this.start().finally(() => {
+    if (!this.ready || !this.ctx.container!.running) this.starting ??= this.start().finally(() => {
       this.starting = undefined;
     });
-    await this.starting;
+    if (this.starting) await this.starting;
 
     const url = new URL(request.url);
     const forwarded = new Request(`http://container${url.pathname}${url.search}`, request);
@@ -46,13 +47,22 @@ export class App extends DurableObject<Env> {
 
   private async start(): Promise<void> {
     const container = this.ctx.container!;
+    const version = this.env.APP_VERSION ?? "dev";
+    if (container.running) {
+      // A deploy leaves the old container running; replace it once per new build.
+      const info = await container.inspect();
+      if (info && (info.image !== container.images.base || info.labels?.version !== version)) {
+        await container.destroy();
+        for (let i = 0; i < 100 && container.running; i++) await scheduler.wait(100);
+      }
+    }
     if (!container.running) {
       const env: Record<string, string> = { PORT: String(PORT) };
       for (const key of PASSED) {
         const value = this.env[key];
         if (value) env[key] = value;
       }
-      container.start({ image: container.images.base, instance: "basic", enableInternet: true, env });
+      container.start({ image: container.images.base, instance: "basic", enableInternet: true, env, labels: { version } });
       this.ctx.waitUntil(container.monitor().catch((error: unknown) => console.error("container exited:", error)));
     }
     await container.setInactivityTimeout(IDLE_MS);
@@ -62,7 +72,10 @@ export class App extends DurableObject<Env> {
       try {
         const response = await port.fetch("http://container/api/health", { signal: AbortSignal.timeout(1000) });
         await response.body?.cancel();
-        if (response.ok) return;
+        if (response.ok) {
+          this.ready = true;
+          return;
+        }
       } catch {
         // not listening yet
       }
