@@ -601,6 +601,17 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .pi-view-switch .mantine-Tabs-tab:hover { background: transparent; color: var(--text-strong); }
 .pi-view-switch .mantine-Tabs-tab[data-active] { background: var(--ink); color: var(--surface); }
 .pi-view-switch .mantine-Tabs-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+/* A long pill row (Reports) is grouped: a hairline and a little air before each group's first pill. */
+.pi-view-switch .mantine-Tabs-tab[data-group] { position: relative; margin-inline-start: 13px; }
+.pi-view-switch .mantine-Tabs-tab[data-group]::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 25%;
+  bottom: 25%;
+  width: 1px;
+  background: var(--surface-border);
+}
 .pi-segment-select {
   display: block;
   width: 100%;

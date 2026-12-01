@@ -48,4 +48,5 @@ COPY --from=web /app/apps/web/dist /app/apps/web/dist
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 EXPOSE 4100
-CMD ["sh", "-c", "npm run migrate -w @pi/api && node apps/api/dist/server.js"]
+# exec: node becomes PID 1, so the stop signal of a Cloudflare rollout reaches it and the old container exits at once.
+CMD ["sh", "-c", "npm run migrate -w @pi/api && exec node apps/api/dist/server.js"]

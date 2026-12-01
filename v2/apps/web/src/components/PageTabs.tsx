@@ -3,10 +3,11 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usePhone } from "../lib/phone";
 
-type PageTab = { value: string; label: string; count?: number };
+/** groupStart: a thin divider before this tab, to group a long pill row (Reports). */
+type PageTab = { value: string; label: string; count?: number; groupStart?: boolean };
 
-/** Page-level folder tabs. Every other label is an in-sheet view switch. */
-const FOLDER_LABELS = new Set(["Settings views"]);
+/** Page-level folder tabs live in the shell now; every in-page tab row is the pill view switch. */
+const FOLDER_LABELS = new Set<string>();
 
 export function usePageTab(tabs: PageTab[], fallback: string, initial?: string) {
   const [params, setParams] = useSearchParams();
@@ -46,7 +47,7 @@ export function PageTabs({ tabs, value, onChange, label, keepMounted = false, ch
   const folder = FOLDER_LABELS.has(label) && !phone;
   const many = phone && tabs.length > 3;
   const list = tabs.map((tab, index) => (
-    <Tabs.Tab key={tab.value} value={tab.value} className={folder ? "pi-folder-tab" : undefined} data-first={folder && index === 0 ? "" : undefined}>
+    <Tabs.Tab key={tab.value} value={tab.value} className={folder ? "pi-folder-tab" : undefined} data-first={folder && index === 0 ? "" : undefined} data-group={tab.groupStart && index > 0 ? "" : undefined}>
       <TabLabel tab={tab} folder={folder} />
     </Tabs.Tab>
   ));

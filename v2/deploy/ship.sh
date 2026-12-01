@@ -46,15 +46,16 @@ echo "pushed $short in $((t1 - t_check)) s"
 (cd v2/deploy/cloudflare \
   && CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-$(cat ~/.config/cloudflare/claude.token)} \
      CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-$(cat ~/.config/cloudflare/account.id)} \
-     npx wrangler deploy --var "APP_VERSION:$short")
-echo "deployed to Cloudflare; waiting for the container to report $short"
+     npx wrangler deploy --containers-rollout=immediate --var "APP_VERSION:$short")
+t_wr=$(date +%s)
+echo "wrangler (build, push, upload) took $((t_wr - t1)) s; waiting for the container to report $short"
 
 deadline=$((t1 + ${SHIP_WAIT_S:-600}))
 while :; do
   build=$(curl -fsS -m 10 "$url" 2>/dev/null | sed -n 's/.*"build":"\([^"]*\)".*/\1/p') || true
   if [ "$build" = "$short" ]; then
     t2=$(date +%s)
-    echo "live $short: check $((t_check - t0)) s, push $((t1 - t_check)) s, deploy $((t2 - t1)) s, total $((t2 - t0)) s"
+    echo "live $short: check $((t_check - t0)) s, push $((t1 - t_check)) s, wrangler $((t_wr - t1)) s, rollout $((t2 - t_wr)) s, total $((t2 - t0)) s"
     exit 0
   fi
   [ "$(date +%s)" -lt "$deadline" ] || { echo "not live after ${SHIP_WAIT_S:-600} s (live build: ${build:-none}); see the Containers tab in the Cloudflare dashboard"; exit 1; }

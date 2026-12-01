@@ -1,5 +1,5 @@
 import { EVENTS, OVERVIEW_PERIODS, type EventType, type OverviewPeriod } from "@pi/domain";
-import { Button, Checkbox, Group, NativeSelect, Select, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Button, Checkbox, Group, Select, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconAlertTriangle, IconCircleCheck, IconDownload } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
@@ -7,7 +7,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
 import { ListToolbar, matchesListSearch as matches } from "../../components/ListToolbar";
-import { PageTabPanel, PageTabs } from "../../components/PageTabs";
+import { PageTabs } from "../../components/PageTabs";
 import { PeriodSelect } from "../../components/PeriodSelect";
 import { Ruled, RuledRow } from "../../components/Ruled";
 import { SegmentBar, type Segment } from "../../components/SegmentBar";
@@ -251,6 +251,10 @@ const REPORT_CATEGORIES: { value: string; label: string; tabs: ReportTab[] }[] =
   { value: "inventory", label: "Inventory", tabs: ["stock", "bundles", "movement"] },
 ];
 
+const REPORT_PILLS = REPORT_CATEGORIES.flatMap((group) =>
+  group.tabs.map((value, index) => ({ value, label: REPORT_TABS[value].label, groupStart: index === 0 })),
+);
+
 export function Reports() {
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
@@ -271,38 +275,19 @@ export function Reports() {
     <div className="pi-pilot">
       <PageHeader title="Reports" subtitle="Accounting, purchasing, and inventory reports." />
       <Stack gap="md">
-        <Card className="pi-bills-list">
-          <PageTabs
-            tabs={REPORT_CATEGORIES}
-            value={category.value}
-            label="Report categories"
-            keepMounted
-            onChange={(value) => {
-              const next = REPORT_CATEGORIES.find((group) => group.value === value);
-              if (next && next !== category) selectReport(next.value, next.tabs[0]!);
-            }}
-          >
-            {REPORT_CATEGORIES.map((group) => (
-              <PageTabPanel key={group.value} value={group.value}>
-                {group === category ? (
-                  <Group align="flex-end" justify="space-between" gap="md" wrap="wrap">
-                    <NativeSelect
-                      label="Report"
-                      value={tab}
-                      onChange={(event) => selectReport(group.value, event.currentTarget.value)}
-                      data={group.tabs.map((value) => ({ value, label: REPORT_TABS[value].label }))}
-                      maw={280}
-                      w="100%"
-                    />
-                    <Text size="sm" c="dimmed" maw={560}>
-                      {REPORT_TABS[tab].description}
-                    </Text>
-                  </Group>
-                ) : null}
-              </PageTabPanel>
-            ))}
-          </PageTabs>
-        </Card>
+        {/* One pill row for every report, grouped Accounting | Purchases | Inventory, like the Stock views. */}
+        <Stack gap="xs">
+            <PageTabs
+              tabs={REPORT_PILLS}
+              value={tab}
+              label="Reports"
+              onChange={(value) => {
+                const group = REPORT_CATEGORIES.find((c) => c.tabs.some((t) => t === value));
+                if (group) selectReport(group.value, value);
+              }}
+            />
+            <Text size="sm" c="dimmed">{REPORT_TABS[tab].description}</Text>
+        </Stack>
         <div key={tab} className="tab-fade">
           <ActiveReport />
         </div>

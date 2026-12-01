@@ -240,7 +240,8 @@ test("Reports use CSS breakpoint containers on first paint and drop Filters card
   expect(container.querySelector(".report-wide")).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Filters" })).toBeNull();
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Report" }), { target: { value: "books" } });
+  // On a phone the long pill row is a native select named after the row.
+  fireEvent.change(screen.getByRole("combobox", { name: "Reports" }), { target: { value: "books" } });
   await waitFor(() => expect(screen.getByText("4 of 4")).toBeTruthy());
   expect(container.querySelectorAll(".pi-card-icon[data-tone='ok']").length).toBe(4);
 });

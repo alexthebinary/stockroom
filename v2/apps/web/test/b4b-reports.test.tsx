@@ -274,17 +274,16 @@ test("BooksCheck renders KPI cards, StatusPills, and AlertBanner when out of bal
   expect(screen.getByRole("status").textContent).toContain("Trial balance is off by $10.00");
 });
 
-test("TrialBalance and Journal switch via Report selector and render KPIs and tables", async () => {
+test("TrialBalance and Journal switch via the report pills and render KPIs and tables", async () => {
   mockReportsFetch();
   mountReports("/reports");
   expect(await screen.findByText("4 of 4")).toBeTruthy();
 
-  const reportSelect = screen.getByRole("combobox", { name: "Report" });
-  fireEvent.change(reportSelect, { target: { value: "tb" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Trial balance" }));
   expect(await screen.findByText("Total debits")).toBeTruthy();
   expect(screen.getByText("Total (posting accounts)")).toBeTruthy();
 
-  fireEvent.change(reportSelect, { target: { value: "journal" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Journal entries" }));
   const journalTable = await screen.findByRole("table", { name: "Journal entries" });
   expect(within(journalTable).getByText("JE-0001")).toBeTruthy();
   expect(within(journalTable).getByText(/Total shown/)).toBeTruthy();
@@ -297,12 +296,12 @@ test("Purchases reports render KPIs, SegmentBars, and StatusPills", async () => 
   expect(screen.getByRole("group", { name: "16 units waiting" })).toBeTruthy();
   expect(screen.getByText("10 days")).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Report" }), { target: { value: "toReceive" } });
+  fireEvent.click(screen.getByRole("tab", { name: "To receive" }));
   expect(await screen.findByText("Units to receive")).toBeTruthy();
   expect(screen.getByRole("group", { name: "Total $500.00" })).toBeTruthy();
   expect(screen.getByText("16 days ago")).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Report" }), { target: { value: "reorder" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Reorder" }));
   expect(await screen.findByText("Items at minimum")).toBeTruthy();
   expect(screen.getByRole("group", { name: "2 items below reorder point" })).toBeTruthy();
   expect(screen.getByText("No vendor")).toBeTruthy();
@@ -315,11 +314,11 @@ test("Inventory reports render KPIs, SegmentBars, AlertBanner, and PeriodSelect 
   expect(screen.getByText(/1 item shows a variance between stock valuation and ledger/)).toBeTruthy();
   expect(screen.getByRole("group", { name: "Total $1,250.00" })).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Report" }), { target: { value: "bundles" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Bundles" }));
   expect(await screen.findByRole("heading", { name: "Bundles" })).toBeTruthy();
   expect(within(screen.getByRole("table", { name: "Bundles" })).getByText("Starter Kit")).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Report" }), { target: { value: "movement" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Inventory movement" }));
   expect(await screen.findByRole("heading", { name: "Inventory movement" })).toBeTruthy();
   expect(screen.getByRole("group", { name: "12 units moved" })).toBeTruthy();
 

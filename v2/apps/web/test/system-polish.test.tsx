@@ -36,7 +36,7 @@ test("phone tab bar uses the nav labels as they are", () => {
   expect(phoneTabLabel("bills", "Bills")).toBe("Bills");
 });
 
-test("view switches keep tab roles and settings uses folder tabs", () => {
+test("view switches keep tab roles, and settings uses the same pill switch", () => {
   media(1440);
   const tabs = [
     { value: "review", label: "To review" },
@@ -59,8 +59,8 @@ test("view switches keep tab roles and settings uses folder tabs", () => {
       </PageTabs>
     </MantineProvider>,
   );
-  expect(document.querySelector(".pi-folder-tabs")).toBeTruthy();
-  expect(document.querySelector(".pi-folder-sheet")).toBeTruthy();
+  expect(screen.getByRole("tablist", { name: "Settings views" }).classList.contains("pi-view-switch")).toBe(true);
+  expect(document.querySelector(".pi-folder-tabs")).toBeNull();
 });
 
 test("a card can carry an icon circle", () => {
