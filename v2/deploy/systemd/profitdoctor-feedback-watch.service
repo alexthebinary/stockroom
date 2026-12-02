@@ -1,0 +1,13 @@
+[Unit]
+Description=Watch ntfy for Profit.Doctor feedback
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Desktop/Projects/web/ProfitDoctor
+ExecStart=%h/.nvm/versions/node/v24.18.0/bin/node v2/deploy/autoapply/watch.mjs
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.18.0/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

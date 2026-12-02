@@ -264,36 +264,53 @@ sudo systemctl daemon-reload
   nobody would guess, and set `NOTIFY_URL=https://ntfy.sh/<that topic>` in
   `.env`. You get new feedback as it arrives, and each deploy or failed deploy.
 
-## Daily auto-apply
+## Feedback watcher
 
-The job applies eligible feedback (open notes whose spec Serhii confirmed) at 06:00 and 18:00 local time, checks each change,
-then ships it through auto-deploy. Install its units for the current user:
+The watcher listens to ntfy for new notes and confirmed specs. It checks immediately
+and every two minutes for 30 minutes after the latest event. The six-hour timer
+catches missed events. Both triggers use the same lock. Each run processes up to
+three eligible items, including answered team questions.
+
+Install the user units from the Cloudflare deployment checkout. Set
+`~/.config/profitdoctor/auto-token` and `~/.config/ntfy/profitdoctor.url` to match
+the Worker settings. Deploys use `~/.config/cloudflare/claude.token` and
+`~/.config/cloudflare/account.id`. Schema changes are tested on a disposable
+PostgreSQL 18 copy taken with the direct URL in
+`~/.config/neon/profitdoctor-direct.url`.
 
 ```bash
-cd /opt/stockroom/v2/deploy
+cd ~/Desktop/Projects/web/ProfitDoctor
 mkdir -p ~/.config/systemd/user
-cp systemd/profitindex-autoapply.service systemd/profitindex-autoapply.timer ~/.config/systemd/user/
+cp v2/deploy/systemd/profitdoctor-{autoapply.service,autoapply.timer,feedback-watch.service} ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now profitindex-autoapply.timer
+systemctl --user enable --now profitdoctor-feedback-watch.service profitdoctor-autoapply.timer
+journalctl --user -fu profitdoctor-feedback-watch.service -u profitdoctor-autoapply.service
 ```
 
-The service uses the Node and repository paths in its unit file; adjust those
-paths if the installation differs. A missed run catches up when the timer next
-starts. Watch runs with `journalctl --user -u profitindex-autoapply`.
+Adjust the checkout and Node paths in the units if needed. On first start, the
+watcher or CLI moves an existing `~/.local/state/profitindex-autoapply/` directory
+to `~/.local/state/profitdoctor-autoapply/` if the new directory is absent.
 
-Four consecutive failed runs trigger a warning. At six, the job writes `*` to
-`~/.local/state/profitindex-autoapply/HALT` and disables its timer. HALT blocks
-auto-apply and deploys; `deploy/.halted` records a blocked deployment. After
-checking the report in the vault logs and fixing the cause, resume with:
+To pause future runs, create `~/.local/state/profitdoctor-autoapply/HALT`.
+Four consecutive failed runs send a warning. Six failures create HALT and
+disable the timer. If a rollback also fails, the job creates HALT. Check the
+journal and `~/Documents/obsidian-vault/vault/logs/profitdoctor-autoapply/`
+before resuming.
+
+Rollback redeploys the previous application tree and keeps additive schema
+changes in place. The migration gate checks that the previous app can serve
+against the upgraded schema.
 
 ```bash
-rm ~/.local/state/profitindex-autoapply/HALT
-systemctl --user enable --now profitindex-autoapply.timer
+rm ~/.local/state/profitdoctor-autoapply/HALT
+systemctl --user enable --now profitdoctor-autoapply.timer
 ```
 
-To preview a run, use `node autoapply/autoapply.mjs --dry-run` from the deploy
-directory. It keeps candidate worktrees for inspection, skips feedback writes
-and shipping, and leaves recovery and the failure streak unchanged.
+Run `node v2/deploy/autoapply/autoapply.mjs --dry-run` to check eligibility and
+test candidates without updating feedback, posting notifications, pushing, or
+deploying. The dry run keeps candidate worktrees for inspection. Run
+`node v2/deploy/autoapply/watch.mjs --once-test` and publish a message titled
+`New test` to its configured topic to check the stream without starting the job.
 
 ## Plainly stated
 

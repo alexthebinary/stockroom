@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.mjs";
+import { initStateDir, loadConfig } from "./config.mjs";
 import { run } from "./run.mjs";
 import { createJournal } from "./journal.mjs";
 import { createFeedback } from "./feedback.mjs";
@@ -54,8 +54,8 @@ export async function main({ cfg, runner = run, fetchImpl = fetch, sleep = (ms) 
     const streak = journal.failureStreak();
     if (streak >= 6) {
       journal.halt("*", "6 failed runs in a row");
-      await runner("systemctl", ["--user", "disable", "--now", "profitindex-autoapply.timer"], { timeoutMs: 30_000 });
-      await notify(cfg, "Auto-apply STOPPED", "Six failed runs in a row: the daily job disabled itself and halted deploys. Check the vault logs, then remove the HALT file and re-enable the timer.", fetchImpl);
+      await runner("systemctl", ["--user", "disable", "--now", "profitdoctor-autoapply.timer"], { timeoutMs: 30_000 });
+      await notify(cfg, "Auto-apply STOPPED", "Six failed runs in a row: the job disabled its timer and halted deploys. Check the vault logs, then remove the HALT file and re-enable the timer.", fetchImpl);
     } else if (streak >= 4) await notify(cfg, "Auto-apply warning", `${streak} failed runs in a row. At 6 it stops itself.`, fetchImpl);
   };
   let ledger, releaseFeedback;
@@ -96,11 +96,12 @@ export async function main({ cfg, runner = run, fetchImpl = fetch, sleep = (ms) 
     else if (!pre.ok) { result.outcome = "FAILED"; result.failed.push({ id: null, reason: pre.reason }); }
     else {
       const list = await live.list();
+      if (!list.ok) result.failed.push({ id: null, reason: "feedback could not be read" });
       const notes = eligible(list.ok ? list.row : [], cfg);
       const accepted = []; let parent = pre.base;
       const opts = { runner, cwd: join(cfg.repo, "v2"), timeoutMs: cfg.timeouts.model };
       const build = async (note, spec, linked) => {
-        const out = await implementNote({ note, spec, runId, parent, base: pre.base, baseImage: pre.baseImage, cfg: { ...cfg, implLane: pre.lane ?? cfg.implLane }, runner, keepWorktree: cfg.dryRun,
+        const out = await implementNote({ note, spec, runId, parent, base: pre.base, cfg: { ...cfg, implLane: pre.lane ?? cfg.implLane }, runner, keepWorktree: cfg.dryRun,
           reviewFn: (args) => review({ ...args, ...opts }) });
         if (out.ok) {
           if (!cfg.dryRun) journal.noteEvent(runId, { id: note.id, revision: note.revision, event: "accepted", sha: out.sha, ...(linked ? { question: label(note.id), linked } : {}) });
@@ -202,18 +203,19 @@ export async function main({ cfg, runner = run, fetchImpl = fetch, sleep = (ms) 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const cfg = loadConfig({ ...process.env, ...(args.includes("--dry-run") ? { AUTO_DRY_RUN: "1" } : {}) });
-  if (cfg.dryRun && !args.includes("--locked") && openAnswers(cfg, () => new Date()).unseeded) {
-    const [answered, notes] = await Promise.all([questionClient(cfg).answered(), createFeedback(cfg).list()]);
-    if (answered.ok && Array.isArray(answered.row) && answered.row.length && notes.ok && !eligible(notes.row, cfg).length) {
-      console.log(seedMessage(answered.row.map((q) => questionId(q.id)), true));
-      console.log("DRY RUN NOTHING: no eligible feedback or new answers");
-      process.exit(0);
-    }
-  }
   if (!args.includes("--locked")) {
-    mkdirSync(cfg.stateDir, { recursive: true });
+    initStateDir(cfg);
     const r = spawnSync("flock", ["-n", "-E", "0", join(cfg.stateDir, "run.lock"), process.execPath, fileURLToPath(import.meta.url), ...args, "--locked"], { stdio: "inherit", env: process.env });
     process.exit(r.status ?? 1);
+  }
+  if (args.includes("--safety-timer")) {
+    let activeUntil;
+    try { activeUntil = JSON.parse(readFileSync(cfg.watchCursor, "utf8")).activeUntil; }
+    catch { /* An absent or unreadable cursor leaves the safety run enabled. */ }
+    if (Number.isFinite(activeUntil) && activeUntil > Date.now()) {
+      console.log("Safety run skipped during the feedback watcher's active window.");
+      process.exit(0);
+    }
   }
   const result = await main({ cfg });
   for (const line of result.answerActivity) console.log(line);

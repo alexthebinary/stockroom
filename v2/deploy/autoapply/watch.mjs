@@ -1,10 +1,8 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.mjs";
+import { initStateDir, loadConfig } from "./config.mjs";
 
 const RUN_INTERVAL_MS = 2 * 60_000;
 const WINDOW_MS = 30 * 60_000;
@@ -113,11 +111,11 @@ function readOptional(path) {
 
 async function main() {
   const onceTest = process.argv.includes("--once-test");
-  const notifyUrl = process.env.NOTIFY_URL ?? readOptional(join(homedir(), ".config/ntfy/profitdoctor.url"));
+  const cfg = loadConfig();
+  const { notifyUrl } = cfg;
   if (!notifyUrl) throw new Error("Set NOTIFY_URL or ~/.config/ntfy/profitdoctor.url.");
-  const cfg = loadConfig({ ...process.env, NOTIFY_URL: notifyUrl });
-  const cursorFile = join(cfg.stateDir, "watch-cursor.json");
-  if (!onceTest) mkdirSync(cfg.stateDir, { recursive: true });
+  const cursorFile = cfg.watchCursor;
+  if (!onceTest) initStateDir(cfg);
   await watch({
     notifyUrl, onceTest,
     readCursor: () => JSON.parse(readOptional(cursorFile) || "{}"),

@@ -17,7 +17,7 @@ const envelope = (result) => ok(JSON.stringify({ type: "result", subtype: "succe
 const spec = { problem: "The brand filter resets", expected: "Remember the brand filter", where: "/items", doneWhen: ["The filter survives a reload"] };
 const note = (id) => ({ id, kind: "IDEA", revision: 2, note: "Remember my brand filter", path: "/items", author: "t", status: "OPEN", autoState: null, specState: "CONFIRMED", autoClaim: null, createdAt: `2026-10-15T00:00:0${id}Z` });
 const answer = (id, extra = {}) => ({ id, text: "Which filter?", context: "On Items", feedbackIds: [], status: "ANSWERED", answer: "The brand filter", answeredBy: "t", answeredAt: "2026-10-16T07:10:00Z", ...extra });
-const DISABLE = "systemctl --user disable --now profitindex-autoapply.timer";
+const DISABLE = "systemctl --user disable --now profitdoctor-autoapply.timer";
 
 function harness(t) {
   const tmp = mkdtempSync(join(tmpdir(), "autoapply-"));
@@ -36,13 +36,12 @@ function harness(t) {
   const cfg = {
     repo, branch: "main", api: "http://app", token: "test-token",
     stateDir: join(tmp, "state"), workDir: join(tmp, "work"),
-    receiptsDir: join(tmp, "receipts"), deployLock: join(tmp, "deploy.lock"),
+    neonDirectUrlFile: join(tmp, "source.url"), deployLock: join(tmp, "deploy.lock"),
+    cloudflareEnv: () => ({ CLOUDFLARE_API_TOKEN: "test-only", CLOUDFLARE_ACCOUNT_ID: "test-only" }),
     haltFile: join(tmp, "state/HALT"), vaultLogDir: join(tmp, "vault-logs"),
     authors: ["t"], maxPerRun: 5, notifyUrl: "http://ntfy", dryRun: false, implLane: "codex",
     timeouts: { model: 5000, codex: 5000, gate: 5000, migration: 5000, deploy: 5000 },
   };
-  mkdirSync(join(cfg.receiptsDir, "backups"), { recursive: true });
-  writeFileSync(join(cfg.receiptsDir, "backups/base.dump"), "fake backup\n");
   const journal = createJournal(cfg.stateDir);
   const rows = () => existsSync(join(cfg.stateDir, "runs.jsonl"))
     ? readFileSync(join(cfg.stateDir, "runs.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
@@ -62,8 +61,7 @@ function harness(t) {
       return json({});
     }
     if (parsed.origin !== cfg.api) throw new Error(`Unexpected fetch: ${method} ${url}`);
-    // Simulate a healthy deployer following the actual local origin, including after push.
-    if (method === "GET" && parsed.pathname === "/api/health") return json({ ok: true, build: state.build ?? originTip().slice(0, 7) });
+    if (method === "GET" && parsed.pathname === "/api/health") return json({ ok: true, build: state.build ?? base.slice(0, 7) });
     if (method === "GET" && parsed.pathname === "/api/books/check") return json({ sound: true });
     if (method === "GET" && parsed.pathname + parsed.search === "/api/feedback?turns=1") return json(state.lists.length ? state.lists.shift() : state.notes);
     if (parsed.pathname === "/api/questions") {
@@ -96,8 +94,13 @@ function harness(t) {
     const key = [cmd, ...args].join(" ");
     state.calls.push(key);
     if (key.includes("statusline_agents")) return ok(JSON.stringify({ primary: { used_percent: state.quota }, secondary: { used_percent: 40 } }));
-    if (key.includes("docker inspect profitindex-app-1")) return ok("sha256:live\n");
-    if (key.includes("docker image inspect")) return ok(`NODE_ENV=production\nAPP_VERSION=${originTip().slice(0, 7)}\n`);
+    if (cmd === "npm") return ok();
+    if (cmd === "npx") {
+      assert.deepEqual(args.slice(0, -1), ["--no-install", "wrangler", "deploy", "--containers-rollout=immediate", "--var"]);
+      state.build = args.at(-1).split(":")[1];
+      assert.equal(state.build, originTip().slice(0, 7), "Wrangler receives the pushed commit");
+      return ok();
+    }
     if (cmd === "claude") {
       if (state.crashOnModel) throw state.crash;
       if (args[1].includes("<answerData>\n")) return envelope(state.answerTriage);
@@ -324,7 +327,7 @@ test("one ships, one fails: SHIPPED reports both and the FAILED outcome carries 
     { id: 1, action: "outcome", body: { runId: result.runId, revision: 2, autoState: "SHIPPED", autoCommit: candidate, status: "DONE" } },
   ]);
   assert.ok(h.state.calls.some((c) => c.startsWith("sh ") && c.includes("/gate.sh")));
-  assert.ok(h.state.calls.some((c) => c.includes("/migration-gate.sh") && c.includes("sha256:live")));
+  assert.ok(h.state.calls.some((c) => c.includes("/migration-gate.sh") && c.includes(h.base) && c.includes(h.cfg.neonDirectUrlFile)));
   const report = h.state.alerts.find((a) => /: SHIPPED$/.test(a.title));
   assert.ok(report, "a SHIPPED report is sent");
   assert.match(report.body, /shipped #1/);
@@ -341,7 +344,7 @@ test("one ships, one fails: SHIPPED reports both and the FAILED outcome carries 
 test("stop rule at 6: failed preflight writes HALT *, disables the timer and alerts", async (t) => {
   const h = harness(t);
   h.seedFailures(5);
-  h.state.build = "0000000";   // a real failure: the live app is not the deploy tip (quota is now a fallback, not a failure)
+  h.state.build = "0000000";   // The live app is not the deploy tip.
   const result = await main(h.args);
   assert.equal(result.outcome, "FAILED");
   assert.match(result.failed[0].reason, /not the deploy tip/);
@@ -351,14 +354,14 @@ test("stop rule at 6: failed preflight writes HALT *, disables the timer and ale
   const alert = h.state.alerts.find((a) => a.title === "Auto-apply STOPPED");
   assert.ok(alert, "the stop alert is sent");
   assert.match(alert.body, /six failed runs/i);
-  assert.match(alert.body, /disabled itself/i);
+  assert.match(alert.body, /disabled its timer/i);
   assert.deepEqual(h.state.posts, []);
 });
 
 test("warning at 4: alerts without HALT or disabling the timer", async (t) => {
   const h = harness(t);
   h.seedFailures(3);
-  h.state.build = "0000000";   // a real failure: the live app is not the deploy tip (quota is now a fallback, not a failure)
+  h.state.build = "0000000";   // The live app is not the deploy tip.
   const result = await main(h.args);
   assert.equal(result.outcome, "FAILED");
   assert.equal(h.journal.failureStreak(), 4);
@@ -501,22 +504,27 @@ test("F9: ship NOTHING after every accepted note is edited leaves the failure st
   assert.equal(h.rows().at(-1).outcome, "NOTHING");
 });
 
-test("GPU busy is a neutral skip, not a failed run", async () => {
-  const { main } = await import("../autoapply.mjs");
-  const { createJournal } = await import("../journal.mjs");
-  const { mkdtempSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
-  const tmp = mkdtempSync(join(tmpdir(), "gpu-busy-"));
-  const cfg = { repo: tmp, branch: "main", api: "http://app", stateDir: join(tmp, "state"), workDir: join(tmp, "work"), deployLock: join(tmp, "lock"), receiptsDir: join(tmp, "rc"), haltFile: join(tmp, "state/HALT"), authors: ["t"], maxPerRun: 3, token: "x", notifyUrl: "", vaultLogDir: join(tmp, "vault"), dryRun: false, implLane: "local", timeouts: { model: 1000, codex: 1000, gate: 1000, migration: 1000, deploy: 1000 } };
-  const runner = async (cmd, args) => {
-    if (cmd === "local-llm") return { code: 0, stdout: "mode: q36-cpu  unit: active\nhealth: ok\n", stderr: "" };
-    if (cmd === "git" && args.includes("rev-parse")) return { code: 0, stdout: "a3f40a8d0000000000000000000000000000000\n", stderr: "" };
-    if (cmd === "docker" && args[0] === "inspect") return { code: 0, stdout: "sha256:live\n", stderr: "" };
-    if (cmd === "docker") return { code: 0, stdout: "APP_VERSION=a3f40a8\n", stderr: "" };
-    return { code: 0, stdout: "", stderr: "" };
-  };
-  const fetchImpl = async (url) => new Response(url.includes("/api/health") ? '{"ok":true,"build":"a3f40a8"}' : "[]");
-  const r = await main({ cfg, runner, fetchImpl, sleep: async () => {} });
-  assert.equal(r.outcome, "NOTHING");
-  assert.equal(createJournal(cfg.stateDir).failureStreak(), 0);
+test("Codex out of quota is a neutral skip, not a failed run", async (t) => {
+  const h = harness(t);
+  h.state.quota = 100;
+  const out = await main(h.args);
+  assert.equal(out.outcome, "NOTHING");
+  assert.match(out.skipped, /5h window/);
+  assert.equal(h.journal.failureStreak(), 0);
+  assert.deepEqual(h.state.posts, []);
 });
 
+test("an unavailable migration gate fails the note before push or deployment", async (t) => {
+  const h = harness(t);
+  h.state.notes = [note(1)];
+  h.state.migrate = true;
+  const runner = (cmd, args, opts) => args[0]?.endsWith("/migration-gate.sh")
+    ? { code: 2, stdout: "migration gate not available: PostgreSQL 18 pg_dump failed", stderr: "" }
+    : h.args.runner(cmd, args, opts);
+  const out = await main({ ...h.args, runner });
+  assert.equal(out.outcome, "FAILED");
+  assert.deepEqual(out.failed, [{ id: 1, reason: "migration gate not available: PostgreSQL 18 pg_dump failed" }]);
+  assert.equal(h.originTip(), h.base);
+  assert.ok(h.state.posts.some((post) => post.action === "outcome" && post.body.autoState === "FAILED"));
+  assert.ok(h.state.calls.every((call) => !call.includes("wrangler deploy")));
+});
