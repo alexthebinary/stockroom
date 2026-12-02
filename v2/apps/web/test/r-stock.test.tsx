@@ -5,7 +5,7 @@ import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ReceiveWizard } from "../src/features/receive/ReceiveWizard";
 import { outbox } from "../src/features/receive/outbox";
@@ -115,6 +115,72 @@ test("Stock (/items) removes filler KPIs and renders a single filter toolbar row
   const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
   expect(headers).toContain("On hand");
   expect(headers).toContain("Awaiting bill");
+});
+
+function QueryProbe() {
+  const [params] = useSearchParams();
+  return <output aria-label="Query">{params.toString()}</output>;
+}
+
+test("warehouse filter shows only when two real warehouses exist and scopes on-hand numbers", async () => {
+  const warehouses = [
+    { id: 1, code: "MAIN", name: "Main", isSample: false },
+    { id: 9, code: "SAMP", name: "Sample shed", isSample: true },
+  ];
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/items/facets")) return Response.json({ brands: ["Acme"], categories: ["Widgets"] });
+    if (url.startsWith("/api/warehouses")) return Response.json(warehouses);
+    if (url.includes("warehouseId=2")) {
+      return Response.json([
+        { id: 2, sku: "SKU-2", name: "Dock Gadget", brand: "Acme", category: "Widgets", trackingMode: "NONE", isBundle: false, priceCents: 800, onHand: 4, held: 1 },
+      ]);
+    }
+    if (url.startsWith("/api/items")) {
+      return Response.json([
+        { id: 1, sku: "SKU-1", name: "Sample Widget", brand: "Acme", category: "Widgets", trackingMode: "NONE", isBundle: false, priceCents: 2500 },
+        { id: 2, sku: "SKU-2", name: "Dock Gadget", brand: "Acme", category: "Widgets", trackingMode: "NONE", isBundle: false, priceCents: 800 },
+      ]);
+    }
+    if (url === "/api/reports/valuation") {
+      return Response.json({
+        rows: [
+          { itemId: 1, onHand: 12, held: 3, valueCents: 12000, averageCents: 1000 },
+          { itemId: 2, onHand: 7, held: 0, valueCents: 7000, averageCents: 1000 },
+        ],
+      });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  mount(<><Items /><QueryProbe /></>, ["/items"]);
+  await waitFor(() => expect(fetch.mock.calls.some((call) => String(call[0]).includes("/api/warehouses"))).toBe(true));
+  await waitFor(() => expect(screen.getByText("Sample Widget")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(await screen.findByRole("combobox", { name: "Brand" })).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Warehouse" })).toBeNull();
+  cleanup();
+
+  warehouses.splice(1, 0, { id: 2, code: "ANNEX", name: "Annex", isSample: false });
+  mount(<><Items /><QueryProbe /></>, ["/items"]);
+  await waitFor(() => expect(screen.getByText("19 units on hand · $190.00")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  const warehouse = await screen.findByRole("combobox", { name: "Warehouse" });
+  fireEvent.click(warehouse);
+  expect(await screen.findByRole("option", { name: "All warehouses" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Main" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Annex" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Sample shed" })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "Annex" }));
+  await waitFor(() => expect(screen.getByLabelText("Query").textContent).toBe("warehouse=2"));
+  await waitFor(() => expect(screen.getByText("4 units on hand")).toBeTruthy());
+  expect(screen.queryByText("Sample Widget")).toBeNull();
+  expect(screen.getByText("Dock Gadget")).toBeTruthy();
+  const table = screen.getByRole("table", { name: "Inventory" });
+  expect(table.textContent).toContain("4");
+  expect(table.textContent).not.toContain("12");
+  expect(fetch.mock.calls.some((call) => String(call[0]).includes("warehouseId=2"))).toBe(true);
 });
 
 test("Stock documents and transfers render 3-tile strips and unboxed tables inside the sheet", async () => {
