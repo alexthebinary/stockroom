@@ -28,11 +28,26 @@ test("--dry-run survives the locked re-exec: no POSTs, no push", async () => {
   assert.ok(existsSync(join(d, "vault")), "the report goes to the vault dir it was given, never the real vault");
 });
 test("a second invocation while one holds the run lock exits 0 without running", async () => {
-  const { d, bin } = sandbox(); const stateDir = join(d, "state", "profitindex-autoapply"); mkdirSync(stateDir, { recursive: true });
+  const { d, bin } = sandbox(); const stateDir = join(d, "state", "profitdoctor-autoapply"); mkdirSync(stateDir, { recursive: true });
   const hold = spawn("flock", [join(stateDir, "run.lock"), "sleep", "5"]);
   await new Promise((r) => setTimeout(r, 300));
-  const r = await start({ ...process.env, PATH: `${bin}:${process.env.PATH}`, PI_STATE_DIR: join(d, "state"), PI_REPO: join(d, "norepo"), PI_VAULT_LOGS: join(d, "vault"), NOTIFY_URL: "" });
+  const r = await start({ ...process.env, PATH: `${bin}:${process.env.PATH}`, PI_STATE_DIR: join(d, "state"), PI_REPO: join(d, "norepo"), PI_VAULT_LOGS: join(d, "vault"), NOTIFY_URL: "", AUTO_TOKEN: "", PI_API: "http://127.0.0.1:1" });
   hold.kill();
   assert.equal(r.code, 0);
   assert.ok(!existsSync(join(stateDir, "runs.jsonl")), "no run was journaled");
+});
+
+test("the safety timer skips a window already scheduled by the watcher", async () => {
+  const { d, bin } = sandbox();
+  const base = join(d, "state");
+  const stateDir = join(base, "profitdoctor-autoapply");
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(stateDir, "watch-cursor.json"), JSON.stringify({ id: "new", activeUntil: Date.now() + 60_000 }));
+  const r = await start({
+    ...process.env, PATH: `${bin}:${process.env.PATH}`, PI_STATE_DIR: base, PI_REPO: join(d, "norepo"),
+    PI_API: "http://127.0.0.1:1", PI_VAULT_LOGS: join(d, "vault"), NOTIFY_URL: "", AUTO_TOKEN: "",
+  }, ["--safety-timer"]);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /skipped during the feedback watcher's active window/);
+  assert.equal(existsSync(join(stateDir, "runs.jsonl")), false);
 });

@@ -1,21 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TESTING = "Every change needs a test, and each of the spec's Done when lines must be checked by a test that would fail without your change. Never delete or weaken existing tests. Web components can be render-tested from v2/apps/api/test using react-dom/server renderToStaticMarkup with a QueryClient (set the query data the component reads).";
 
-function latestDump(cfg) {
-  for (const dir of [join(cfg.receiptsDir, "backups"), join(cfg.repo, "v2/deploy/backups")]) {
-    if (!existsSync(dir)) continue;
-    const files = readdirSync(dir).filter((f) => f.endsWith(".dump")).map((f) => join(dir, f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-    if (files[0]) return files[0];
-  }
-  return null;
-}
-
 /** One note: fresh worktree at `parent`, the lane implements, every gate passes, one commit. */
-export async function implementNote({ note, spec, runId, parent, base, baseImage, cfg, runner, reviewFn, keepWorktree = false }) {
+export async function implementNote({ note, spec, runId, parent, base, cfg, runner, reviewFn, keepWorktree = false }) {
   const wt = join(cfg.workDir, runId, `note-${note.id}`);
   const g = (cwd, ...args) => runner("git", ["-C", cwd, ...args], { timeoutMs: 120_000 });
   mkdirSync(dirname(wt), { recursive: true });
@@ -23,7 +14,7 @@ export async function implementNote({ note, spec, runId, parent, base, baseImage
   if (added.code !== 0) return { ok: false, reason: `worktree: ${added.stderr.trim().slice(0, 200)}` };
   let promptDir;
   try {
-    promptDir = mkdtempSync(join(tmpdir(), `profitindex-autoapply-${runId}-`));
+    promptDir = mkdtempSync(join(tmpdir(), `profitdoctor-autoapply-${runId}-`));
     const promptFile = join(promptDir, `note-${note.id}.md`);
     const request = [
       "IMPLEMENT (bounded), in THIS worktree only. No git writes.",
@@ -34,18 +25,6 @@ export async function implementNote({ note, spec, runId, parent, base, baseImage
       "Rules: add or extend a test that fails without the change (API: v2/apps/api/test/*.test.ts); no unrelated changes; a database change needs a new ADDITIVE Prisma migration the currently deployed app can still run on (never drop or rename a column or table); never weaken existing tests.",
       TESTING,
     ].join("\n");
-    // Returns null when the lane edited the worktree, else the reason it did not.
-    const runLocal = async () => {
-      // Operator 2026-10-16: unattended implementation uses the local model;
-      // Codex 0.162 requires wire_api=responses for this provider.
-      const local = await runner("codex", ["exec", "--skip-git-repo-check", "-C", wt, "-s", "workspace-write", "-c", "mcp_servers.claude.enabled=false", "-c", "model_provider=localllm", "-c", 'model_providers.localllm={name="local-llm",base_url="http://127.0.0.1:8080/v1",wire_api="responses",stream_idle_timeout_ms=900000}', "-c", "model_context_window=32768", "-c", "model_auto_compact_token_limit=24000", "-m", "local", "-"], { timeoutMs: cfg.timeouts.codex, input: prompt });
-      // Keep the whole transcript: the last line is often just a token count (dry run 3, 2026-10-16).
-      const log = join(dirname(wt), `note-${note.id}.local-${Date.now()}.log`);
-      writeFileSync(log, `exit ${local.code} timedOut ${local.timedOut}\n--- stdout\n${local.stdout}\n--- stderr\n${local.stderr}\n`);
-      const lines = (local.stdout + "\n" + local.stderr).trim().split("\n");
-      const why = lines.filter((l) => /error|failed|exceed|context/i.test(l)).pop() ?? lines.pop();
-      return local.code !== 0 || local.timedOut ? `local model: ${local.timedOut ? "timed out" : why} (log ${log})` : null;
-    };
     // Headless Claude on the plan login: no operator hooks (the recall hook would send the note to an outside
     // reranker), no MCP, no shell. It edits files only; gate.sh runs the tests and its output feeds the retry.
     const runClaude = async () => {
@@ -67,15 +46,7 @@ export async function implementNote({ note, spec, runId, parent, base, baseImage
       const codex = await runner("dispatch", ["codex", `--cd=${wt}`, "--kind=implement", "--write", promptFile], { timeoutMs: cfg.timeouts.codex });
       return codex.code !== 0 || !/status:\s+answered/.test(codex.stdout) ? `codex: ${codex.timedOut ? "timed out" : (codex.stdout + codex.stderr).trim().split("\n").pop()}` : null;
     };
-    // Claude first, the local model when Claude is unavailable (a lane error, never a gate failure).
-    const runLane = async () => {
-      if (cfg.implLane === "local") return runLocal();
-      if (cfg.implLane === "codex") return runCodex();
-      const claude = await runClaude();
-      if (!claude) return null;
-      const local = await runLocal();
-      return local ? `${claude}; ${local}` : null;
-    };
+    const runLane = cfg.implLane === "codex" ? runCodex : runClaude;
     const attempts = 1 + (cfg.retries ?? 2);
     let migration = false;
     let prompt = request;
@@ -93,14 +64,17 @@ export async function implementNote({ note, spec, runId, parent, base, baseImage
         if (gate.code === 0) {
           // Every later check feeds the same retry loop (supervised run 2026-10-19: a review failure was final,
           // so the implementer never saw "no test renders the heading").
-          const sinceBase = (await g(wt, "diff", "--cached", "--name-only", base)).stdout.split("\n").filter(Boolean);
-          migration = sinceBase.some((f) => f.startsWith("v2/apps/api/prisma/migrations/"));
+          const sinceBase = await g(wt, "diff", "--cached", "--name-only", base, "--", "v2/apps/api/prisma/migrations/");
+          if (sinceBase.code !== 0) return { ok: false, reason: "could not inspect candidate migrations" };
+          migration = Boolean(sinceBase.stdout.trim());
           let later = null;
           if (migration) {
-            const dump = latestDump(cfg);
-            if (!dump) return { ok: false, reason: "migration gate: no backup to test against" };
-            const mg = await runner("sh", [join(HERE, "migration-gate.sh"), join(wt, "v2"), baseImage, dump], { timeoutMs: cfg.timeouts.migration });
-            if (mg.code !== 0) later = `migration not backward compatible: ${(mg.stdout + mg.stderr).trim().split("\n").pop()}`;
+            if (!cfg.neonDirectUrlFile) return { ok: false, reason: "migration gate not available" };
+            const mg = await runner("sh", [join(HERE, "migration-gate.sh"), join(wt, "v2"), base, cfg.neonDirectUrlFile], { timeoutMs: cfg.timeouts.migration });
+            const verdict = mg.stdout.trim().split("\n").pop();
+            if (mg.timedOut) return { ok: false, reason: "migration gate not available: timed out" };
+            if (mg.code === 2) return { ok: false, reason: verdict.startsWith("migration gate not available:") ? verdict : "migration gate not available" };
+            if (mg.code !== 0) later = `migration gate failed: ${verdict || "no verdict"}`;
           }
           if (!later) {
             const verdict = await reviewFn({ spec, note, diff: (await g(wt, "diff", "--cached")).stdout });

@@ -28,6 +28,9 @@ function harness(t) {
     git(repo, "commit", "-qm", name);
     return git(repo, "rev-parse", "HEAD");
   };
+  mkdirSync(join(repo, "v2/deploy/cloudflare"), { recursive: true });
+  writeFileSync(join(repo, "v2/deploy/cloudflare/package.json"), "{}");
+  git(repo, "add", "-A");
   const base = commit("base");
   git(repo, "push", "--quiet", "origin", "main");
   const accepted = [
@@ -39,15 +42,15 @@ function harness(t) {
   const journal = createJournal(tmp);
   const cfg = {
     repo, branch: "main", api: "http://app", deployLock: join(tmp, "lock"),
-    receiptsDir: join(tmp, "rc"), workDir: join(tmp, "work"),
+    workDir: join(tmp, "work"),
+    cloudflareEnv: () => ({ CLOUDFLARE_API_TOKEN: "test-only", CLOUDFLARE_ACCOUNT_ID: "test-only" }),
     timeouts: { deploy: 30 }, notifyUrl: "http://ntfy",
   };
-  mkdirSync(cfg.receiptsDir);
   mkdirSync(cfg.workDir);
   const state = {
     build: short(base), sound: true,
     notes: accepted.map(({ note }) => ({ ...note })),
-    posts: [], alerts: [], dispatches: [], outcomeStatuses: [], elapsed: 0,
+    posts: [], alerts: [], dispatches: [], outcomeStatuses: [], deploys: [], elapsed: 0,
   };
   const fetchImpl = async (url, init = {}) => {
     const method = init.method ?? "GET";
@@ -87,6 +90,21 @@ function harness(t) {
     if (cmd === "dispatch") {
       state.dispatches.push({ cmd, args });
       throw new Error("Recovery must not dispatch new work");
+    }
+    if (cmd === "npm") {
+      assert.deepEqual(args, ["ci", "--no-audit", "--no-fund"]);
+      assert.match(opts.cwd, /\/v2\/deploy\/cloudflare$/);
+      return { code: 0 };
+    }
+    if (cmd === "npx") {
+      const sha = git(opts.cwd, "rev-parse", "HEAD");
+      assert.match(opts.cwd, /\/v2\/deploy\/cloudflare$/);
+      assert.deepEqual(args, ["--no-install", "wrangler", "deploy", "--containers-rollout=immediate", "--var", `APP_VERSION:${short(sha)}`]);
+      assert.equal(opts.env.CLOUDFLARE_API_TOKEN, "test-only");
+      state.deploys.push({ sha, origin: originTip() });
+      const override = state.onDeploy?.(sha);
+      if (override !== false) state.build = short(sha);
+      return { code: 0 };
     }
     return run(cmd, args, opts);
   };
@@ -129,10 +147,10 @@ function assertFailed(h, reason) {
 
 test("ships and completes", { timeout: 10_000 }, async (t) => {
   const h = harness(t);
-  h.state.onSleep = () => { h.state.build = short(h.originTip()); };
   const result = await ship(h.args);
   assert.equal(result.outcome, "SHIPPED");
   assert.equal(h.originTip(), h.candidate);
+  assert.deepEqual(h.state.deploys, [{ sha: h.candidate, origin: h.candidate }]);
   assert.equal(h.state.posts.length, 2);
   assertShipped(h);
   assert.equal(h.journal.readManifest(h.runId).phase, "DONE");
@@ -160,45 +178,31 @@ test("halt set before push", { timeout: 10_000 }, async (t) => {
   assertReleased(h);
 });
 
-test("slow deploy is not a failure (review finding 1)", { timeout: 10_000 }, async (t) => {
+test("slow Cloudflare rollout can become healthy before the deadline", { timeout: 10_000 }, async (t) => {
   const h = harness(t);
-  h.journal.start(h.runId);
-  let release;
-  t.after(async () => { if (release) await release(); });
-  // The deployer takes the lock after ship has pushed and released it.
-  h.state.onHealth = async () => {
-    if (!release && h.originTip() === h.candidate) {
-      release = await acquire(h.cfg.deployLock);
-      assert.ok(release);
-    }
-  };
-  h.state.onSleep = () => {
-    if (h.state.elapsed > h.cfg.timeouts.deploy) h.state.build = short(h.candidate);
-  };
+  h.state.onDeploy = () => false;
+  h.state.onSleep = () => { if (h.state.elapsed >= 20) h.state.build = short(h.candidate); };
   const result = await ship(h.args);
-  assert.equal(result.outcome, "PENDING");
-  assert.equal(h.originTip(), h.candidate);
-  assert.equal(existsSync(join(h.tmp, "HALT")), false);
-  h.state.onHealth = undefined;
-  await release();
-  release = null;
-  await recover(h.args);
+  assert.equal(result.outcome, "SHIPPED");
+  assert.ok(h.state.elapsed >= 20);
   assertShipped(h);
-  assert.equal(h.originTip(), h.candidate);
-  assert.equal(existsSync(join(h.tmp, "HALT")), false);
   assert.equal(h.journal.readManifest(h.runId).phase, "DONE");
 });
 
 test("unhealthy, no migration", { timeout: 10_000 }, async (t) => {
   const h = harness(t);
-  h.state.onSleep = () => {
-    const tip = h.originTip();
-    if (tip !== h.candidate) h.state.build = short(tip);
-  };
+  h.state.onDeploy = (sha) => sha !== h.candidate;
   const result = await ship(h.args);
   const reverted = h.originTip();
   assert.equal(result.outcome, "ROLLED_BACK");
   assert.notEqual(reverted, h.candidate);
+  assert.deepEqual(h.state.deploys, [
+    { sha: h.candidate, origin: h.candidate },
+    { sha: h.base, origin: h.candidate },
+    { sha: reverted, origin: reverted },
+  ]);
+  assert.equal(h.state.build, short(reverted));
+  assert.ok(h.state.alerts.some((alert) => alert.title === "Auto-apply rolled back"));
   assert.equal(git(h.repo, "rev-parse", `${reverted}^{tree}`), git(h.repo, "rev-parse", `${h.base}^{tree}`));
   const messages = git(h.repo, "log", "--format=%B", `${h.candidate}..${reverted}`);
   for (const a of h.accepted) assert.ok(messages.includes(`This reverts commit ${a.sha}.`));
@@ -207,16 +211,15 @@ test("unhealthy, no migration", { timeout: 10_000 }, async (t) => {
   assert.equal(h.journal.readManifest(h.runId).phase, "ROLLED_BACK");
 });
 
-test("unhealthy with a migration", { timeout: 10_000 }, async (t) => {
+test("if the previous build cannot be restored after a migration, HALT keeps origin intact", { timeout: 10_000 }, async (t) => {
   const h = harness(t);
   h.accepted[1].migration = true;
-  const backup = join(h.cfg.receiptsDir, "backups", "before-candidate.dump");
-  writeFileSync(join(h.cfg.receiptsDir, `receipt-${h.candidate}.json`), JSON.stringify({ sha: h.candidate, backup, sha256: "a".repeat(64) }));
+  h.state.onDeploy = () => { h.state.sound = false; return false; };
   const result = await ship(h.args);
   assert.equal(result.outcome, "HALTED");
-  assert.equal(readFileSync(join(h.tmp, "HALT"), "utf8").trim(), h.candidate);
+  assert.equal(readFileSync(join(h.tmp, "HALT"), "utf8").trim(), "*");
   assert.equal(h.originTip(), h.candidate);
-  assert.ok(h.state.alerts.some((alert) => alert.body.includes(backup)));
+  assert.deepEqual(h.state.deploys.map((deployment) => deployment.sha), [h.candidate, h.base]);
   assertFailed(h, /halted/);
   assert.equal(h.journal.readManifest(h.runId).phase, "HALTED");
 });
@@ -224,6 +227,7 @@ test("unhealthy with a migration", { timeout: 10_000 }, async (t) => {
 test("a revert of our candidate goes live (review finding 4)", { timeout: 10_000 }, async (t) => {
   const h = harness(t);
   let reverted;
+  h.state.onDeploy = () => false;
   h.state.onSleep = () => {
     if (reverted) return;
     git(h.repo, "revert", "--no-edit", h.candidate);
@@ -280,7 +284,7 @@ test("F4: rollback intent is durable before a crashing revert push and recovery 
   const crash = new Error("connection lost after remote accepted revert push");
   let beforePush, revert;
   const runner = async (cmd, args, opts) => {
-    if (cmd === "git" && args.includes("push") && args[1].endsWith("/revert")) {
+    if (cmd === "git" && args.includes("push") && args.at(-1) !== `${h.candidate}:refs/heads/main`) {
       beforePush = h.journal.readManifest(h.runId);
       revert = args.at(-1).split(":")[0];
       const pushed = await h.args.runner(cmd, args, opts);
@@ -290,9 +294,7 @@ test("F4: rollback intent is durable before a crashing revert push and recovery 
     }
     return h.args.runner(cmd, args, opts);
   };
-  h.state.onSleep = () => {
-    if (revert) h.state.build = short(h.originTip());
-  };
+  h.state.onDeploy = (sha) => sha !== h.candidate;
   const result = await ship({ ...h.args, runner });
   assert.match(revert, /^[0-9a-f]{40}$/);
   assert.equal(beforePush.phase, "ROLLING_BACK", "persist rollback intent before attempting its push");
@@ -359,7 +361,6 @@ test("F7: a candidate push that lands despite nonzero exit still ships without r
     }
     return result;
   };
-  h.state.onSleep = () => { h.state.build = short(h.originTip()); };
   const result = await ship({ ...h.args, runner });
   assert.ok(ambiguousPush);
   assert.equal(h.originTip(), h.candidate);
@@ -368,4 +369,42 @@ test("F7: a candidate push that lands despite nonzero exit still ships without r
   assertShipped(h);
   assert.deepEqual(h.state.posts.filter((p) => p.action === "release"), []);
   assert.equal(h.journal.readManifest(h.runId).phase, "DONE");
+});
+
+test("recovery deploys a pushed candidate when the process died before Wrangler", { timeout: 10_000 }, async (t) => {
+  const h = harness(t);
+  h.pushCandidate();
+  h.journal.start(h.runId);
+  h.journal.writeManifest(h.manifest("PUSHING"));
+  const out = await recover(h.args);
+  assert.equal(out.recovered[0].result, "SHIPPED");
+  assert.deepEqual(h.state.deploys, [{ sha: h.candidate, origin: h.candidate }]);
+  assertShipped(h);
+  assert.equal(h.journal.readManifest(h.runId).phase, "DONE");
+});
+
+test("recovery resumes after origin accepted a rollback but before its build was stamped", { timeout: 10_000 }, async (t) => {
+  const h = harness(t);
+  h.journal.start(h.runId);
+  // The candidate appears on health but the ledger check rejects it.
+  h.state.onDeploy = (sha) => { h.state.sound = sha !== h.candidate; };
+  const runner = (cmd, args, opts) => {
+    if (cmd === "npx" && ![h.base, h.candidate].some((sha) => args.at(-1) === `APP_VERSION:${short(sha)}`)) {
+      throw new Error("interrupted before rollback deployment");
+    }
+    return h.args.runner(cmd, args, opts);
+  };
+  await assert.rejects(ship({ ...h.args, runner }), /interrupted before rollback deployment/);
+  const manifest = h.journal.readManifest(h.runId);
+  assert.equal(manifest.phase, "ROLLING_BACK");
+  assert.equal(manifest.baseRestored, true);
+  assert.equal(h.originTip(), manifest.revert);
+  assert.equal(h.state.build, short(h.base));
+  assert.deepEqual(h.state.posts, []);
+
+  await recover(h.args);
+  assert.deepEqual(h.state.deploys.map((deployment) => deployment.sha), [h.candidate, h.base, manifest.revert]);
+  assert.equal(h.state.build, short(manifest.revert));
+  assertFailed(h, /rolled back/);
+  assert.equal(h.journal.readManifest(h.runId).phase, "ROLLED_BACK");
 });

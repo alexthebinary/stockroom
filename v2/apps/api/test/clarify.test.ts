@@ -40,6 +40,27 @@ describe("clarify my feedback", () => {
     expect(row).toMatchObject({ spec: SPEC, specState: "CONFIRMED", autoState: "NONE", revision: 4, turnCount: 3 });
   });
 
+  it("publishes an ntfy event only after confirming the current revision", async () => {
+    const id = await note();
+    const api = client(undefined, null, scripted({ ok: true, text: "Proposed spec", spec: SPEC }).c);
+    const proposed = ok(await api.post(`/api/feedback/${id}/clarify`, {})).body;
+    const publish = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    vi.stubEnv("NOTIFY_URL", "http://127.0.0.1:1/pi-test");
+    try {
+      expect((await api.post(`/api/feedback/${id}/confirm`, { revision: proposed.revision + 1 })).status).toBe(409);
+      expect(publish).not.toHaveBeenCalled();
+      ok(await api.post(`/api/feedback/${id}/confirm`, { revision: proposed.revision }));
+      expect(publish).toHaveBeenCalledTimes(1);
+      const [url, init] = publish.mock.calls[0]!;
+      expect(url).toBe("http://127.0.0.1:1");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ topic: "pi-test", title: `Spec confirmed #${id} by Serhii`, message: "/receive" });
+    } finally {
+      publish.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("no re-ask: opening the chat again does not call the model", async () => {
     const id = await note();
     const { c, calls } = scripted({ ok: true, text: "Which screen?", spec: null });
