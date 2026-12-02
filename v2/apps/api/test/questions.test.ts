@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { client, ok, resetDb, sampleCompany } from "./helpers";
 
 const H = { "x-auto-token": "tok" };
@@ -60,5 +60,27 @@ describe("questions for Serhii", () => {
     expect(ok(await client().get(`/api/questions?status=WITHDRAWN`)).body[0]).toMatchObject({ id, status: "WITHDRAWN" });
     ok(await call("PATCH", `/api/questions/${id}`, { status: "OPEN" }));
     expect(ok(await client().get("/api/questions?status=OPEN")).body.map((row: { id: number }) => row.id)).toContain(id);
+  });
+
+  it("publishes the saved answer with its question ID and a 240-character excerpt", async () => {
+    const { profiles } = await sampleCompany();
+    const id = ok(await call("POST", "/api/questions", { text: "Which account?" }), 201).body.id;
+    const publish = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    vi.stubEnv("NOTIFY_URL", "http://127.0.0.1:1/pi-test");
+    try {
+      const api = client(profiles.accountant.id);
+      expect((await api.post(`/api/questions/${id}/answer`, { answer: "" })).status).toBe(400);
+      expect(publish).not.toHaveBeenCalled();
+      const answer = "Freight in. ".repeat(30);
+      ok(await api.post(`/api/questions/${id}/answer`, { answer }));
+      expect(publish).toHaveBeenCalledTimes(1);
+      const [url, init] = publish.mock.calls[0]!;
+      expect(url).toBe("http://127.0.0.1:1");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ topic: "pi-test", title: `Answer to Q#${id} from Ann Accountant`, message: answer.slice(0, 240) });
+    } finally {
+      publish.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

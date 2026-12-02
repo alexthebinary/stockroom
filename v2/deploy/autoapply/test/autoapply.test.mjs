@@ -8,6 +8,7 @@ import { main } from "../autoapply.mjs";
 import { createJournal } from "../journal.mjs";
 import { run } from "../run.mjs";
 import { acquire } from "../lock.mjs";
+import { watch } from "../watch.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args], { encoding: "utf8", stdio: "pipe" }).trim();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -15,6 +16,7 @@ const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const envelope = (result) => ok(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(result) }));
 const spec = { problem: "The brand filter resets", expected: "Remember the brand filter", where: "/items", doneWhen: ["The filter survives a reload"] };
 const note = (id) => ({ id, kind: "IDEA", revision: 2, note: "Remember my brand filter", path: "/items", author: "t", status: "OPEN", autoState: null, specState: "CONFIRMED", autoClaim: null, createdAt: `2026-10-15T00:00:0${id}Z` });
+const answer = (id, extra = {}) => ({ id, text: "Which filter?", context: "On Items", feedbackIds: [], status: "ANSWERED", answer: "The brand filter", answeredBy: "t", answeredAt: "2026-10-16T07:10:00Z", ...extra });
 const DISABLE = "systemctl --user disable --now profitindex-autoapply.timer";
 
 function harness(t) {
@@ -46,6 +48,7 @@ function harness(t) {
     ? readFileSync(join(cfg.stateDir, "runs.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
   const state = {
     notes: [], lists: [], posts: [], alerts: [], calls: [], releaseRows: [],
+    questions: [], questionPosts: [], answerTriage: { kind: "spec", spec },
     quota: 38, triage: { clear: true, spec }, failDispatch: new Set(),
     crashOnModel: false, crash: new Error("simulated process death after claim"),
     migrate: false,
@@ -63,6 +66,15 @@ function harness(t) {
     if (method === "GET" && parsed.pathname === "/api/health") return json({ ok: true, build: state.build ?? originTip().slice(0, 7) });
     if (method === "GET" && parsed.pathname === "/api/books/check") return json({ sound: true });
     if (method === "GET" && parsed.pathname + parsed.search === "/api/feedback?turns=1") return json(state.lists.length ? state.lists.shift() : state.notes);
+    if (parsed.pathname === "/api/questions") {
+      assert.equal(init.headers["x-auto-token"], cfg.token);
+      if (method === "GET") return json(state.questions.filter((q) => !parsed.search || q.status === "ANSWERED"));
+      const body = JSON.parse(init.body);
+      state.questionPosts.push(body);
+      const row = { id: Math.max(0, ...state.questions.map((q) => q.id)) + 1, ...body, status: "OPEN" };
+      state.questions.push(row);
+      return json(row, 201);
+    }
     const action = parsed.pathname.match(/^\/api\/feedback\/(\d+)\/auto\/(claim|outcome|question|release)$/);
     if (method === "POST" && action) {
       const id = Number(action[1]);
@@ -74,6 +86,7 @@ function harness(t) {
         const n = state.notes.find((n) => n.id === id);
         if (n && action[2] === "claim") { n.autoClaim = body.runId; n.autoRevision = body.revision; }
         if (n && ["release", "question", "outcome"].includes(action[2])) n.autoClaim = null;
+        if (n && action[2] === "outcome" && body.status) n.status = body.status;
       }
       return json({ id }, status);
     }
@@ -87,11 +100,13 @@ function harness(t) {
     if (key.includes("docker image inspect")) return ok(`NODE_ENV=production\nAPP_VERSION=${originTip().slice(0, 7)}\n`);
     if (cmd === "claude") {
       if (state.crashOnModel) throw state.crash;
+      if (args[1].includes("<answerData>\n")) return envelope(state.answerTriage);
       return envelope(args[1].includes("<diff>") ? { pass: true, reasons: "Matches the request" } : state.triage);
     }
     if (cmd === "dispatch") {
       const wt = args.find((a) => a.startsWith("--cd=")).slice(5);
-      const id = Number(wt.match(/note-(\d+)$/)[1]);
+      const rawId = wt.match(/note-(q?\d+)$/)[1];
+      const id = rawId.startsWith("q") ? rawId : Number(rawId);
       if (state.failDispatch.has(id)) return { code: 1, stdout: "", stderr: "implementation refused" };
       writeFileSync(join(wt, "v2/apps/api/a.ts"), `filter remembered for #${id}\n`);
       writeFileSync(join(wt, `v2/apps/api/test/note-${id}.test.ts`), "filter survives reload\n");
@@ -118,8 +133,147 @@ function harness(t) {
       journal.finish(`previous-${i}`, "FAILED", "previous failure");
     }
   };
-  return { cfg, state, journal, rows, originTip, base, seedFailures, args: { cfg, runner, fetchImpl, sleep, now } };
+  const savedAnswers = () => JSON.parse(readFileSync(join(cfg.stateDir, "answers.json"), "utf8"));
+  const next = (minute) => main({ cfg, runner, fetchImpl, sleep, now: () => new Date(`2026-10-16T07:${String(minute).padStart(2, "0")}:00Z`) });
+  return { cfg, state, journal, rows, originTip, base, seedFailures, savedAnswers, next, args: { cfg, runner, fetchImpl, sleep, now } };
 }
+
+test("first run seeds all answered questions, including other authors", async (t) => {
+  const h = harness(t);
+  h.state.questions = [answer(1), answer(2, { answeredBy: "someone else" }), answer(3, { status: "OPEN" })];
+  const r = await main(h.args);
+  assert.equal(r.outcome, "NOTHING");
+  assert.deepEqual(h.savedAnswers(), { 1: { state: "SEEDED", at: h.args.now().toISOString() }, 2: { state: "SEEDED", at: h.args.now().toISOString() } });
+  h.state.questions[0].answeredAt = "2026-10-16T07:01:00Z";
+  assert.equal((await h.next(1)).outcome, "NOTHING");
+  assert.ok(!h.state.calls.some((c) => /^(claude|dispatch) /.test(c)));
+});
+
+test("answered question ships alongside a note through the shared gate and release", async (t) => {
+  const h = harness(t);
+  await main(h.args);
+  h.cfg.maxPerRun = 2;
+  const turns = [{ role: "user", content: "The brand filter is important" }];
+  h.state.notes = [note(1), { ...note(20), specState: "NONE", spec, turns }, { ...note(21), autoClaim: "other-run" }];
+  h.state.questions = [answer(8, { feedbackIds: [20, 21] }), answer(9)];
+  const r = await h.next(1);
+  const candidate = h.originTip();
+  assert.equal(r.outcome, "SHIPPED");
+  assert.deepEqual(r.shipped, [1, "q8"]);
+  assert.ok(h.state.calls.some((c) => c.includes("/gate.sh") && c.endsWith("note-q8/v2")));
+  assert.equal(h.state.calls.filter((c) => c.includes("<diff>")).length, 2);
+  assert.ok(h.state.calls.some((c) => c.includes(JSON.stringify({ id: 20, note: note(20).note, path: note(20).path, spec, turns }))));
+  assert.equal(h.journal.readManifest(r.runId).notes.length, 2);
+  assert.ok(h.journal.readNotes(r.runId).some((e) => e.question === "Q#8" && e.event === "SHIPPED"));
+  assert.equal(h.savedAnswers()[8].state, "SHIPPED");
+  assert.equal(h.savedAnswers()[8].commit, candidate);
+  assert.equal(h.savedAnswers()[9], undefined);
+  assert.deepEqual(h.state.posts.filter((p) => p.id === 20).map((p) => p.action), ["claim", "outcome"]);
+  assert.equal(h.state.posts.find((p) => p.id === 20 && p.action === "outcome").body.autoCommit, candidate);
+  assert.ok(!h.state.posts.some((p) => p.id === 21));
+  assert.match(h.state.alerts.at(-1).body, /shipped Q#8/);
+});
+
+test("release recovery completes an answered question without building it a second time", async (t) => {
+  const h = harness(t);
+  await main(h.args);
+  h.state.questions = [answer(8, { feedbackIds: [20] })];
+  h.state.notes = [{ ...note(20), specState: "NONE" }];
+  h.state.postStatus = (_id, action) => action === "outcome" ? 503 : 200;
+  const r = await h.next(1);
+  assert.equal(r.outcome, "PENDING");
+  assert.equal(h.journal.readManifest(r.runId).phase, "COMPLETING");
+  assert.equal(h.savedAnswers()[8], undefined);
+  const commit = h.originTip();
+  await h.next(2);
+  assert.equal(h.state.calls.filter((c) => c.startsWith("dispatch ")).length, 1);
+  assert.equal(h.savedAnswers()[8], undefined);
+  h.state.postStatus = undefined;
+  await h.next(3);
+  assert.equal(h.journal.readManifest(r.runId).phase, "DONE");
+  assert.equal(h.savedAnswers()[8].commit, commit);
+  assert.equal(h.state.notes[0].status, "DONE");
+  assert.equal(h.state.calls.filter((c) => c.startsWith("dispatch ")).length, 1);
+});
+
+test("information-only answer is consumed and notifies without implementation", async (t) => {
+  const h = harness(t);
+  await main(h.args);
+  h.state.questions = [answer(4), answer(5, { answeredBy: "someone else" })];
+  h.state.answerTriage = { kind: "no_change", reason: "The existing account is correct" };
+  const r = await h.next(1);
+  assert.equal(r.outcome, "NOTHING");
+  assert.equal(h.savedAnswers()[4].state, "NO_CHANGE");
+  assert.equal(h.savedAnswers()[5], undefined);
+  assert.deepEqual(h.state.alerts.find((a) => a.title === "Q#4 answered, no code change"), { title: "Q#4 answered, no code change", body: "The existing account is correct" });
+  assert.ok(!h.state.calls.some((c) => c.startsWith("dispatch ")));
+  await h.next(2);
+  assert.equal(h.state.calls.filter((c) => c.includes("<answerData>\n")).length, 1);
+});
+
+test("unclear answers post two linked follow-ups, then fail and alert", async (t) => {
+  const h = harness(t);
+  await main(h.args);
+  const feedbackIds = [20, 21];
+  h.state.questions = [answer(4, { feedbackIds })];
+  h.state.answerTriage = { kind: "unclear", question: "Which filter should be saved?" };
+  assert.deepEqual((await h.next(1)).waiting, ["q4"]);
+  assert.equal(h.savedAnswers()[4].state, "ASKED");
+  assert.deepEqual(h.state.questionPosts[0], { text: h.state.answerTriage.question, context: "follow-up to Q#4", feedbackIds });
+  Object.assign(h.state.questions[1], answer(5, { context: "follow-up to Q#4", feedbackIds }));
+  assert.deepEqual((await h.next(2)).waiting, ["q5"]);
+  assert.equal(h.savedAnswers()[5].state, "ASKED");
+  Object.assign(h.state.questions[2], answer(6, { context: "follow-up to Q#5", feedbackIds }));
+  const r = await h.next(3);
+  assert.equal(r.outcome, "FAILED");
+  assert.deepEqual(r.failed, [{ id: "q6", reason: "two follow-up rounds exhausted" }]);
+  assert.equal(h.savedAnswers()[6].state, "FAILED");
+  assert.equal(h.state.questionPosts.length, 2);
+  assert.ok(h.state.alerts.some((a) => a.title === "Q#6 follow-up limit reached"));
+});
+
+test("failed answer retries only once and only after a new answer", async (t) => {
+  const h = harness(t);
+  await main(h.args);
+  h.state.questions = [answer(4)];
+  h.state.failDispatch.add("q4");
+  assert.equal((await h.next(1)).outcome, "FAILED");
+  assert.equal((await h.next(2)).outcome, "NOTHING");
+  h.state.questions[0].answeredAt = "2026-10-16T07:15:00Z";
+  assert.equal((await h.next(3)).outcome, "FAILED");
+  h.state.questions[0].answeredAt = "2026-10-16T07:16:00Z";
+  assert.equal((await h.next(4)).outcome, "NOTHING");
+  assert.equal(h.state.calls.filter((c) => c.startsWith("dispatch ")).length, 2);
+});
+
+test("a note's answer makes it eligible again only after the new spec is confirmed", async (t) => {
+  const h = harness(t);
+  const waiting = note(1);
+  h.state.notes = [waiting];
+  h.state.triage = { clear: false, question: "Which filter?" };
+  assert.deepEqual((await main(h.args)).waiting, [1]);
+  Object.assign(waiting, { autoState: "NEEDS_ANSWER", specState: "NONE" });
+  assert.equal((await h.next(1)).outcome, "NOTHING");
+  Object.assign(waiting, { revision: 3, turns: [{ role: "user", content: "Brand" }] });
+  assert.equal((await h.next(2)).outcome, "NOTHING");
+  Object.assign(waiting, { revision: 4, specState: "PROPOSED", spec });
+  assert.equal((await h.next(3)).outcome, "NOTHING");
+  Object.assign(waiting, { revision: 5, specState: "CONFIRMED" });
+  assert.deepEqual((await h.next(4)).shipped, [1]);
+  assert.equal(h.state.posts.filter((p) => p.action === "claim").at(-1).body.revision, 5);
+});
+
+test("an answer notification starts the watcher just like a confirmed spec", async () => {
+  const controller = new AbortController();
+  let started = 0;
+  await watch({
+    notifyUrl: "http://ntfy/topic", signal: controller.signal, log: () => {},
+    readCursor: () => ({}), writeCursor: () => {}, startRun: () => { started++; },
+    fetchImpl: async () => new Response(JSON.stringify({ event: "message", id: "answer", title: "Answer to Q#4 from Serhii" }) + "\n"),
+    sleep: async () => controller.abort(),
+  });
+  assert.equal(started, 1);
+});
 
 test("nothing to do: NOTHING leaves the failure streak unchanged", async (t) => {
   const h = harness(t);

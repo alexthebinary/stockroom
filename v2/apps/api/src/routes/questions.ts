@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
 import { idParam, notFound, parse } from "../http";
+import { notify } from "../notify";
 import { requireAutoToken } from "./feedback";
 
 const STATUSES = ["OPEN", "ANSWERED", "WITHDRAWN"] as const;
@@ -41,7 +42,7 @@ export function registerQuestions(app: FastifyInstance, { db }: Deps) {
     const { id } = parse(idParam, request.params);
     const body = parse(answerBody, request.body);
     if (!(await db.teamQuestion.findUnique({ where: { id }, select: { id: true } }))) throw notFound("That question");
-    return db.teamQuestion.update({
+    const row = await db.teamQuestion.update({
       where: { id },
       data: {
         status: "ANSWERED",
@@ -50,6 +51,8 @@ export function registerQuestions(app: FastifyInstance, { db }: Deps) {
         answeredAt: new Date(),
       },
     });
+    notify(`Answer to Q#${id} from ${row.answeredBy}`, body.answer.slice(0, 240));
+    return row;
   });
 
   app.patch("/api/questions/:id", async (request) => {

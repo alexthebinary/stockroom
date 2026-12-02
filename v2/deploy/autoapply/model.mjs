@@ -30,6 +30,17 @@ export async function triage(note, opts) {
   return { kind: "error", reason: "triage unreadable" };
 }
 
+export async function triageAnswer(question, notes, opts) {
+  const linkedNotes = notes.map(({ id, note, path, spec, turns }) => ({ id, note, path, spec, turns }));
+  const { text, context, answer } = question;
+  const data = JSON.stringify({ text, context, answer, linkedNotes });
+  const out = await ask(`${prompt("answer")}\n<answerData>\n${data}\n</answerData>`, opts);
+  if (out?.kind === "spec" && validSpec(out.spec) && out.spec.doneWhen.every((line) => typeof line === "string" && line.trim())) return { kind: "spec", spec: out.spec };
+  if (out?.kind === "no_change" && typeof out.reason === "string" && out.reason.trim()) return { kind: "no_change", reason: out.reason.trim().slice(0, 500) };
+  if (out?.kind === "unclear" && typeof out.question === "string" && out.question.trim()) return { kind: "unclear", question: out.question.trim().slice(0, 500) };
+  return { kind: "error", reason: "answer triage unreadable" };
+}
+
 export async function review({ spec, note, diff, ...opts }) {
   const out = await ask(`${prompt("review")}\n${noteBlock(note)}\n<spec>\n${JSON.stringify(spec)}\n</spec>\n<diff>\n${String(diff).slice(0, 120_000)}\n</diff>`, opts);
   if (!out || typeof out.pass !== "boolean") return { pass: false, reasons: "review unreadable" };

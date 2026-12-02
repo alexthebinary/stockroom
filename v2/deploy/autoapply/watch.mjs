@@ -43,7 +43,7 @@ async function* messages(url, { fetchImpl, signal, onConnect }) {
   }
 }
 
-const startsWindow = (title) => typeof title === "string" && (title.startsWith("New ") || title.startsWith("Spec confirmed"));
+const startsWindow = (title) => typeof title === "string" && (title.startsWith("New ") || title.startsWith("Spec confirmed") || title.startsWith("Answer to Q#"));
 
 export async function watch({
   notifyUrl, startRun, readCursor, writeCursor, halted = () => false, onceTest = false,
