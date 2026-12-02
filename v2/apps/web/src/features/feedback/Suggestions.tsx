@@ -31,7 +31,7 @@ export function Suggestions() {
     if (!note) return;
     setBusy(true);
     try {
-      await post("/feedback", { kind: "DESIGN", note, path: "/feedback", pageTitle: area ?? "Whole app", context: deviceContext() });
+      await post("/feedback", { kind: "DESIGN", note, path: "/feedback", pageTitle: area ?? "Whole app", context: await deviceContext() });
       setText("");
       toastOk("Suggestion sent");
       await queryClient.invalidateQueries({ queryKey: ["feedback"] });

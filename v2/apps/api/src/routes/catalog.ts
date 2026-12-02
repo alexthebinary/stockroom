@@ -96,7 +96,12 @@ export function registerCatalog(app: FastifyInstance, { db }: Deps) {
 
   // ── Items ──
   app.get("/api/items", async (request) => {
-    const { search, brand, category } = parse(z.object({ search: z.string().trim().optional(), brand: z.string().trim().optional(), category: z.string().trim().optional() }), request.query);
+    const { search, brand, category, warehouseId } = parse(z.object({
+      search: z.string().trim().optional(),
+      brand: z.string().trim().optional(),
+      category: z.string().trim().optional(),
+      warehouseId: z.coerce.number().int().positive().optional(),
+    }), request.query);
     const found = await db.item.findMany({
       where: {
         isActive: true,
@@ -118,7 +123,9 @@ export function registerCatalog(app: FastifyInstance, { db }: Deps) {
       orderBy: { sku: "asc" },
       take: 200,
     });
-    return withBundleInfo(db, found);
+    const enriched = await withBundleInfo(db, found);
+    if (!warehouseId) return enriched;
+    return stockAtWarehouse(db, enriched, warehouseId);
   });
   /** The brands and categories in use, for the filter lists and the item form's suggestions. */
   app.get("/api/items/facets", async () => {
@@ -186,6 +193,40 @@ export function registerCatalog(app: FastifyInstance, { db }: Deps) {
       }
     });
     return { commit: true, results };
+  });
+}
+
+type ListedItem = {
+  id: number;
+  isBundle: boolean;
+  available?: number;
+  availableByWarehouse?: Record<string, number>;
+};
+
+/** On-hand and awaiting-bill figures for one warehouse, dropping rows with none of either. */
+async function stockAtWarehouse<T extends ListedItem>(db: Deps["db"], items: T[], warehouseId: number) {
+  const warehouse = await db.warehouse.findFirst({ where: { id: warehouseId, isActive: true }, select: { id: true } });
+  if (!warehouse || items.length === 0) return items;
+  const ids = items.map((item) => item.id);
+  const [balances, transit] = await Promise.all([
+    db.stockBalance.findMany({ where: { warehouseId, itemId: { in: ids } } }),
+    db.systemStockBalance.findMany({
+      where: { warehouseId, kind: "TRANSFER_IN_TRANSIT", itemId: { in: ids } },
+      select: { itemId: true, qty: true },
+    }),
+  ]);
+  return items.flatMap((item) => {
+    if (item.isBundle) {
+      const available = item.availableByWarehouse?.[String(warehouseId)] ?? 0;
+      if (available <= 0) return [];
+      return [{ ...item, available, onHand: available, held: 0, transferInTransit: 0 }];
+    }
+    const balance = balances.find((row) => row.itemId === item.id);
+    const onHand = balance?.onHand ?? 0;
+    const held = balance?.held ?? 0;
+    const transferInTransit = transit.find((row) => row.itemId === item.id)?.qty ?? 0;
+    if (onHand === 0 && held === 0 && transferInTransit === 0) return [];
+    return [{ ...item, onHand, held, transferInTransit }];
   });
 }
 

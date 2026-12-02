@@ -224,3 +224,41 @@ describe("feedback #62: bill-and-hold sales", () => {
     await expectBooksSound();
   });
 });
+
+describe("feedback #63: costed stock before a bill-and-hold invoice", () => {
+  it("reports qtyAvailableCosted and names the SKU when invoicing is refused", async () => {
+    const { admin, ids } = await sampleCompany();
+    const item = ok(await admin.post("/api/items", { sku: "G1-edu-U2", name: "Unit 2", priceCents: 100 })).body;
+    const customer = ok(await admin.post("/api/customers", { name: "Northwind" })).body;
+    const order = ok(await admin.post("/api/sales-orders", {
+      customerId: customer.id, warehouseId: ids.warehouse,
+      lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 100 }],
+    })).body;
+    const detail = ok(await admin.get(`/api/sales-orders/${order.id}`)).body;
+    expect(detail.lines[0].qtyAvailableCosted).toBe(0);
+    expect(detail.version).toBe(order.version);
+    const refused = await admin.post(`/api/sales-orders/${order.id}/invoice`);
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error)).toContain("G1-edu-U2");
+    expect(String(refused.body.error)).toContain("on hand and costed");
+    const after = ok(await admin.get(`/api/sales-orders/${order.id}`)).body;
+    expect(after).toMatchObject({
+      version: detail.version,
+      invoicingStatus: "NOT_INVOICED",
+      lines: [expect.objectContaining({ qtyInvoiced: 0, qtyOrdered: 1, qtyAvailableCosted: 0 })],
+    });
+
+    const legacy = await legacyOrder(admin, {
+      customerId: customer.id, warehouseId: ids.warehouse,
+      lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 100 }],
+    });
+    expect(ok(await admin.get(`/api/sales-orders/${legacy.id}`)).body.lines[0].qtyAvailableCosted).toBe(0);
+    ok(await admin.post(`/api/sales-orders/${legacy.id}/invoice`));
+
+    ok(await admin.post("/api/adjustments", { itemId: item.id, warehouseId: ids.warehouse, qty: 2, unitCostCents: 40, reason: "receive" }));
+    const ready = ok(await admin.get(`/api/sales-orders/${order.id}`)).body;
+    expect(ready.lines[0].qtyAvailableCosted).toBe(2);
+    expect(ready.lines[0].qtyInvoiced).toBe(0);
+    await expectBooksSound();
+  });
+});

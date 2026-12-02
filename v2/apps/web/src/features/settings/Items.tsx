@@ -49,6 +49,23 @@ const STOCK_TABS = [
   { value: "transfers", label: "Transfers" },
 ] as const;
 
+type ListedItem = Item & { onHand?: number; held?: number; transferInTransit?: number };
+
+function stockFigures(item: ListedItem, row: { onHand: number; held: number; transferInTransit?: number } | undefined, scoped: boolean) {
+  if (scoped) {
+    return {
+      onHand: item.isBundle ? (item.available ?? 0) : (item.onHand ?? 0),
+      held: item.held ?? 0,
+      transferInTransit: item.transferInTransit ?? 0,
+    };
+  }
+  return {
+    onHand: item.isBundle ? (item.available ?? 0) : (row?.onHand ?? 0),
+    held: row?.held ?? 0,
+    transferInTransit: row?.transferInTransit ?? 0,
+  };
+}
+
 /** One CSV line of the Stock page's "Export CSV". */
 export function stockCsvRow(i: Item, v?: Valuation["rows"][number]) {
   return { SKU: i.sku, Name: i.name, Bundle: i.isBundle ? "Yes" : "No", Brand: i.brand, Category: i.category, "On hand": i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0), "Awaiting bill": v?.held ?? 0, "Price": i.priceCents != null ? (i.priceCents / 100).toFixed(2) : "" };
@@ -73,24 +90,43 @@ export function Items() {
   const [debounced] = useDebouncedValue(search, 250);
   const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors"), enabled: phone && tab === "inventory" });
   const facets = useQuery({ queryKey: ["item-facets"], queryFn: () => get<Facets>("/items/facets") });
-  const query = new URLSearchParams();
-  if (debounced) query.set("search", debounced);
-  if (brand) query.set("brand", brand);
-  if (category) query.set("category", category);
-  const items = useQuery({ queryKey: ["items", debounced, brand, category], queryFn: () => get<Item[]>(`/items${query.size ? `?${query}` : ""}`), placeholderData: (prev) => prev });
-  const catalog = useQuery({
-    queryKey: ["items", "", null, null],
-    queryFn: () => get<Item[]>("/items"),
-    enabled: tab === "inventory" && query.size > 0,
+  const transferWarehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses"), enabled: tab === "inventory" || tab === "transfers" });
+  const requestedWarehouse = searchParams.get("warehouse");
+  const realWarehouses = (transferWarehouses.data ?? []).filter((warehouse) => !warehouse.isSample);
+  const warehouseId = realWarehouses.length > 1 && realWarehouses.some((warehouse) => String(warehouse.id) === requestedWarehouse)
+    ? requestedWarehouse
+    : null;
+  const setWarehouse = (value: string | null) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (!value || value === "all") next.delete("warehouse");
+      else next.set("warehouse", value);
+      return next;
+    }, { replace: true });
+  };
+  const narrowed = Boolean(debounced || brand || category);
+  const listQuery = new URLSearchParams();
+  if (debounced) listQuery.set("search", debounced);
+  if (brand) listQuery.set("brand", brand);
+  if (category) listQuery.set("category", category);
+  if (warehouseId) listQuery.set("warehouseId", warehouseId);
+  const items = useQuery({
+    queryKey: ["items", debounced, brand, category, warehouseId],
+    queryFn: () => get<ListedItem[]>(`/items${listQuery.size ? `?${listQuery}` : ""}`),
+    placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[4] === warehouseId ? previousData : undefined),
   });
-  const catalogCount = query.size ? catalog.data?.length : items.data?.length;
+  const catalog = useQuery({
+    queryKey: ["items", "", null, null, warehouseId ?? ""],
+    queryFn: () => get<ListedItem[]>(`/items${warehouseId ? `?warehouseId=${warehouseId}` : ""}`),
+    enabled: tab === "inventory" && narrowed,
+  });
+  const catalogCount = narrowed ? catalog.data?.length : items.data?.length;
   // The catalog endpoint caps results at 200, so a full page does not give us a total.
   const totalItems = catalogCount != null && catalogCount < 200 ? catalogCount : undefined;
   const valuation = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
   const receipts = useQuery({ queryKey: ["receipts"], queryFn: () => get<ReceiptRow[]>("/receipts") });
   const shipments = useQuery({ queryKey: ["sales-shipments"], queryFn: () => get<ShipmentRow[]>("/sales-shipments") });
   const otherTx = useQuery({ queryKey: ["other-transactions"], queryFn: () => get<OtherTx[]>("/other-transactions") });
-  const transferWarehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses"), enabled: tab === "transfers" });
   const refreshItems = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["items"] }),
@@ -98,24 +134,30 @@ export function Items() {
     ]);
   };
   const refreshList = {
-    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch(), vendors.refetch(), ...(query.size ? [catalog.refetch()] : [])]),
+    inventory: () => Promise.all([items.refetch(), valuation.refetch(), facets.refetch(), vendors.refetch(), transferWarehouses.refetch(), ...(narrowed ? [catalog.refetch()] : [])]),
     receipts: receipts.refetch,
     shipments: shipments.refetch,
     adjustments: otherTx.refetch,
     transfers: () => Promise.all([transferWarehouses.refetch(), queryClient.refetchQueries({ queryKey: ["transfers"], type: "active" })]),
   }[tab];
   const stockRows = valuation.data?.rows ?? [];
-  const onHandUnits = stockRows.reduce((sum, row) => sum + row.onHand, 0);
-  const awaitingBill = stockRows.reduce((sum, row) => sum + row.held, 0);
+  const warehouseRows = warehouseId ? (narrowed ? catalog.data : items.data) : undefined;
+  const onHandUnits = warehouseRows
+    ? warehouseRows.reduce((sum, item) => sum + stockFigures(item, undefined, true).onHand, 0)
+    : stockRows.reduce((sum, row) => sum + row.onHand, 0);
+  const awaitingBill = warehouseRows
+    ? warehouseRows.reduce((sum, item) => sum + (item.held ?? 0), 0)
+    : stockRows.reduce((sum, row) => sum + row.held, 0);
   const inventoryValue = stockRows.reduce((sum, row) => sum + row.valueCents, 0);
-  const filterCount = Number(Boolean(brand)) + Number(Boolean(category));
+  const filterCount = Number(Boolean(brand)) + Number(Boolean(category)) + Number(Boolean(warehouseId));
+  const figuresFor = (item: ListedItem) => stockFigures(item, stockRows.find((row) => row.itemId === item.id), Boolean(warehouseId));
   const csvInput = useRef<HTMLInputElement>(null);
   const inventoryToolbar = {
     label: "Filter stock",
     search: { label: "Search stock", placeholder: "Search name, SKU, brand or barcode", value: search, onChange: setSearch },
     filterCount,
     count: items.data ? { shown: items.data.length, total: totalItems, noun: "item" } : undefined,
-    clear: filterCount || search ? () => { setSearch(""); setBrand(null); setCategory(null); } : undefined,
+    clear: filterCount || search ? () => { setSearch(""); setBrand(null); setCategory(null); setWarehouse(null); } : undefined,
     viewsExtra: (
       <>
         <Menu.Label>Import items</Menu.Label>
@@ -125,11 +167,20 @@ export function Items() {
     ),
     savedViews: {
       storageKey: "stock",
-      current: Object.fromEntries([["search", search], ["brand", brand ?? ""], ["category", category ?? ""]].filter(([, value]) => value)),
-      apply: (view: Record<string, string>) => { setSearch(view.search ?? ""); setBrand(view.brand || null); setCategory(view.category || null); },
+      current: Object.fromEntries([["search", search], ["brand", brand ?? ""], ["category", category ?? ""], ["warehouse", warehouseId ?? ""]].filter(([, value]) => value)),
+      apply: (view: Record<string, string>) => { setSearch(view.search ?? ""); setBrand(view.brand || null); setCategory(view.category || null); setWarehouse(view.warehouse || null); },
     },
     filters: (
       <SimpleGrid cols={{ base: 1, xs: 2 }}>
+        {realWarehouses.length > 1 ? (
+          <Select
+            label="Warehouse"
+            data={[{ value: "all", label: "All warehouses" }, ...realWarehouses.map((warehouse) => ({ value: String(warehouse.id), label: warehouse.name }))]}
+            value={warehouseId ?? "all"}
+            onChange={setWarehouse}
+            allowDeselect={false}
+          />
+        ) : null}
         <Select label="Brand" placeholder="All brands" data={facets.data?.brands ?? []} value={brand} onChange={setBrand} clearable searchable />
         <Select label="Category" placeholder="All categories" data={facets.data?.categories ?? []} value={category} onChange={setCategory} clearable searchable />
       </SimpleGrid>
@@ -144,7 +195,11 @@ export function Items() {
       <PullToRefresh onRefresh={refreshList}>
       <PageHeader
         title="Stock"
-        subtitle={valuation.data ? `${plural(onHandUnits, "unit")} on hand · ${usd(inventoryValue)}` : "Catalog, receipts, shipments, adjustments and transfers."}
+        subtitle={
+          warehouseId
+            ? (warehouseRows ? `${plural(onHandUnits, "unit")} on hand` : "Catalog, receipts, shipments, adjustments and transfers.")
+            : (valuation.data ? `${plural(onHandUnits, "unit")} on hand · ${usd(inventoryValue)}` : "Catalog, receipts, shipments, adjustments and transfers.")
+        }
         action={{
         inventory: <Group gap="xs" wrap="wrap">
           <Button onClick={() => setAdding(true)}>+ Add item</Button>
@@ -156,7 +211,7 @@ export function Items() {
         transfers: (transferWarehouses.data?.length ?? 0) >= 2 ? <Button component={Link} {...formLink("/transfers/new")}>New transfer</Button> : null,
       }[tab]} />
       <Stack gap="md">
-        {valuation.data && awaitingBill > 0 ? (
+        {(warehouseId ? warehouseRows != null : Boolean(valuation.data)) && awaitingBill > 0 ? (
           <AlertBanner action={<Link className="pi-card-link" to="/bills">Review bills</Link>}>
             {plural(awaitingBill, "unit")} {awaitingBill === 1 ? "is" : "are"} awaiting a bill
           </AlertBanner>
@@ -183,11 +238,13 @@ export function Items() {
         label="Inventory"
         rows={items.data ?? []}
         rowKey={(i) => i.id}
-        empty={items.data ? (brand || category || debounced ? "No items match these filters." : <><div>No items yet. Add one, or import a CSV.</div><Button size="compact-md" mt="sm" onClick={() => setAdding(true)}>+ Add item</Button></>) : <Loading />}
+        empty={items.data ? (brand || category || debounced || warehouseId ? "No items match these filters." : <><div>No items yet. Add one, or import a CSV.</div><Button size="compact-md" mt="sm" onClick={() => setAdding(true)}>+ Add item</Button></>) : <Loading />}
         onOpen={(i) => (i.isBundle ? setBundleForm(i) : setEditing(i))}
         selectable={{
           filename: "stock-selected.csv",
-          csv: (i) => stockCsvRow(i, valuation.data?.rows.find((r) => r.itemId === i.id)),
+          csv: (i) => stockCsvRow(i, warehouseId
+            ? { itemId: i.id, onHand: figuresFor(i).onHand, held: figuresFor(i).held, valueCents: 0, averageCents: 0 }
+            : valuation.data?.rows.find((r) => r.itemId === i.id)),
           actions: (picked, clear) => {
             const parts = picked.filter((i) => !i.isBundle && i.trackingMode !== "SERIAL");
             return (
@@ -205,14 +262,13 @@ export function Items() {
           { key: "sku", label: "SKU", width: 170, mono: true, render: (i) => i.sku },
           { key: "bc", label: "Brand · Category", width: 190, render: (i) => [i.brand, i.category].filter(Boolean).join(" · ") || "—" },
           { key: "qty", label: "On hand", width: 160, align: "right", strong: true, render: (i) => {
-            const v = valuation.data?.rows.find((r) => r.itemId === i.id);
-            const count = i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0);
-            return <>{count}{i.isBundle ? <span className="unit"> avail.</span> : null}
-              {!i.isBundle && v?.transferInTransit ? <span className="unit"> · {v.transferInTransit} in transfer</span> : null}</>;
+            const stock = figuresFor(i);
+            return <>{stock.onHand}{i.isBundle ? <span className="unit"> avail.</span> : null}
+              {!i.isBundle && stock.transferInTransit ? <span className="unit"> · {stock.transferInTransit} in transfer</span> : null}</>;
           } },
           { key: "held", label: "Awaiting bill", width: 110, align: "right", render: (i) => {
-            const v = valuation.data?.rows.find((r) => r.itemId === i.id);
-            return !i.isBundle && v?.held ? <span className="warn" title="Counted at the dock, awaiting a bill">{v.held}</span> : "—";
+            const stock = figuresFor(i);
+            return !i.isBundle && stock.held ? <span className="warn" title="Counted at the dock, awaiting a bill">{stock.held}</span> : "—";
           } },
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
@@ -223,7 +279,7 @@ export function Items() {
           return { key: vendor?.id ?? "unassigned", label: vendor?.name ?? "Vendor not set" };
         }}
         phone={(i) => {
-          const v = valuation.data?.rows.find((r) => r.itemId === i.id);
+          const stock = figuresFor(i);
           const detail = [
             i.isBundle ? "Bundle" : null,
             i.sku + (i.isBundle ? ` · ${i.components?.map((c) => `${c.qty}× ${c.name}`).join(" + ")}` : ""),
@@ -231,16 +287,15 @@ export function Items() {
             formatMeasurements(i),
             [i.brand, i.category].filter(Boolean).join(" · ") || null,
           ].filter(Boolean).join(" · ");
-          const count = i.isBundle ? (i.available ?? 0) : (v?.onHand ?? 0);
           return {
             title: i.name,
             meta: detail,
             aside: (
               <>
-                <span className="fig">{count}</span>
+                <span className="fig">{stock.onHand}</span>
                 <span className="fig-unit">{i.isBundle ? "available" : "on hand"}{i.priceCents != null ? ` · $${(i.priceCents / 100).toFixed(2)}` : ""}</span>
-                {!i.isBundle && v?.held ? <span className="fig-unit fig-warn">{v.held} awaiting bill</span> : null}
-                {!i.isBundle && v?.transferInTransit ? <span className="fig-unit">{v.transferInTransit} in transfer</span> : null}
+                {!i.isBundle && stock.held ? <span className="fig-unit fig-warn">{stock.held} awaiting bill</span> : null}
+                {!i.isBundle && stock.transferInTransit ? <span className="fig-unit">{stock.transferInTransit} in transfer</span> : null}
                 {i.isBundle ? <Button className="row-action" size="sm" variant="light" onClick={(e) => { e.stopPropagation(); setShipping(i); }} aria-label={`Ship ${i.name}`}>Ship</Button> : null}
                 {!phone ? <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button> : null}
               </>

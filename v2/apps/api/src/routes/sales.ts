@@ -300,15 +300,19 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
     const { id } = parse(idParam, request.params);
     const so = await db.salesOrder.findUnique({ where: { id }, include: { lines: true, invoices: { orderBy: { id: "asc" }, include: { salesReturns: { where: { status: State.salesReturn.POSTED }, select: { totalCents: true } } } }, customer: true } });
     if (!so) throw notFound("Sales order");
-    const [items, warehouse] = await Promise.all([
-      db.item.findMany({ where: { id: { in: so.lines.map((l) => l.itemId) } }, select: { id: true, sku: true, name: true } }),
+    const itemIds = so.lines.map((l) => l.itemId);
+    const [items, warehouse, pools] = await Promise.all([
+      db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, sku: true, name: true } }),
       db.warehouse.findUnique({ where: { id: so.warehouseId } }),
+      // AVCO is one pool per item across warehouses (see packages/domain/src/avco.ts).
+      db.costPool.findMany({ where: { itemId: { in: itemIds } }, select: { itemId: true, qty: true } }),
     ]);
+    const costedQty = new Map(pools.map((pool) => [pool.itemId, pool.qty]));
     return {
       ...so,
       warehouse,
       ...orderTotals(so),
-      lines: so.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId) })),
+      lines: so.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId), qtyAvailableCosted: costedQty.get(l.itemId) ?? 0 })),
       invoices: so.invoices.map(({ salesReturns, ...i }) => ({ ...i, openCents: invoiceOpenCents(i, salesReturns) })),
     };
   });
@@ -643,22 +647,34 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         include: { lines: true },
       });
       if (billAndHold) {
+        const skus = new Map((await tx.item.findMany({
+          where: { id: { in: priced.map((line) => line.line.itemId) } },
+          select: { id: true, sku: true },
+        })).map((item) => [item.id, item.sku]));
         for (const line of priced) {
           const alreadyShipped = Math.min(line.qty, line.line.preInvoiceShippedQty);
-          const { costCents, lots } = await invoiceOwnedUnits({ tx, actor }, {
-            itemId: line.line.itemId, warehouseId: so.warehouseId, docNumber: number,
-            counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
-          }, line.line.id, line.qty, alreadyShipped);
-          line.cogsCents = costCents;
-          const invoiceLine = invoice.lines.find((row) => row.salesOrderLineId === line.line.id)!;
-          await tx.customerInvoiceLine.update({
-            where: { id: invoiceLine.id },
-            data: { cogsCents: costCents, custodialStock: { create: lots } },
-          });
-          await tx.salesOrderLine.update({
-            where: { id: line.line.id },
-            data: { preInvoiceShippedQty: { decrement: alreadyShipped } },
-          });
+          try {
+            const { costCents, lots } = await invoiceOwnedUnits({ tx, actor }, {
+              itemId: line.line.itemId, warehouseId: so.warehouseId, docNumber: number,
+              counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
+            }, line.line.id, line.qty, alreadyShipped);
+            line.cogsCents = costCents;
+            const invoiceLine = invoice.lines.find((row) => row.salesOrderLineId === line.line.id)!;
+            await tx.customerInvoiceLine.update({
+              where: { id: invoiceLine.id },
+              data: { cogsCents: costCents, custodialStock: { create: lots } },
+            });
+            await tx.salesOrderLine.update({
+              where: { id: line.line.id },
+              data: { preInvoiceShippedQty: { decrement: alreadyShipped } },
+            });
+          } catch (error) {
+            // issueCost remains the safety net; the SKU tells the clerk which line failed.
+            if (error instanceof DomainError && error.message.includes("on hand and costed")) {
+              throw new DomainError(`${skus.get(line.line.itemId) ?? "Item"}: ${error.message}`, error.status);
+            }
+            throw error;
+          }
         }
       }
       await transition({

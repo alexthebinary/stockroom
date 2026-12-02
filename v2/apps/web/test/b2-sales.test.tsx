@@ -121,9 +121,9 @@ test("sales order detail keeps hold-to-confirm on invoice and shipment cards", (
     client.setQueryData(["sales-order", "1"], {
       id: 1, number: "SO-00001", customerId: 4, customer: { id: 4, name: "Bayside Outfitters", termsDays: 7 },
       warehouseId: 1, warehouse: { id: 1, name: "Main" }, lifecycle: "OPEN", invoicingStatus: "NOT_INVOICED",
-      paymentStatus: "UNPAID", shippingStatus: "NOT_SHIPPED", notes: "Hold for pickup", version: 0,
+      paymentStatus: "UNPAID", shippingStatus: "NOT_SHIPPED", billAndHold: true, notes: "Hold for pickup", version: 0,
       createdAt: "2026-11-01T00:00:00Z", createdBy: "Ada",
-      lines: [{ id: 3, itemId: 8, qtyOrdered: 2, unitPriceCents: 1000, qtyShipped: 0, qtyInvoiced: 0, item: { sku: "W", name: "Widget" } }],
+      lines: [{ id: 3, itemId: 8, qtyOrdered: 2, unitPriceCents: 1000, qtyShipped: 0, qtyInvoiced: 0, qtyAvailableCosted: 2, item: { sku: "W", name: "Widget" } }],
       subtotalCents: 2000, shippingCents: 1500, taxRatePct: 8.25, taxCents: 289, totalCents: 3789, invoices: [],
     });
     client.setQueryData(["items"], []);
@@ -131,9 +131,35 @@ test("sales order detail keeps hold-to-confirm on invoice and shipment cards", (
   expect(screen.getByRole("heading", { name: "Lines" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Invoices" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Shipment" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Hold to create invoice" })).toBeTruthy();
+  const invoice = screen.getByRole("button", { name: "Hold to create invoice" });
+  expect(invoice.hasAttribute("aria-disabled")).toBe(false);
   expect(screen.getByRole("button", { name: "Hold to ship remaining" })).toBeTruthy();
   expect(screen.getByText("Sales tax (8.25%)")).toBeTruthy();
+});
+
+test("a short bill-and-hold order disables invoicing and names the shortage", () => {
+  const order = {
+    customerId: 4, customer: { id: 4, name: "Bayside Outfitters", termsDays: 7 },
+    warehouseId: 1, warehouse: { id: 1, name: "Main" }, lifecycle: "OPEN", invoicingStatus: "NOT_INVOICED",
+    paymentStatus: "UNPAID", shippingStatus: "NOT_SHIPPED", notes: null, version: 0,
+    createdAt: "2026-11-01T00:00:00Z", createdBy: "Ada",
+    lines: [{ id: 3, itemId: 8, qtyOrdered: 1, unitPriceCents: 1000, qtyShipped: 0, qtyInvoiced: 0, qtyAvailableCosted: 0, item: { sku: "G1-edu-U2", name: "Unit 2" } }],
+    subtotalCents: 1000, shippingCents: 0, taxRatePct: 0, taxCents: 0, totalCents: 1000, invoices: [],
+  };
+  mount("/sales/orders/1", "/sales/orders/:id", <SalesOrderDetail />, (client) => {
+    client.setQueryData(["sales-order", "1"], { ...order, id: 1, number: "SO-00001", billAndHold: true });
+    client.setQueryData(["items"], []);
+  });
+  expect(screen.getByRole("button", { name: "Hold to create invoice" }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("G1-edu-U2: 0 on hand and costed, 1 needed. Receive stock before invoicing.")).toBeTruthy();
+
+  cleanup();
+  mount("/sales/orders/2", "/sales/orders/:id", <SalesOrderDetail />, (client) => {
+    client.setQueryData(["sales-order", "2"], { ...order, id: 2, number: "SO-00002", billAndHold: false });
+    client.setQueryData(["items"], []);
+  });
+  expect(screen.getByRole("button", { name: "Hold to create invoice" }).hasAttribute("aria-disabled")).toBe(false);
+  expect(screen.queryByText(/Receive stock before invoicing/)).toBeNull();
 });
 
 test("invoice detail uses KPI cards and keeps payment and void holds", () => {
