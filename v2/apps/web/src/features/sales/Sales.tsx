@@ -28,6 +28,8 @@ type SalesLine = {
   qtyShipped: number;
   qtyInvoiced: number;
   qtyReturnedFromCustody?: number;
+  /** AVCO pool quantity for this item. Absent on older payloads. */
+  qtyAvailableCosted?: number;
   item?: { sku: string; name: string };
 };
 type InvoiceSummary = { id: number; number: string; status: string; totalCents: number; paidCents: number; openCents: number; dueDate: string };
@@ -38,6 +40,7 @@ type SalesOrder = {
   customer?: Customer | null;
   warehouseId: number;
   warehouse?: Warehouse | null;
+  billAndHold?: boolean | null;
   lifecycle: string;
   invoicingStatus: string;
   paymentStatus: string;
@@ -360,6 +363,25 @@ export function NewSalesOrder() {
   );
 }
 
+/**
+ * Bill-and-hold invoicing takes units out of the cost pool. Say so before the
+ * hold, in one sentence per short line. Ship-first orders cost at shipment.
+ */
+function invoiceHoldReason(order: SalesOrder): string | null {
+  if (order.billAndHold === false) return null;
+  if (order.billAndHold == null && order.lines.some((line) => line.qtyShipped > 0 || line.qtyInvoiced > 0)) return null;
+  const remaining = new Map<number, number>();
+  const short: string[] = [];
+  for (const line of order.lines) {
+    const needed = line.qtyOrdered - (line.qtyReturnedFromCustody ?? 0) - line.qtyInvoiced;
+    if (needed <= 0 || typeof line.qtyAvailableCosted !== "number") continue;
+    const have = remaining.get(line.itemId) ?? line.qtyAvailableCosted;
+    if (have < needed) short.push(`${line.item?.sku ?? "Item"}: ${Math.max(have, 0)} on hand and costed, ${needed} needed.`);
+    remaining.set(line.itemId, have - needed);
+  }
+  return short.length ? `${short.join(" ")} Receive stock before invoicing.` : null;
+}
+
 export function SalesOrderDetail() {
   const { id } = useParams();
   const queryClient = useQueryClient();
@@ -394,6 +416,7 @@ export function SalesOrderDetail() {
   const current = order.data;
   const remainingToShip = current.lines.some((line) => line.qtyOrdered > line.qtyShipped + (line.qtyReturnedFromCustody ?? 0));
   const open = current.lifecycle === "OPEN";
+  const invoiceReason = invoiceHoldReason(current);
   const sellable = (items.data ?? []).filter((item) => !item.isBundle && item.trackingMode !== "SERIAL");
   const act = async (work: () => Promise<unknown>, done: string) => {
     if (busy) return;
@@ -497,9 +520,12 @@ export function SalesOrderDetail() {
             </Group>
           ))}
           {open && current.invoicingStatus !== "INVOICED" ? (
-            <HoldToConfirmButton onConfirm={() => act(() => post(`/sales-orders/${current.id}/invoice`), "Invoice posted")} busy={busy} confirmed="Posting…">
-              Hold to create invoice
-            </HoldToConfirmButton>
+            <>
+              {invoiceReason ? <Text id="invoice-stock-reason">{invoiceReason}</Text> : null}
+              <HoldToConfirmButton onConfirm={() => act(() => post(`/sales-orders/${current.id}/invoice`), "Invoice posted")} busy={busy} disabled={invoiceReason != null} confirmed="Posting…">
+                Hold to create invoice
+              </HoldToConfirmButton>
+            </>
           ) : null}
           </Stack>
         </Card>
