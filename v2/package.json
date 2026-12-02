@@ -1,7 +1,7 @@
 {
   "name": "profitindex-v2",
   "private": true,
-  "description": "ProfitIndex v2 — mobile-first scan-to-bill WMS with a US GAAP ledger.",
+  "description": "Profit.Doctor — mobile-first scan-to-bill WMS with a US GAAP ledger.",
   "workspaces": [
     "packages/*",
     "apps/*",

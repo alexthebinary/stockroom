@@ -40,7 +40,7 @@ try {
   await mkdir(extension);
   await writeFile(join(extension, "manifest.json"), JSON.stringify({
     manifest_version: 3,
-    name: "ProfitIndex benchmark GET guard",
+    name: "Profit.Doctor benchmark GET guard",
     version: "1",
     permissions: ["declarativeNetRequest"],
     host_permissions: ["<all_urls>"],

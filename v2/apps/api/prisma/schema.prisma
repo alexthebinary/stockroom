@@ -1,4 +1,4 @@
-// ProfitIndex v2. Postgres everywhere: development, tests and production.
+// Profit.Doctor (v2). Postgres everywhere: development, tests and production.
 // Money is integer cents. Quantities are whole units. Financial records are
 // never deleted: a mistake is reversed by another entry.
 

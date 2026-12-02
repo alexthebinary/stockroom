@@ -1,4 +1,4 @@
-# ProfitIndex v2: one image, the API serving the built PWA.
+# Profit.Doctor: one image, the API serving the built PWA.
 FROM node:22-bookworm-slim AS base
 # Prisma's migration engine links OpenSSL 3, which the slim image leaves out.
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*

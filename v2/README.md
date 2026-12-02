@@ -1,4 +1,4 @@
-# ProfitIndex v2
+# Profit.Doctor (v2)
 
 A mobile-first warehouse and purchasing system with a real US GAAP ledger. A
 clerk scans incoming boxes with a phone camera; the system opens the purchase

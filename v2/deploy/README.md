@@ -1,4 +1,4 @@
-# ProfitIndex on the Dell, behind Cloudflare
+# Profit.Doctor on the Dell (retired), behind Cloudflare
 
 > **Retired 2026-12-01.** profit.doctor now runs on Cloudflare (Worker + container, `../deploy/cloudflare/`) with the database on Neon.
 > Deploy: `sh v2/deploy/ship.sh`. This runbook is kept for running the stack on a machine again.

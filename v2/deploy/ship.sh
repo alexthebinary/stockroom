@@ -6,9 +6,9 @@
 #   sh v2/deploy/ship.sh --skip-check
 #   SHIP_WAIT_S=900 sh v2/deploy/ship.sh
 #
-# The deploy itself is unchanged: profitindex-autodeploy.service runs
-# autodeploy.sh (flock, HALT check, update.sh, health wait, ntfy on failure).
-# It used to be started by a 5-minute timer; since 2026-11-29 it is started here.
+# Since 2026-12-01 the deploy is `wrangler deploy` of the Cloudflare Worker +
+# container (v2/deploy/cloudflare/). The branch is still named `profitindex`
+# (kept through the Profit.Doctor rebrand: the remote and tooling track it).
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 

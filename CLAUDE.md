@@ -1,4 +1,4 @@
-# ProfitIndex
+# Profit.Doctor (formerly ProfitIndex)
 
 Inventory, purchasing and ledger app (Fastify + Prisma + React/Mantine PWA). Everything lives in `v2/`; `PRODUCT.md` is the product brief.
 
@@ -7,3 +7,4 @@ Inventory, purchasing and ledger app (Fastify + Prisma + React/Mantine PWA). Eve
 - Docs for new users: `v2/docs/help/*.md` (loaded into the help assistant's prompt). Design: `v2/DESIGN.md`. Deploy: `v2/deploy/README.md`.
 - Tests: `cd v2 && npm ci && (cd apps/api && npx prisma generate) && npm test -w @pi/domain` (npm ci does not generate the Prisma client; both Grok jobs on 2026-11-09 lost minutes to it); API tests: `cd v2 && docker compose up -d db` (dev Postgres on :5432, never the live DB); each branch gets its own `profitindex_test_<branch>` DB, schema dropped every run, and runs on the same branch take turns via a Postgres advisory lock (2026-11-29); an explicit `TEST_DATABASE_URL` wins. `sh .claude/verify.sh` runs domain + API tests. After merging any branch that touches `schema.prisma`, run `cd v2/apps/api && npx prisma generate` before verify (stale client fails every test, 11-19 and 11-28).
 - State and history: vault `topics/profitindex.md`.
+- Rebrand (2026-12-02): user-facing text says Profit.Doctor. Internal ids keep `profitindex` on purpose, don't rename them casually: branch `profitindex` (ship.sh checks it), GitHub repo `stockroom`, IndexedDB `profitindex-outbox` (holds unsynced offline receipts), PWA cache names, Worker `profitindex-clarify` (CLARIFY_URL points at it), dev/test Postgres user and DB names, retired Dell systemd units.

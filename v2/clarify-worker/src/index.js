@@ -1,5 +1,5 @@
-// ProfitIndex clarify Worker: asks a beta tester follow-up questions about one feedback note and returns a spec.
-// The caller (the ProfitIndex API) sends the stored note and turns; the system prompt, model and tool are ours alone.
+// Profit.Doctor clarify Worker: asks a beta tester follow-up questions about one feedback note and returns a spec.
+// The caller (the Profit.Doctor API) sends the stored note and turns; the system prompt, model and tool are ours alone.
 // Pattern: PicoG1-fusion/ai-proxy. Workers AI only (free daily allocation): no binding = no AI, nothing billed.
 const MODEL = "@cf/zai-org/glm-4.7-flash";
 const MAX_BODY = 40_000;
