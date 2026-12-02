@@ -177,7 +177,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
         path: pathname,
         pageTitle: document.querySelector("h1")?.textContent?.trim() || null,
         anchor: draft,
-        context: deviceContext(),
+        context: await deviceContext(),
         author: name.trim() || null,
         screenshot: shot,
       });
