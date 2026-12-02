@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
 
@@ -139,6 +140,120 @@ describe("Sales Returns", () => {
     await expectBooksSound();
     ok(await voidReturn(saved.id));
     expect(await db.serialUnit.count({ where: { itemId: item.id } })).toBe(0);
+    await expectBooksSound();
+  });
+});
+
+async function paidSaleWithCredit() {
+  const transaction = await sale({ shippingCents: 0, taxRatePct: 0 });
+  const { admin, invoice, route, draft, post } = transaction;
+  ok(await admin.post(`${route}/payments`, { amountCents: invoice.totalCents }));
+  ok(await post(ok(await draft(1)).body.id));
+  return transaction;
+}
+
+describe("Customer refunds", () => {
+  it("posts a refund once, lists it alongside the payment and updates current and historical aging", async () => {
+    const { admin, customer, invoice, route, order } = await paidSaleWithCredit();
+    const action = { amountCents: 1200, actionId: randomUUID() };
+    const responses = await Promise.all([admin.post(`${route}/refunds`, action), admin.post(`${route}/refunds`, action)]);
+    const refund = ok(responses[0]!).body;
+    expect(ok(responses[1]!).body).toEqual(refund);
+    expect(refund).toMatchObject({ number: "CR-00001", status: "POSTED", customerId: customer.id, amountCents: 1200, version: 0 });
+    const journal = ok(await admin.get(`/api/journal?sourceType=CUSTOMER_REFUND&sourceId=${refund.id}`)).body;
+    expect(journal).toHaveLength(1);
+    expect(journal[0].lines).toHaveLength(2);
+    expect(journal[0].lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ account: expect.objectContaining({ code: "1100" }), side: "DEBIT", amountCents: 1200, customerId: customer.id }),
+      expect.objectContaining({ account: expect.objectContaining({ code: "1000" }), side: "CREDIT", amountCents: 1200 }),
+    ]));
+    expect(ok(await admin.get(route)).body).toMatchObject({
+      openCents: 0, payments: [{ number: "CP-00001", amountCents: invoice.totalCents }], refunds: [{ id: refund.id, appliedCents: 1200 }],
+    });
+    expect(ok(await admin.get(`/api/customers/${customer.id}`)).body).toMatchObject({
+      creditCents: 0, payments: [{ number: "CP-00001" }], refunds: [{ id: refund.id, allocations: [{ invoiceId: invoice.id, amountCents: 1200 }] }],
+    });
+    expect(ok(await admin.get("/api/customer-invoices")).body).toMatchObject([{ id: invoice.id, openCents: 0 }]);
+    expect(ok(await admin.get(`/api/sales-orders/${order.id}`)).body.paymentStatus).toBe("PAID");
+    expect(ok(await admin.get("/api/reports/ar-aging")).body.customers).toEqual([]);
+    const asOf = new Date(Date.parse(refund.refundedAt) - 1).toISOString();
+    expect(ok(await admin.get(`/api/reports/ar-aging?asOf=${asOf}`)).body.customers).toMatchObject([{ totalCents: -1200 }]);
+    expect((await admin.post(`${route}/refunds`, { ...action, amountCents: 1 })).status).toBe(409);
+    expect(ok(await admin.get("/api/books/check")).body).toMatchObject({ sound: true, problems: [] });
+  });
+
+  it("caps a refund at net customer credit across invoices and serializes competing refunds", async () => {
+    const { admin, customer, item, ids, route } = await paidSaleWithCredit();
+    const otherOrder = ok(await admin.post("/api/sales-orders", {
+      customerId: customer.id, warehouseId: ids.warehouse,
+      lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 700 }],
+    })).body;
+    ok(await admin.post(`/api/sales-orders/${otherOrder.id}/invoice`));
+    const overCap = await admin.post(`${route}/refunds`, { amountCents: 501 });
+    expect(overCap).toMatchObject({ status: 409, body: { error: "Only $5.00 is available to refund" } });
+    const responses = await Promise.all([
+      admin.post(`${route}/refunds`, { amountCents: 500 }),
+      admin.post(`/api/customers/${customer.id}/refunds`, { amountCents: 500 }),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const aging = ok(await admin.get("/api/reports/ar-aging")).body;
+    expect(aging.customers).toMatchObject([{ customer: { id: customer.id }, totalCents: 0, invoices: [{ openCents: -700 }, { openCents: 700 }] }]);
+    expect(await testDb().customerRefund.count()).toBe(1);
+    await expectBooksSound();
+  });
+
+  it("can consume credit from more than one invoice on a single refund", async () => {
+    const { admin, customer, item, ids, invoice, route } = await paidSaleWithCredit();
+    const otherOrder = ok(await admin.post("/api/sales-orders", {
+      customerId: customer.id, warehouseId: ids.warehouse,
+      lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 800 }],
+    })).body;
+    const otherInvoice = ok(await admin.post(`/api/sales-orders/${otherOrder.id}/invoice`)).body;
+    const otherRoute = `/api/customer-invoices/${otherInvoice.id}`;
+    ok(await admin.post(`${otherRoute}/payments`, { amountCents: 800 }));
+    const returned = ok(await admin.post(`${otherRoute}/returns`, {
+      warehouseId: ids.warehouse, reason: "Customer requested return",
+      lines: [{ invoiceLineId: otherInvoice.lines[0].id, qty: 1 }],
+    })).body;
+    ok(await admin.post(`/api/sales-returns/${returned.id}/post`));
+
+    const refund = ok(await admin.post(`${otherRoute}/refunds`, { amountCents: 1600 })).body;
+    expect(refund.allocations).toMatchObject([{ invoiceId: invoice.id, amountCents: 800 }, { invoiceId: otherInvoice.id, amountCents: 800 }]);
+    expect(ok(await admin.get(route)).body).toMatchObject({ openCents: -400, refunds: [{ id: refund.id, appliedCents: 800 }] });
+    expect(ok(await admin.get(otherRoute)).body).toMatchObject({ openCents: 0, refunds: [{ id: refund.id, appliedCents: 800 }] });
+    expect(ok(await admin.get("/api/reports/ar-aging")).body.customers).toMatchObject([{ totalCents: -400, invoices: [{ id: invoice.id }] }]);
+    await expectBooksSound();
+  });
+
+  it("uses the refund document’s bank override and voids back to the original accounts and invoice credit", async () => {
+    const { admin, invoice, route } = await paidSaleWithCredit();
+    const operating = ok(await admin.post("/api/accounts", { code: "1010", name: "Operating bank", type: "ASSET", normalSide: "DEBIT" })).body;
+    const map = ok(await admin.get("/api/transaction-map")).body;
+    const document = map.documents.find((row: { eventType: string }) => row.eventType === "CUSTOMER_REFUND");
+    expect(document).toMatchObject({ name: "Customer refund", class: "POSTING" });
+    const mapPath = `/api/transaction-map/${document.id}`;
+    ok(await admin.put(mapPath, { lines: document.lines.map((line: { role: string; side: string; label: string }) => ({
+      role: line.role, side: line.side, label: line.label, accountId: line.role === "bank" ? operating.id : null,
+    })) }));
+    const refund = ok(await admin.post(`${route}/refunds`, { amountCents: 900 })).body;
+    ok(await admin.put(mapPath, { lines: document.lines.map((line: { role: string; side: string; label: string }) => ({
+      role: line.role, side: line.side, label: line.label, accountId: null,
+    })) }));
+    expect(ok(await admin.get(route)).body.openCents).toBe(-300);
+    const voidRoute = `/api/customer-refunds/${refund.id}/void`;
+    expect((await admin.post(voidRoute, { version: 99 })).status).toBe(409);
+    expect(ok(await admin.post(voidRoute, { version: refund.version })).body).toMatchObject({ status: "VOID", version: 1 });
+    expect((await admin.post(voidRoute, { version: refund.version })).status).toBe(409);
+    const entries = await testDb().journalEntry.findMany({
+      where: { sourceType: "CUSTOMER_REFUND", sourceId: refund.id }, orderBy: { id: "asc" }, include: { lines: true },
+    });
+    expect(entries).toHaveLength(2);
+    expect(entries[1]).toMatchObject({ reversesId: entries[0]!.id });
+    expect(entries[0]!.lines).toContainEqual(expect.objectContaining({ accountId: operating.id, side: "CREDIT", amountCents: 900 }));
+    expect(entries[1]!.lines).toContainEqual(expect.objectContaining({ accountId: operating.id, side: "DEBIT", amountCents: 900 }));
+    expect(ok(await admin.get(route)).body).toMatchObject({ openCents: -1200, refunds: [{ id: refund.id, status: "VOID" }] });
+    expect(ok(await admin.get("/api/reports/ar-aging")).body.customers).toMatchObject([{ totalCents: -1200, invoices: [{ id: invoice.id }] }]);
+    expect(ok(await admin.get(`/api/reports/ar-aging?asOf=${refund.refundedAt}`)).body.customers).toMatchObject([{ totalCents: -300 }]);
     await expectBooksSound();
   });
 });

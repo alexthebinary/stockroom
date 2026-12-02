@@ -43,6 +43,103 @@ const customerBody = z.object({
   shippingAddress: addressBody,
   shippingSameAsBilling: z.boolean().nullish(),
 });
+const refundBody = z.object({
+  actionId: z.uuid().optional(),
+  amountCents: z.number().int().positive().max(2_147_483_647),
+  method: z.string().trim().min(1).max(40).default("BANK"),
+  memo: z.string().trim().max(300).nullish(),
+});
+const invoiceReturns = { where: { status: State.salesReturn.POSTED }, select: { totalCents: true } };
+const refundAllocations = {
+  include: { invoice: { select: { id: true, number: true, salesOrderId: true } } },
+  orderBy: { invoiceId: "asc" },
+} satisfies Prisma.CustomerRefund$allocationsArgs;
+
+async function customerCreditCents(db: Db | Tx, customerId: number, at = new Date()) {
+  const sides = await db.journalLine.groupBy({
+    by: ["side"],
+    where: { customerId, role: "receivable", entry: { date: { lte: at } } },
+    _sum: { amountCents: true },
+  });
+  const credit = sides.reduce((sum, line) => sum + (line.side === "CREDIT" ? 1 : -1) * (line._sum.amountCents ?? 0), 0);
+  return Math.max(0, credit);
+}
+
+async function lockCustomerInvoices(tx: Tx, customerId: number) {
+  const customer = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "Customer" WHERE id = ${customerId} FOR NO KEY UPDATE`;
+  if (!customer.length) throw notFound("Customer");
+  await tx.$queryRaw`SELECT id FROM "CustomerInvoice" WHERE "customerId" = ${customerId} ORDER BY id FOR UPDATE`;
+}
+
+async function applyRefund(tx: Tx, allocations: { invoice: { id: number; salesOrderId: number | null }; amountCents: number }[], direction: 1 | -1) {
+  const orderIds = [...new Set(allocations.flatMap(({ invoice }) => invoice.salesOrderId == null ? [] : [invoice.salesOrderId]))].sort((a, b) => a - b);
+  for (const id of orderIds) await lockOrder(tx, id);
+  for (const { invoice, amountCents } of allocations) {
+    await tx.customerInvoice.update({ where: { id: invoice.id }, data: { paidCents: { increment: direction * amountCents } } });
+  }
+  for (const id of orderIds) await refreshSalesOrder(tx, id);
+}
+
+async function recordRefund(tx: Tx, actor: string, customerId: number, requestedInvoiceId: number | null, input: z.infer<typeof refundBody>) {
+  const { actionId, amountCents, method, memo = null } = input;
+  if (actionId) {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`customer-refund:${actionId}`}, 0))::text`;
+    const saved = await tx.customerRefund.findUnique({ where: { actionId }, include: { allocations: refundAllocations } });
+    if (saved) {
+      if (saved.customerId !== customerId || saved.requestedInvoiceId !== requestedInvoiceId ||
+          saved.amountCents !== amountCents || saved.method !== method || saved.memo !== memo) {
+        throw new DomainError("This refund action was already used with different details.", 409);
+      }
+      return saved;
+    }
+  }
+  // Serialize with invoice issuance and lock existing invoices against payments and returns.
+  await lockCustomerInvoices(tx, customerId);
+  const refundedAt = new Date();
+  const credit = await customerCreditCents(tx, customerId, refundedAt);
+  if (amountCents > credit) {
+    throw new DomainError(credit ? `Only $${(credit / 100).toFixed(2)} is available to refund` : "This customer has no credit to refund", 409);
+  }
+  const invoices = await tx.customerInvoice.findMany({
+    where: { customerId, status: State.customerInvoice.POSTED },
+    include: { salesReturns: invoiceReturns },
+    orderBy: [{ invoiceDate: "asc" }, { id: "asc" }],
+  });
+  const preferred = invoices.find((invoice) => invoice.id === requestedInvoiceId);
+  if (requestedInvoiceId !== null && (!preferred || invoiceOpenCents(preferred, preferred.salesReturns) >= 0)) {
+    throw new DomainError("Choose a posted invoice with credit to refund.", 409);
+  }
+  const ordered = preferred ? [preferred, ...invoices.filter((invoice) => invoice.id !== preferred.id)] : invoices;
+  let remaining = amountCents;
+  const allocations: { invoice: { id: number; salesOrderId: number | null }; amountCents: number }[] = [];
+  for (const invoice of ordered) {
+    const applied = Math.min(remaining, -invoiceOpenCents(invoice, invoice.salesReturns));
+    if (applied <= 0) continue;
+    allocations.push({ invoice, amountCents: applied });
+    remaining -= applied;
+    if (remaining === 0) break;
+  }
+  if (remaining) throw new DomainError("There is not enough invoice credit to record this refund.", 409);
+
+  await applyRefund(tx, allocations, -1);
+  const { next } = await tx.documentCounter.upsert({
+    where: { kind: "CR" }, create: { kind: "CR", next: 2 }, update: { next: { increment: 1 } },
+  });
+  const number = `CR-${String(next - 1).padStart(5, "0")}`;
+  const refund = await tx.customerRefund.create({
+    data: {
+      number, actionId, customerId, requestedInvoiceId, amountCents, method, refundedAt, actor, memo,
+      allocations: { create: allocations.map(({ invoice, amountCents }) => ({ invoiceId: invoice.id, amountCents })) },
+    },
+    include: { allocations: refundAllocations },
+  });
+  await postEntry(tx, {
+    event: "CUSTOMER_REFUND", date: refundedAt, sourceType: "CUSTOMER_REFUND", sourceId: refund.id, actor, memo: number,
+    lines: [{ role: "receivable", customerId, amountCents }, { role: "bank", amountCents }],
+  });
+  await audit(tx, actor, "customerRefund.posted", "CustomerRefund", refund.id, { number, customerId, amountCents });
+  return refund;
+}
 
 function addressSnapshot(customer: { billingAddress: Prisma.JsonValue; shippingAddress: Prisma.JsonValue; shippingSameAsBilling: boolean | null } | null) {
   const billingAddress = customer?.billingAddress ?? Prisma.DbNull;
@@ -150,6 +247,19 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       await audit(tx, actor, "customer.updated", "Customer", id);
       return customer;
     });
+  });
+
+  app.get("/api/customers/:id", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const customer = await db.customer.findUnique({
+      where: { id },
+      include: {
+        payments: { include: { invoice: { select: { id: true, number: true } } }, orderBy: { id: "desc" } },
+        refunds: { include: { allocations: refundAllocations }, orderBy: { id: "desc" } },
+      },
+    });
+    if (!customer) throw notFound("Customer");
+    return { ...customer, creditCents: await customerCreditCents(db, id) };
   });
 
   app.get("/api/sales-orders", async (request) => {
@@ -472,10 +582,14 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
     );
     const actor = actorOf(request);
     return inTx(db, async (tx) => {
+      const [lockedCustomer] = await tx.$queryRaw<{ id: number }[]>`
+        SELECT c.id FROM "SalesOrder" s JOIN "Customer" c ON c.id = s."customerId"
+        WHERE s.id = ${id} FOR SHARE OF c`;
       await lockOrder(tx, id);
       const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true, customer: true, invoices: true } });
       if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
       if (!so.customer) throw new DomainError(`${so.number} needs a customer before it can be invoiced`, 400);
+      if (so.customer.id !== lockedCustomer?.id) throw new DomainError(`${so.number} changed customers. Reload it.`, 409);
       const open = so.lines.filter((l) => shipTarget(l) > l.qtyInvoiced);
       const wanted = body.lines ?? open.map((l) => ({ lineId: l.id, qty: shipTarget(l) - l.qtyInvoiced }));
       if (wanted.length === 0) throw new DomainError(`${so.number} is already invoiced`, 409);
@@ -602,15 +716,20 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       where: { id },
       include: {
         lines: true, payments: { orderBy: { id: "asc" } }, customer: true, salesOrder: { select: { id: true, number: true } },
+        refundAllocations: { include: { refund: true }, orderBy: { refundId: "asc" } },
         salesReturns: { select: { id: true, number: true, status: true, totalCents: true }, orderBy: { id: "asc" } },
       },
     });
     if (!invoice) throw notFound("Invoice");
     const items = await db.item.findMany({ where: { id: { in: invoice.lines.flatMap((l) => (l.itemId == null ? [] : [l.itemId])) } }, select: { id: true, sku: true, name: true } });
+    const { refundAllocations: refunds, ...detail } = invoice;
+    const openCents = invoiceOpenCents(invoice, invoice.salesReturns.filter((doc) => doc.status === State.salesReturn.POSTED));
     return {
-      ...invoice,
+      ...detail,
       taxRatePct: invoice.taxRateBps / 100,
-      openCents: invoiceOpenCents(invoice, invoice.salesReturns.filter((doc) => doc.status === State.salesReturn.POSTED)),
+      openCents,
+      creditCents: openCents < 0 ? await customerCreditCents(db, invoice.customerId) : 0,
+      refunds: refunds.map(({ refund, amountCents }) => ({ ...refund, appliedCents: amountCents })),
       lines: invoice.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId) ?? null })),
     };
   });
@@ -623,7 +742,9 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       if (!locked) throw notFound("Invoice");
       if (locked.salesOrderId) await lockOrder(tx, locked.salesOrderId);
       const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: true } } } });
-      if (invoice.paidCents > 0) throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
+      if (invoice.paidCents > 0 || await tx.customerPayment.count({ where: { invoiceId: id, status: State.payment.POSTED } })) {
+        throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
+      }
       if (await tx.salesReturn.findFirst({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { id: true } })) {
         throw new DomainError(`${invoice.number} has a posted sales return. Void the return first.`, 409);
       }
@@ -763,6 +884,60 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
     });
   });
 
+  app.post("/api/customers/:id/refunds", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const body = parse(refundBody, request.body);
+    return inTx(db, (tx) => recordRefund(tx, actorOf(request), id, null, body));
+  });
+
+  app.post("/api/customer-invoices/:id/refunds", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const body = parse(refundBody, request.body);
+    const invoice = await db.customerInvoice.findUnique({ where: { id }, select: { customerId: true } });
+    if (!invoice) throw notFound("Invoice");
+    return inTx(db, (tx) => recordRefund(tx, actorOf(request), invoice.customerId, id, body));
+  });
+
+  app.get("/api/customer-refunds/:id", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const refund = await db.customerRefund.findUnique({ where: { id }, include: { allocations: refundAllocations } });
+    if (!refund) throw notFound("Customer refund");
+    return refund;
+  });
+
+  app.post("/api/customer-refunds/:id/void", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const { version } = parse(z.object({ version: z.number().int().nonnegative().optional() }), request.body ?? {});
+    const actor = actorOf(request);
+    return inTx(db, async (tx) => {
+      const refund = await tx.customerRefund.findUnique({ where: { id }, include: { allocations: refundAllocations } });
+      if (!refund) throw notFound("Customer refund");
+      await lockCustomerInvoices(tx, refund.customerId);
+      const voidedAt = new Date();
+      await transition({
+        machine: "payment", to: State.payment.VOID, label: refund.number,
+        apply: async (sources, status) => (await tx.customerRefund.updateMany({
+          where: { id, version, status: { in: sources } },
+          data: { status, voidedAt, voidedBy: actor, version: { increment: 1 } },
+        })).count,
+        current: async () => {
+          const current = await tx.customerRefund.findUniqueOrThrow({ where: { id } });
+          if (current.status !== State.payment.VOID && version !== undefined && version !== current.version) {
+            throw new DomainError(`${refund.number} was changed by someone else. Reload it.`, 409);
+          }
+          return current.status;
+        },
+      });
+      await applyRefund(tx, refund.allocations, 1);
+      const entry = await tx.journalEntry.findFirstOrThrow({
+        where: { sourceType: "CUSTOMER_REFUND", sourceId: id, event: "CUSTOMER_REFUND", reversesId: null },
+      });
+      await reverseEntry(tx, entry.id, actor, voidedAt);
+      await audit(tx, actor, "customerRefund.voided", "CustomerRefund", id);
+      return tx.customerRefund.findUniqueOrThrow({ where: { id }, include: { allocations: refundAllocations } });
+    });
+  });
+
   /** What customers owe, by customer, aged by days past the due date. */
   app.get("/api/reports/ar-aging", async (request) => {
     const { asOf } = parse(z.object({ asOf: z.coerce.date().default(() => new Date()) }), request.query);
@@ -784,6 +959,6 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         invoices: mine.map((i) => ({ id: i.id, number: i.number, salesOrderId: i.salesOrderId, dueDate: i.dueDate, openCents: i.openCents, bucket: bucketOf(i.dueDate) })),
       };
     });
-    return { asOf, buckets, customers: byCustomer.filter((c) => c.totalCents !== 0) };
+    return { asOf, buckets, customers: byCustomer.filter((c) => c.invoices.length > 0) };
   });
 }

@@ -22,6 +22,8 @@ Open a posted invoice and choose **Return items**. Choose the receiving warehous
 
 Posting debits Sales Returns and Allowances (4050 by default), credits Accounts Receivable, and reverses the original inventory cost against Cost of Goods Sold. The journal and Transaction Map show the Sales Return entry. If the customer paid more than the new balance, the invoice and Invoices, Unpaid show a negative balance as customer credit. A posted return can be voided with **Hold to void return** while the returned stock is still available and no later return depends on it.
 
+When a customer has a net credit, open an invoice with credit or open the customer's details under **Customers**. Enter the amount under **Customer refund** and use **Hold to record refund**. Refunds are numbered CR-00001 and up, debit Accounts Receivable, and credit the bank account configured for Customer refund in the Transaction Map. The refund reduces available credit and appears under **Payments and refunds**. To reverse it, choose **Void…** on the refund and hold to confirm.
+
 Invoices opens on Unpaid when there are open balances and on All otherwise. Unpaid groups open balances by customer. Net receivables and Past due stay above both tabs, with a past-due banner when any invoice is overdue. Past-due rows show a late range of 1–30, 31–60, 61–90 or 90+ days. Open an invoice number to record a payment. Choose All to browse every invoice, including paid invoices that may still have eligible units to return.
 
 Cancel an order only before anything has shipped and before a posted invoice exists. Cancelling again leaves it cancelled. The assistant can explain these steps but cannot ship, invoice, take a payment or read a customer's balance.

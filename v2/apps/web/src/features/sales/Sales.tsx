@@ -28,6 +28,14 @@ type Addresses = { billingAddress: Address | null; shippingAddress: Address | nu
 type CustomerAddresses = Addresses & { shippingSameAsBilling: boolean | null };
 type Customer = CustomerAddresses & { id: number; name: string; termsDays: number };
 const emptyAddresses: CustomerAddresses = { billingAddress: null, shippingAddress: null, shippingSameAsBilling: null };
+type InvoiceLink = { id: number; number: string };
+type CustomerPayment = { id: number; number: string; amountCents: number; paidAt: string; method: string; invoice?: InvoiceLink };
+type CustomerRefund = {
+  id: number; number: string; status: string; version: number; amountCents: number; refundedAt: string; method: string;
+  appliedCents?: number;
+  allocations?: { invoice: InvoiceLink; amountCents: number }[];
+};
+type CustomerDetail = Customer & { creditCents: number; payments: CustomerPayment[]; refunds: CustomerRefund[] };
 type SalesLine = {
   id: number;
   itemId: number;
@@ -73,7 +81,9 @@ type Invoice = InvoiceSummary & Addresses & {
   invoiceDate: string;
   lines: { id: number; qty: number; unitPriceCents: number; amountCents: number; item?: { sku: string; name: string } | null }[];
   salesReturns?: { id: number; number: string; status: string; totalCents: number }[];
-  payments: { id: number; number: string; amountCents: number; paidAt: string; method: string }[];
+  payments: CustomerPayment[];
+  refunds?: CustomerRefund[];
+  creditCents?: number;
 };
 
 function AddressFields({ label, value, onChange }: { label: string; value: Address | null; onChange: (value: Address) => void }) {
@@ -132,19 +142,142 @@ function CustomerEditor({ customer, onSaved }: { customer?: Customer; onSaved: (
   );
 }
 
-function CustomerBook({ opened, onClose }: { opened: boolean; onClose: () => void }) {
-  const [selected, setSelected] = useState<string | null>(null);
+function CustomerBook({ opened, onClose, defaultCustomerId }: { opened: boolean; onClose: () => void; defaultCustomerId?: number }) {
+  const [selected, setSelected] = useState<string | null>(defaultCustomerId === undefined ? null : String(defaultCustomerId));
+  const [editing, setEditing] = useState(false);
   const customers = useQuery({ queryKey: ["customers"], queryFn: () => get<Customer[]>("/customers"), enabled: opened });
   const customer = customers.data?.find(({ id }) => String(id) === selected);
+  const details = useQuery({ queryKey: ["customer", selected], queryFn: () => get<CustomerDetail>(`/customers/${selected}`), enabled: opened && selected !== null });
   return (
     <Modal opened={opened} onClose={onClose} title="Customers" size="lg">
       <Stack gap="md">
         {customers.error ? <Problem error={customers.error} retry={customers.refetch} /> : null}
-        <Select label="Customer" placeholder="Choose a customer or create one" value={selected} onChange={setSelected} searchable clearable
+        <Select label="Customer" placeholder="Choose a customer or create one" value={selected} onChange={(id) => { setEditing(false); setSelected(id); }} searchable clearable
           data={(customers.data ?? []).map(({ id, name }) => ({ value: String(id), label: name }))} />
-        <CustomerEditor key={customer?.id ?? "new"} customer={customer} onSaved={({ id }) => setSelected(String(id))} />
+        {selected === null || (editing && customer) ? (
+          <CustomerEditor key={customer?.id ?? "new"} customer={customer} onSaved={({ id }) => { setSelected(String(id)); setEditing(false); }} />
+        ) : (
+          <>
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setSelected(null)}>New customer</Button>
+              <Button variant="default" disabled={!customer} onClick={() => setEditing(true)}>Edit customer</Button>
+            </Group>
+            {details.error ? <Problem error={details.error} retry={details.refetch} /> : null}
+            {details.data ? (
+              <>
+                <RefundForm route={`/customers/${selected}/refunds`} creditCents={details.data.creditCents} />
+                <CustomerCashHistory payments={details.data.payments} refunds={details.data.refunds} onInvoiceClick={onClose} />
+              </>
+            ) : <Loading />}
+          </>
+        )}
       </Stack>
     </Modal>
+  );
+}
+
+function RefundForm({ route, creditCents }: { route: string; creditCents: number }) {
+  const queryClient = useQueryClient();
+  const [amount, setAmount] = useState<number | string>("");
+  const [busy, setBusy] = useState(false);
+  const actionId = useRef<string | null>(null);
+  const submitting = useRef(false);
+  const cents = Math.round(Number(amount) * 100);
+  const canRefund = cents > 0 && cents <= creditCents;
+  const save = async () => {
+    if (!canRefund || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      actionId.current ??= crypto.randomUUID();
+      const refund = await post<CustomerRefund>(route, { amountCents: cents, actionId: actionId.current });
+      actionId.current = null;
+      setAmount("");
+      toastOk(`${refund.number} recorded`);
+      await queryClient.invalidateQueries();
+    } catch (error) {
+      toastErr(error);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  if (creditCents <= 0) return null;
+  return (
+    <Card title="Customer refund" subtitle={`${usd(creditCents)} available to refund`}>
+      <Group align="flex-end">
+        <NumberInput label="Refund amount $" value={amount} min={0} max={creditCents / 100} decimalScale={2} hideControls disabled={busy}
+          onChange={(value) => { actionId.current = null; setAmount(value); }} />
+        <HoldToConfirmButton onConfirm={save} disabled={!canRefund} busy={busy} confirmed="Recording…">
+          Hold to record refund
+        </HoldToConfirmButton>
+      </Group>
+    </Card>
+  );
+}
+
+function RefundRow({ refund, onInvoiceClick }: { refund: CustomerRefund; onInvoiceClick?: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const voidRefund = async () => {
+    setBusy(true);
+    try {
+      await post(`/customer-refunds/${refund.id}/void`, { version: refund.version });
+      setConfirming(false);
+      toastOk(`${refund.number} voided`);
+      await queryClient.invalidateQueries();
+    } catch (error) {
+      toastErr(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Group justify="space-between" gap="xs">
+      <Stack gap={4}>
+        <Text>Refund {refund.number} · {formatDate(refund.refundedAt)} · {refund.method}</Text>
+        {refund.allocations?.length ? (
+          <Group gap="xs">{refund.allocations.map(({ invoice }) => (
+            <Anchor key={invoice.id} size="sm" component={Link} to={`/sales/invoices/${invoice.id}`} onClick={onInvoiceClick}>{invoice.number}</Anchor>
+          ))}</Group>
+        ) : null}
+      </Stack>
+      <Group gap="xs">
+        <Money cents={-(refund.appliedCents ?? refund.amountCents)} />
+        <StatusPill status={refund.status} />
+        {refund.status === "POSTED" ? confirming ? (
+          <Group gap="xs">
+            <Button variant="subtle" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+            <HoldToConfirmButton tone="danger" onConfirm={voidRefund} busy={busy} confirmed="Voiding…">
+              Hold to void {refund.number}
+            </HoldToConfirmButton>
+          </Group>
+        ) : <Button variant="default" onClick={() => setConfirming(true)} aria-label={`Void ${refund.number}`}>Void…</Button> : null}
+      </Group>
+    </Group>
+  );
+}
+
+function CustomerCashHistory({ payments, refunds = [], onInvoiceClick }: {
+  payments: CustomerPayment[]; refunds?: CustomerRefund[]; onInvoiceClick?: () => void;
+}) {
+  if (!payments.length && !refunds.length) return null;
+  return (
+    <Card title={refunds.length ? "Payments and refunds" : "Payments"}>
+      <Stack gap="sm">
+        {payments.map((payment) => (
+          <Group key={payment.id} justify="space-between">
+            <Group gap="xs">
+              <Text>{payment.number} · {formatDate(payment.paidAt)} · {payment.method}</Text>
+              {payment.invoice ? <Anchor size="sm" component={Link} to={`/sales/invoices/${payment.invoice.id}`} onClick={onInvoiceClick}>{payment.invoice.number}</Anchor> : null}
+            </Group>
+            <Money cents={payment.amountCents} />
+          </Group>
+        ))}
+        {refunds.map((refund) => <RefundRow key={refund.id} refund={refund} onInvoiceClick={onInvoiceClick} />)}
+      </Stack>
+    </Card>
   );
 }
 
@@ -738,6 +871,7 @@ export function InvoiceDetail() {
   const [amount, setAmount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [voiding, setVoiding] = useState(false);
+  const [showCustomer, setShowCustomer] = useState(false);
   const amountSteps = useRef<{ increment: () => void; decrement: () => void } | null>(null);
   // Same breakpoint as theme.css: 44px on touch or under 900px, 24px with a mouse.
   const bigHit = useMediaQuery("(pointer: coarse), (max-width: 899px)") ?? false;
@@ -785,12 +919,15 @@ export function InvoiceDetail() {
           </> : null}
         </Group>}
       />
-      <Card title="Addresses">
+      <Card title="Addresses" action={current.customer ? (
+        <Button className="no-print" variant="default" size="xs" onClick={() => setShowCustomer(true)}>Customer details</Button>
+      ) : null}>
         <SimpleGrid cols={{ base: 1, xs: 2 }}>
           <InvoiceAddress label="Bill to" name={current.customer?.name} address={current.billingAddress} />
           <InvoiceAddress label="Ship to" name={current.customer?.name} address={current.shippingAddress} />
         </SimpleGrid>
       </Card>
+      {current.customer ? <CustomerBook key={current.customer.id} opened={showCustomer} onClose={() => setShowCustomer(false)} defaultCustomerId={current.customer.id} /> : null}
       <div className="pi-kpis">
         <KpiCard label="Total" value={usd(current.totalCents)} />
         <KpiCard label={current.openCents < 0 ? "Customer credit" : "Open"} value={usd(current.openCents)} tone={overdue ? "warn" : undefined} />
@@ -828,17 +965,9 @@ export function InvoiceDetail() {
           </Stack>
         </Card>
       ) : null}
-      {current.payments.length > 0 ? (
-        <Card title="Payments">
-          <Stack gap="sm">
-          {current.payments.map((payment) => (
-            <Group key={payment.id} justify="space-between">
-              <Text>{payment.number} · {formatDate(payment.paidAt)} · {payment.method}</Text>
-              <Money cents={payment.amountCents} />
-            </Group>
-          ))}
-          </Stack>
-        </Card>
+      <CustomerCashHistory payments={current.payments} refunds={current.refunds} />
+      {current.status === "POSTED" && current.openCents < 0 ? (
+        <RefundForm route={`/customer-invoices/${current.id}/refunds`} creditCents={current.creditCents ?? 0} />
       ) : null}
       {canPay ? (
         <div id="record-payment" className="record-payment" ref={paymentForm} tabIndex={-1}>
@@ -873,7 +1002,7 @@ export function InvoiceDetail() {
           </Card>
         </div>
       ) : null}
-      {current.status === "POSTED" && current.paidCents === 0 && !current.salesReturns?.some((doc) => doc.status === "POSTED") ? (
+      {current.status === "POSTED" && current.paidCents === 0 && current.payments.length === 0 && !current.salesReturns?.some((doc) => doc.status === "POSTED") ? (
         <Card title="Void invoice">
           {voiding ? (
             <Stack gap="sm">
