@@ -22,7 +22,6 @@ const returnBody = z.object({
   warehouseId: z.number().int().positive(),
   returnDate: z.iso.date().default(() => dateOnly(new Date())),
   reason: z.string().trim().min(1).max(2000),
-  refundCharges: z.boolean().default(false),
   lines: z.array(returnLine).min(1),
 });
 
@@ -123,7 +122,6 @@ async function planReturn(
   tx: Tx,
   invoice: Awaited<ReturnType<typeof loadInvoice>>,
   requested: { invoiceLineId: number; qty: number; qtyFromCustody?: number; serials: string[] }[],
-  refundCharges: boolean,
 ) {
   if (new Set(requested.map((line) => line.invoiceLineId)).size !== requested.length) {
     throw new DomainError("Select each invoice line once.", 400);
@@ -166,12 +164,14 @@ async function planReturn(
     };
   });
   const subtotalCents = lines.reduce((sum, line) => sum + line.amountCents, 0);
+  // Older posted returns could omit shipping and tax. Keep those decisions
+  // out of the cumulative charge calculation.
   const credited = invoice.salesReturns.filter((doc) => doc.refundCharges);
   const eligibleSubtotal = credited.reduce((sum, doc) => sum + doc.subtotalCents, subtotalCents);
-  const shippingCents = refundCharges ? prorate(invoice.shippingCents, eligibleSubtotal, invoice.subtotalCents) -
-    credited.reduce((sum, doc) => sum + doc.shippingCents, 0) : 0;
-  const taxCents = refundCharges ? prorate(invoice.taxCents, eligibleSubtotal, invoice.subtotalCents) -
-    credited.reduce((sum, doc) => sum + doc.taxCents, 0) : 0;
+  const shippingCents = prorate(invoice.shippingCents, eligibleSubtotal, invoice.subtotalCents) -
+    credited.reduce((sum, doc) => sum + doc.shippingCents, 0);
+  const taxCents = prorate(invoice.taxCents, eligibleSubtotal, invoice.subtotalCents) -
+    credited.reduce((sum, doc) => sum + doc.taxCents, 0);
   return { lines, totals: { subtotalCents, shippingCents, taxCents, totalCents: subtotalCents + shippingCents + taxCents } };
 }
 
@@ -242,12 +242,12 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
       if (body.returnDate < dateOnly(invoice.invoiceDate) || body.returnDate > dateOnly(new Date())) {
         throw new DomainError("Choose a return date between the invoice date and today.", 400);
       }
-      const { totals, lines } = await planReturn(tx, invoice, body.lines, body.refundCharges);
+      const { totals, lines } = await planReturn(tx, invoice, body.lines);
       const number = await nextNumber(tx, "RMA");
       const doc = await tx.salesReturn.create({
         data: {
           number, invoiceId: id, reason: body.reason, returnDate: new Date(body.returnDate), warehouseId: body.warehouseId,
-          refundCharges: body.refundCharges, createdBy: actor, ...totals,
+          refundCharges: true, createdBy: actor, ...totals,
           lines: { create: lines.map(({ invoiceLineId, qty, qtyFromCustody, serials, amountCents, costCents }) =>
             ({ invoiceLineId, qty, qtyFromCustody, serials, amountCents, costCents })) },
         },
@@ -266,10 +266,10 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
       const postedAt = new Date(Math.max(Date.now(), ...invoice.salesReturns.map((prior) => (prior.postedAt?.getTime() ?? 0) + 1)));
       await moveReturn(tx, doc, State.salesReturn.POSTED, { postedAt, postedBy: actor });
       await assertWarehouse(tx, doc.warehouseId);
-      const { totals, lines } = await planReturn(tx, invoice, doc.lines, doc.refundCharges);
+      const { totals, lines } = await planReturn(tx, invoice, doc.lines);
       const amounts: AmountLine[] = [
         { role: "salesReturns", amountCents: totals.subtotalCents },
-        { role: "shippingRevenue", amountCents: totals.shippingCents },
+        { role: "salesReturnsShipping", amountCents: totals.shippingCents },
         { role: "salesTaxPayable", amountCents: totals.taxCents },
         { role: "receivable", amountCents: totals.totalCents, customerId: invoice.customerId },
       ];
@@ -290,7 +290,7 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
         const dimensions = { amountCents: line.costCents, itemId: line.itemId, soLineId: line.soLineId };
         amounts.push({ role: "inventoryOnHand", ...dimensions }, { role: "cogs", ...dimensions });
       }
-      await tx.salesReturn.update({ where: { id }, data: totals });
+      await tx.salesReturn.update({ where: { id }, data: { ...totals, refundCharges: true } });
       await postEntry(tx, {
         event: "SALES_RETURN", date: doc.returnDate, sourceType: "SALES_RETURN", sourceId: id, actor,
         memo: `${doc.number} · ${invoice.number}`, lines: amounts,
@@ -310,8 +310,9 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
       if (doc.status === State.salesReturn.POSTED) {
         const invoice = await loadInvoice(tx, doc.invoiceId);
         const lineIds = new Set(doc.lines.map((line) => line.invoiceLineId));
+        const sharesCharges = doc.refundCharges && (invoice.shippingCents !== 0 || invoice.taxCents !== 0);
         const dependent = invoice.salesReturns.find((later) => later.postedAt && doc.postedAt && later.postedAt > doc.postedAt &&
-          ((doc.refundCharges && later.refundCharges) || later.lines.some((line) => lineIds.has(line.invoiceLineId))));
+          ((sharesCharges && later.refundCharges) || later.lines.some((line) => lineIds.has(line.invoiceLineId))));
         if (dependent) throw new DomainError(`${dependent.number} depends on this return. Void it first.`, 409);
         for (const line of doc.lines) {
           const { itemId, salesOrderLineId } = line.invoiceLine;

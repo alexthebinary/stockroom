@@ -1,4 +1,4 @@
-import { Anchor, Button, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Anchor, Button, Group, NumberInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -109,8 +109,6 @@ type Returnable = {
   invoiceDate: string;
   today: string;
   warehouseId?: number;
-  shippingCents: number;
-  taxCents: number;
   lines: { id: number; item?: ReturnItem; reason: string | null; shippedQty: number; custodyQty: number }[];
 };
 type Selection = { shipped: number; custody: number; serials: string };
@@ -139,7 +137,6 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
   const [warehouseId, setWarehouseId] = useState(warehouses.find((w) => w.id === invoice.warehouseId)?.id.toString() ?? null);
   const [date, setDate] = useState(invoice.today);
   const [reason, setReason] = useState("");
-  const [refundCharges, setRefundCharges] = useState(false);
   const [selected, setSelected] = useState<Record<number, Selection>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -171,7 +168,7 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
     setError(undefined);
     try {
       const doc = await post<ReturnSummary>(`/customer-invoices/${invoice.id}/returns`, {
-        warehouseId: Number(warehouseId), reason: reason.trim(), returnDate: date, refundCharges,
+        warehouseId: Number(warehouseId), reason: reason.trim(), returnDate: date,
         lines: quantities.filter(({ qty }) => qty > 0).map(({ line, qty, choice, serials }) => ({
           invoiceLineId: line.id, qty, qtyFromCustody: choice.custody, serials,
         })),
@@ -223,10 +220,6 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
             ))}
             {blur.show("lines", missingLines && "Enter a quantity for at least one item.") ? (
               <AlertBanner tone="error" action={null}>Enter a quantity for at least one item.</AlertBanner>
-            ) : null}
-            {invoice.shippingCents !== 0 || invoice.taxCents !== 0 ? (
-              <Checkbox label="Credit a proportional share of shipping and sales tax" checked={refundCharges}
-                onChange={(event) => setRefundCharges(event.currentTarget.checked)} />
             ) : null}
             {error ? <AlertBanner tone="error" action={null}>Draft was not saved. {error}</AlertBanner> : null}
             <Group><Button type="submit" loading={saving}>Save draft</Button></Group>

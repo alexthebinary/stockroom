@@ -268,7 +268,7 @@ async function apply(op: Planned, ctx: Ctx): Promise<Step> {
     }
     if (!target) return skip("salesReturn", "no returnable posted invoice");
     const draft = await ctx.admin.post(`/api/customer-invoices/${target.invoiceId}/returns`, {
-      warehouseId: ctx.main, refundCharges: false, reason: "Customer requested return",
+      warehouseId: ctx.main, reason: "Customer requested return",
       lines: [{ invoiceLineId: target.lineId, qty: 1 }],
     });
     if (!httpOk(draft.status)) return done("salesReturn", `salesReturn invoice=${target.invoiceId} draft=${stamp(draft)}`, false);

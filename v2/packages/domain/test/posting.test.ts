@@ -162,6 +162,27 @@ describe("GAAP guide §II.3 — Inventory adjustments", () => {
   });
 });
 
+describe("Sales return posting", () => {
+  it("reverses one of three units with separate product, shipping and tax debits", () => {
+    const returned = planEntry("SALES_RETURN", [
+      { role: "salesReturns", amountCents: 1200 },
+      { role: "salesReturnsShipping", amountCents: 1 },
+      { role: "salesTaxPayable", amountCents: 121 },
+      { role: "receivable", customerId: 1, amountCents: 1322 },
+      { role: "inventoryOnHand", itemId: 1, amountCents: 500 },
+      { role: "cogs", itemId: 1, amountCents: 500 },
+    ]);
+    expect(asTheGuideReadsIt(returned)).toEqual({
+      "Sales Returns and Allowances": 1200,
+      "Sales Returns & Allowances – Shipping/Handling": 1,
+      "Sales Tax Payable": 121,
+      "Accounts Receivable": -1322,
+      "Inventory Asset": 500,
+      "Cost of Goods Sold": -500,
+    });
+  });
+});
+
 describe("planEntry", () => {
   it("puts a negative amount on the opposite side (return variance either way)", () => {
     const lines = planEntry("PURCHASE_RETURN", [
@@ -223,7 +244,7 @@ describe("chart of accounts", () => {
       "Opening Balance Equity",
       "Sales Revenue",
       "Shipping & Handling Revenue",
-      "Sales Returns & Allowances",
+      "Sales Returns and Allowances",
       "Sales Returns & Allowances – Shipping/Handling",
       "Inventory Adjustment Gain",
       "Cost of Goods Sold",

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
 
@@ -36,8 +38,8 @@ async function sale({ qty = 4, unitCostCents = 500, shippingCents = 200, taxRate
 describe("Sales Returns", () => {
   it("returns unshipped units from custody at the invoice cost and voids by restoring custody", async () => {
     const { admin, db, stock, order, route, shipOrder, draft, post, voidReturn, custody } = await sale();
-    const saved = ok(await draft(2, { refundCharges: true })).body;
-    expect(saved).toMatchObject({ number: "RMA-00001", status: "DRAFT", subtotalCents: 2400, shippingCents: 100, taxCents: 250, totalCents: 2750 });
+    const saved = ok(await draft(2)).body;
+    expect(saved).toMatchObject({ number: "RMA-00001", status: "DRAFT", refundCharges: true, subtotalCents: 2400, shippingCents: 100, taxCents: 250, totalCents: 2750 });
     expect(await custody()).toMatchObject({ qty: 4 });
     const posted = ok(await post(saved.id)).body;
     expect(posted).toMatchObject({ status: "POSTED", lines: [{ qty: 2, qtyFromCustody: 2, costCents: 1000 }] });
@@ -49,7 +51,7 @@ describe("Sales Returns", () => {
     expect(journal).toHaveLength(1);
     expect(journal[0]).toMatchObject({ event: "SALES_RETURN", date: saved.returnDate });
     expect(journal[0].lines.map((l: { account: { code: string }; side: string; amountCents: number }) => [l.account.code, l.side, l.amountCents])).toEqual(expect.arrayContaining([
-      ["4050", "DEBIT", 2400], ["4100", "DEBIT", 100], ["2100", "DEBIT", 250], ["1100", "CREDIT", 2750],
+      ["4050", "DEBIT", 2400], ["4060", "DEBIT", 100], ["2100", "DEBIT", 250], ["1100", "CREDIT", 2750],
       ["1200", "DEBIT", 1000], ["5000", "CREDIT", 1000],
     ]));
     expect(journal[0].lines).toHaveLength(6);
@@ -83,13 +85,13 @@ describe("Sales Returns", () => {
     ok(await admin.post("/api/adjustments", { ...stock, qty: 2, unitCostCents: 900, reason: "Current cost differs" }));
     const saved = ok(await draft(1, { warehouseId: warehouse.id })).body;
     const returned = ok(await post(saved.id)).body;
-    expect(returned).toMatchObject({ status: "POSTED", totalCents: 1200, shippingCents: 0, taxCents: 0, lines: [{ qtyFromCustody: 0, costCents: 500 }] });
+    expect(returned).toMatchObject({ status: "POSTED", totalCents: 1375, shippingCents: 50, taxCents: 125, lines: [{ qtyFromCustody: 0, costCents: 500 }] });
     expect(await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: { ...stock, warehouseId: warehouse.id } } })).toMatchObject({ onHand: 1 });
     expect(await db.costPool.findUniqueOrThrow({ where: { itemId: item.id } })).toMatchObject({ qty: 3, valueCents: 2300 });
-    expect(ok(await admin.get(route)).body.openCents).toBe(-1200);
-    expect(ok(await admin.get("/api/customer-invoices")).body[0].openCents).toBe(-1200);
+    expect(ok(await admin.get(route)).body.openCents).toBe(-1375);
+    expect(ok(await admin.get("/api/customer-invoices")).body[0].openCents).toBe(-1375);
     const aging = ok(await admin.get("/api/reports/ar-aging")).body;
-    expect(aging.customers).toMatchObject([{ customer: { id: customer.id }, totalCents: -1200 }]);
+    expect(aging.customers).toMatchObject([{ customer: { id: customer.id }, totalCents: -1375 }]);
     expect((await admin.post(`${route}/payments`, { amountCents: 1 })).status).toBe(409);
     const day = new Date().toISOString().slice(0, 10);
     const movements = ok(await admin.get(`/api/reports/inventory-movement?from=${day}&to=${day}`)).body;
@@ -103,20 +105,90 @@ describe("Sales Returns", () => {
   });
 
   it("rechecks competing drafts and preserves rounding cents across partial returns", async () => {
-    const { admin, db, stock, order, route, draft, post, voidReturn } = await sale({ qty: 3, unitCostCents: 0, shippingCents: 2, taxRatePct: 0, ship: true });
-    const a = ok(await draft(2, { refundCharges: true })).body;
-    const b = ok(await draft(2, { refundCharges: true })).body;
+    const { admin, db, invoice, stock, order, route, draft, post, voidReturn } = await sale({ qty: 3, shippingCents: 4, taxRatePct: 10.1, ship: true });
+    const saved = ok(await draft(1, { refundCharges: false })).body;
+    const first = ok(await post(saved.id)).body;
+    expect(first).toMatchObject({ refundCharges: true, subtotalCents: 1200, shippingCents: 1, taxCents: 121, totalCents: 1322 });
+    const [entry] = ok(await admin.get(`/api/journal?sourceType=SALES_RETURN&sourceId=${first.id}`)).body;
+    expect(entry.lines.map((line: { account: { code: string }; side: string; amountCents: number }) =>
+      [line.account.code, line.side, line.amountCents])).toEqual(expect.arrayContaining([
+      ["4050", "DEBIT", 1200], ["4060", "DEBIT", 1], ["2100", "DEBIT", 121], ["1100", "CREDIT", 1322],
+      ["1200", "DEBIT", 500], ["5000", "CREDIT", 500],
+    ]));
+    await expectBooksSound();
+
+    const a = ok(await draft(2)).body;
+    const b = ok(await draft(2)).body;
     const responses = await Promise.all([post(a.id), post(b.id)]);
     expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
-    const first = responses.find((response) => response.status === 200)!.body;
-    expect(first.shippingCents).toBe(1);
-    expect((await admin.post(`${route}/payments`, { amountCents: 1202 })).status).toBe(409);
-    const c = ok(await draft(1, { refundCharges: true })).body;
-    expect(ok(await post(c.id)).body.shippingCents).toBe(1);
+    const last = responses.find((response) => response.status === 200)!.body;
+    for (const field of ["subtotalCents", "shippingCents", "taxCents", "totalCents"]) {
+      expect(last[field]).toBe(invoice[field] - first[field]);
+    }
+    expect((await admin.post(`${route}/payments`, { amountCents: 1 })).status).toBe(409);
     expect((await voidReturn(first.id)).status).toBe(409);
     expect(ok(await admin.get(route)).body.openCents).toBe(0);
     expect(ok(await admin.get(`/api/sales-orders/${order.id}`)).body.paymentStatus).toBe("PAID");
-    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: stock.itemId } })).toMatchObject({ qty: 3, valueCents: 0 });
+    expect(await db.costPool.findUniqueOrThrow({ where: { itemId: stock.itemId } })).toMatchObject({ qty: 3, valueCents: 1500 });
+    await expectBooksSound();
+  });
+
+  it("recalculates a legacy draft when it posts", async () => {
+    const { db, draft, post } = await sale();
+    const saved = ok(await draft(1)).body;
+    await db.salesReturn.update({ where: { id: saved.id }, data: {
+      refundCharges: false, shippingCents: 0, taxCents: 0, totalCents: saved.subtotalCents,
+    } });
+    expect(ok(await post(saved.id)).body).toMatchObject({ refundCharges: true, shippingCents: 50, taxCents: 125, totalCents: 1375 });
+    await expectBooksSound();
+  });
+
+  it("merges 4500 journal and account assignments and upgrades the existing Transaction Map", async () => {
+    const { admin, db, draft, post } = await sale({ shippingCents: 0, taxRatePct: 0 });
+    expect(await db.account.findUnique({ where: { code: "4500" } })).toBeNull();
+    const shipping = await db.account.findUniqueOrThrow({ where: { code: "4060" } });
+    expect(shipping).toMatchObject({ name: "Sales Returns & Allowances – Shipping/Handling", type: "INCOME", normalSide: "DEBIT" });
+
+    const saved = ok(await draft(1)).body;
+    ok(await post(saved.id));
+    const duplicate = await db.account.create({ data: { code: "4500", name: "Sales Returns & Allowances", type: "INCOME", normalSide: "DEBIT" } });
+    const product = await db.account.findUniqueOrThrow({ where: { code: "4050" } });
+    const document = await db.transactionDocument.findUniqueOrThrow({ where: { eventType: "SALES_RETURN" } });
+    await db.journalLine.updateMany({ where: { role: "salesReturns" }, data: { accountId: duplicate.id } });
+    await db.postingRule.update({ where: { role: "salesReturns" }, data: { accountId: duplicate.id } });
+    await db.postingRule.delete({ where: { role: "salesReturnsShipping" } });
+    await db.account.delete({ where: { id: shipping.id } });
+    await db.transactionMapLine.updateMany({ where: { documentId: document.id, role: "salesReturns" }, data: { accountId: duplicate.id } });
+    await db.transactionMapLine.updateMany({ where: { documentId: document.id, role: "salesReturnsShipping" }, data: {
+      role: "shippingRevenue", label: "Shipping & handling revenue",
+    } });
+
+    const connection = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+    await connection.connect();
+    try {
+      await connection.query(readFileSync(new URL("../prisma/migrations/20261202100000_sales_return_accounts/migration.sql", import.meta.url), "utf8"));
+    } finally {
+      await connection.end();
+    }
+
+    expect(await db.account.findUnique({ where: { code: "4500" } })).toBeNull();
+    expect(await db.journalLine.findFirstOrThrow({ where: { role: "salesReturns" } })).toMatchObject({ accountId: product.id, amountCents: 1200 });
+    expect(await db.postingRule.findUniqueOrThrow({ where: { role: "salesReturns" } })).toMatchObject({ accountId: product.id });
+    const map = ok(await admin.get("/api/transaction-map")).body;
+    const updated = map.documents.find((row: { id: number }) => row.id === document.id);
+    expect(updated.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "salesReturns", accountId: product.id }),
+      expect.objectContaining({ role: "salesReturnsShipping", side: "DEBIT", account: expect.objectContaining({ code: "4060" }) }),
+    ]));
+    expect(updated.lines.map((line: { role: string }) => line.role)).not.toContain("shippingRevenue");
+
+    const override = await db.account.findUniqueOrThrow({ where: { code: "4510" } });
+    const lines = updated.lines.map((line: { side: string; role: string; label: string; accountId: number | null }) => ({
+      ...line, accountId: line.role === "salesReturnsShipping" ? override.id : line.accountId,
+    }));
+    expect(ok(await admin.put(`/api/transaction-map/${document.id}`, { lines })).body.lines).toContainEqual(
+      expect.objectContaining({ role: "salesReturnsShipping", accountId: override.id }),
+    );
     await expectBooksSound();
   });
 

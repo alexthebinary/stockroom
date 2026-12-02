@@ -161,12 +161,13 @@ test("new return asks for a quantity with an alert banner", () => {
   mount("/sales/invoices/9/return", "/sales/invoices/:id/return", <NewSalesReturn />, (client) => {
     client.setQueryData(["returnable", "9"], {
       id: 9, number: "INV-00009", invoiceDate: "2026-11-01", today: "2026-11-29", warehouseId: 1,
-      shippingCents: 0, taxCents: 0,
+      shippingCents: 200, taxCents: 120,
       lines: [{ id: 3, item: { sku: "W", name: "Widget", trackingMode: "NONE" }, reason: null, shippedQty: 0, custodyQty: 2 }],
     });
     client.setQueryData(["warehouses"], [{ id: 1, name: "Main" }]);
   });
   expect(screen.getByRole("heading", { name: "W · Widget" })).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   expect(screen.getByRole("alert").textContent).toMatch(/Enter a quantity for at least one item/);
 });

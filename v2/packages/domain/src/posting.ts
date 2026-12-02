@@ -50,7 +50,7 @@ export const EVENTS = {
   VENDOR_REFUND: { label: "Vendor refund", sides: { bank: "DEBIT", payable: "CREDIT" } },
   SALES_RETURN: {
     label: "Sales return",
-    sides: { salesReturns: "DEBIT", shippingRevenue: "DEBIT", salesTaxPayable: "DEBIT", receivable: "CREDIT", inventoryOnHand: "DEBIT", cogs: "CREDIT" },
+    sides: { salesReturns: "DEBIT", salesReturnsShipping: "DEBIT", salesTaxPayable: "DEBIT", receivable: "CREDIT", inventoryOnHand: "DEBIT", cogs: "CREDIT" },
   },
   TRANSFER_SHIPPED: { label: "Transfer shipped", sides: {} },
   TRANSFER_RECEIVED: { label: "Transfer received", sides: {} },
