@@ -1,4 +1,4 @@
-import { Anchor, Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Badge, Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../../components/ui";
@@ -221,6 +221,29 @@ export function Guide() {
           <List.Item>
             <b>Help.</b> The help button in the header opens a panel for the screen you are on, and Home has Ask how something works at the bottom. Both answer from the help pages and can offer Take me there links. Shown when help is configured. Help does not count stock, post a document, or look up a balance.
           </List.Item>
+        </List>
+      </Section>
+
+      <Section title="Security and privacy">
+        <Badge color="orange" variant="light" mb="sm">Draft v0.1, not yet approved</Badge>
+        <Text mb="sm">
+          This is a draft. It sets out how Profit.Doctor will protect your data and what it does with it. Where a rule is not in force yet, it says so.
+        </Text>
+        <Text fw={600} mb={4}>Privacy</Text>
+        <List spacing={4} mb="sm">
+          <List.Item>We use your data only to run Profit.Doctor for you. We do not sell it or use it for advertising.</List.Item>
+          <List.Item><b>What we keep:</b> your name, email and job; the business records you enter (items, stock, orders, bills, invoices, payments, returns, customer and vendor details); feedback notes with optional screenshots and error details; questions asked to Help; and request logs for security.</List.Item>
+          <List.Item><b>AI:</b> a question to Help, with the page it was asked from, goes to our AI providers (Anthropic, TypeSafe) to produce the answer.</List.Item>
+          <List.Item><b>Who else sees it:</b> only our service providers, Cloudflare (hosting, backups, access control), Neon (database, US East), Anthropic, TypeSafe and ntfy.sh (team notifications), and only to run their service for us.</List.Item>
+          <List.Item><b>How long:</b> business records while your account is open, then deleted within 90 days unless you ask for an export; feedback 12 months after a note closes; security logs 12 months; backups 35 days.</List.Item>
+          <List.Item><b>Your rights:</b> ask to see, correct, export or delete your personal data, and we answer within 30 days. If a breach affects your data, we tell you within 72 hours of confirming it.</List.Item>
+        </List>
+        <Text fw={600} mb={4}>Security</Text>
+        <List spacing={4}>
+          <List.Item><b>In place:</b> HTTPS everywhere; data encrypted at rest; keys kept as hosting secrets, not in the code; the live site reports the exact build it runs; every posting is recorded in the journal with who and when.</List.Item>
+          <List.Item><b>Not in place yet:</b> sign-in. Today there is no password, and anyone with the link can open the app, its records and feedback. Sign-in with two-step verification (Cloudflare Access), per-company access checked on the server, and feedback limited to the team are due by 16 December 2026.</List.Item>
+          <List.Item><b>Backups:</b> the database keeps a short point-in-time history today. Nightly encrypted backups with a tested restore are due by 16 December 2026.</List.Item>
+          <List.Item><b>Changes:</b> every change is tested before it ships. Required review and automated checks on every release are due by 4 January 2027.</List.Item>
         </List>
       </Section>
     </Stack>
