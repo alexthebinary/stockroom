@@ -1,4 +1,4 @@
-import { ActionIcon, Anchor, Button, Group, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Checkbox, Group, Modal, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +19,15 @@ import { get, post, put } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
 import { returnableUnits, useReturnableInvoice } from "./Returns";
 
-type Customer = { id: number; name: string; termsDays: number };
+const addressFields = [
+  ["line1", "Address line 1"], ["line2", "Address line 2"], ["city", "City"],
+  ["region", "State / region"], ["postalCode", "Postal code"], ["country", "Country"],
+] as const;
+type Address = Partial<Record<(typeof addressFields)[number][0], string | null>>;
+type Addresses = { billingAddress: Address | null; shippingAddress: Address | null };
+type CustomerAddresses = Addresses & { shippingSameAsBilling: boolean | null };
+type Customer = CustomerAddresses & { id: number; name: string; termsDays: number };
+const emptyAddresses: CustomerAddresses = { billingAddress: null, shippingAddress: null, shippingSameAsBilling: null };
 type SalesLine = {
   id: number;
   itemId: number;
@@ -54,7 +62,7 @@ type SalesOrder = {
   totalCents: number;
   invoices?: InvoiceSummary[];
 };
-type Invoice = InvoiceSummary & {
+type Invoice = InvoiceSummary & Addresses & {
   subtotalCents: number;
   shippingCents: number;
   taxRatePct: number;
@@ -67,6 +75,90 @@ type Invoice = InvoiceSummary & {
   salesReturns?: { id: number; number: string; status: string; totalCents: number }[];
   payments: { id: number; number: string; amountCents: number; paidAt: string; method: string }[];
 };
+
+function AddressFields({ label, value, onChange }: { label: string; value: Address | null; onChange: (value: Address) => void }) {
+  return (
+    <Stack gap="xs" role="group" aria-label={label}>
+      <Text fw={600}>{label}</Text>
+      <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="xs">
+        {addressFields.map(([field, caption]) => (
+          <TextInput key={field} label={caption} maxLength={200} value={value?.[field] ?? ""} onChange={(event) => onChange({ ...value, [field]: event.currentTarget.value })} />
+        ))}
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+function CustomerAddressFields({ value, onChange }: { value: CustomerAddresses; onChange: (value: CustomerAddresses) => void }) {
+  return (
+    <Stack gap="sm">
+      <AddressFields label="Billing address" value={value.billingAddress} onChange={(billingAddress) => onChange({ ...value, billingAddress })} />
+      <Checkbox label="Shipping same as billing" checked={value.shippingSameAsBilling ?? false} onChange={(event) => onChange({ ...value, shippingSameAsBilling: event.currentTarget.checked })} />
+      {!value.shippingSameAsBilling ? <AddressFields label="Shipping address" value={value.shippingAddress} onChange={(shippingAddress) => onChange({ ...value, shippingAddress })} /> : null}
+    </Stack>
+  );
+}
+
+function CustomerEditor({ customer, onSaved }: { customer?: Customer; onSaved: (customer: Customer) => void }) {
+  const [name, setName] = useState(customer?.name ?? "");
+  const [addresses, setAddresses] = useState<CustomerAddresses>(customer ? {
+    billingAddress: customer.billingAddress, shippingAddress: customer.shippingAddress, shippingSameAsBilling: customer.shippingSameAsBilling,
+  } : emptyAddresses);
+  const [busy, setBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const save = async () => {
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    try {
+      const body = { ...addresses, name };
+      const saved = customer ? await put<Customer>(`/customers/${customer.id}`, body) : await post<Customer>("/customers", body);
+      await queryClient.invalidateQueries();
+      onSaved(saved);
+      toastOk(customer ? "Customer saved" : "Customer created");
+    } catch (error) {
+      toastErr(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <Stack gap="sm">
+        <TextInput label="Customer name" required maxLength={200} value={name} onChange={(event) => setName(event.currentTarget.value)} />
+        <CustomerAddressFields value={addresses} onChange={setAddresses} />
+        <Group justify="flex-end"><Button type="submit" loading={busy} disabled={!name.trim()}>{customer ? "Save customer" : "Create customer"}</Button></Group>
+      </Stack>
+    </form>
+  );
+}
+
+function CustomerBook({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const customers = useQuery({ queryKey: ["customers"], queryFn: () => get<Customer[]>("/customers"), enabled: opened });
+  const customer = customers.data?.find(({ id }) => String(id) === selected);
+  return (
+    <Modal opened={opened} onClose={onClose} title="Customers" size="lg">
+      <Stack gap="md">
+        {customers.error ? <Problem error={customers.error} retry={customers.refetch} /> : null}
+        <Select label="Customer" placeholder="Choose a customer or create one" value={selected} onChange={setSelected} searchable clearable
+          data={(customers.data ?? []).map(({ id, name }) => ({ value: String(id), label: name }))} />
+        <CustomerEditor key={customer?.id ?? "new"} customer={customer} onSaved={({ id }) => setSelected(String(id))} />
+      </Stack>
+    </Modal>
+  );
+}
+
+function InvoiceAddress({ label, name, address }: { label: string; name?: string; address?: Address | null }) {
+  const locality = [[address?.city, address?.region].filter(Boolean).join(", "), address?.postalCode].filter(Boolean).join(" ");
+  const lines = [address?.line1, address?.line2, locality, address?.country].filter(Boolean);
+  return (
+    <Stack gap={2} aria-label={label}>
+      <Text fw={600}>{label}</Text>
+      {name ? <Text size="sm">{name}</Text> : null}
+      {lines.length ? lines.map((line, index) => <Text size="sm" key={index}>{line}</Text>) : <Text size="sm" c="dimmed">No address on file</Text>}
+    </Stack>
+  );
+}
 
 /** Subtotal, Shipping & handling, Sales tax (rate and amount), Total: always in this order, Total last. */
 export function SalesTotals({ subtotalCents, shippingCents, taxRatePct, taxCents, totalCents }: { subtotalCents: number; shippingCents: number; taxRatePct: number; taxCents: number; totalCents: number }) {
@@ -137,6 +229,7 @@ function Axes({ order }: { order: SalesOrder }) {
 
 export function SalesOrders() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const [showCustomers, setShowCustomers] = useState(false);
   const queryClient = useQueryClient();
   const filters = readFilters(searchParams);
   const updateFilter = (key: FilterKey, value: string | null) => {
@@ -166,8 +259,12 @@ export function SalesOrders() {
       <PageHeader
         title="Sales"
         subtitle="Orders from customers, invoicing and shipping."
-        action={<Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>}
+        action={<Group gap="xs">
+          <Button variant="default" onClick={() => setShowCustomers(true)}>Customers</Button>
+          <Button component={Link} to="/sales/orders/new" leftSection={<IconPlus size={18} />}>New</Button>
+        </Group>}
       />
+      <CustomerBook opened={showCustomers} onClose={() => setShowCustomers(false)} />
       <Stack gap="md">
       <section className="pi-bills-list">
       <h2 className="visually-hidden">Sales orders</h2>
@@ -249,6 +346,7 @@ export function NewSalesOrder() {
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState("");
+  const [addresses, setAddresses] = useState(emptyAddresses);
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState([{ itemId: null as string | null, qty: 1, price: 0 }]);
@@ -273,8 +371,12 @@ export function NewSalesOrder() {
     try {
       let id = customerId ? Number(customerId) : 0;
       if (!id) {
-        const created = await post<Customer>("/customers", { name: customerName.trim() });
+        const created = await post<Customer>("/customers", { ...addresses, name: customerName.trim() });
         id = created.id;
+        await queryClient.invalidateQueries({ queryKey: ["customers"] });
+        setCustomerId(String(id));
+        setCustomerName("");
+        setAddresses(emptyAddresses);
       }
       const order = await post<SalesOrder>("/sales-orders", {
         customerId: id,
@@ -311,6 +413,9 @@ export function NewSalesOrder() {
             <TextInput label="Or a new customer" placeholder="Name" value={customerName} disabled={Boolean(customerId)} onChange={(e) => setCustomerName(e.currentTarget.value)} onBlur={form.blur("customer")} />
             <Select label="Ship from" disabled={warehouses.isLoading} data={(warehouses.data ?? []).map((w) => ({ value: String(w.id), label: w.name }))} value={warehouseId ?? (warehouses.data?.[0] ? String(warehouses.data[0].id) : null)} onChange={setWarehouseId} allowDeselect={false} />
           </SimpleGrid>
+          {!customerId && customerName.trim() ? (
+            <Stack mt="md"><CustomerAddressFields value={addresses} onChange={setAddresses} /></Stack>
+          ) : null}
         </Card>
         <Card title="Line items">
           <Stack gap="sm" role="group" aria-label="Order lines">
@@ -680,7 +785,12 @@ export function InvoiceDetail() {
           </> : null}
         </Group>}
       />
-      <Text size="sm" c="dimmed">{current.customer?.name ?? "Customer"}</Text>
+      <Card title="Addresses">
+        <SimpleGrid cols={{ base: 1, xs: 2 }}>
+          <InvoiceAddress label="Bill to" name={current.customer?.name} address={current.billingAddress} />
+          <InvoiceAddress label="Ship to" name={current.customer?.name} address={current.shippingAddress} />
+        </SimpleGrid>
+      </Card>
       <div className="pi-kpis">
         <KpiCard label="Total" value={usd(current.totalCents)} />
         <KpiCard label={current.openCents < 0 ? "Customer credit" : "Open"} value={usd(current.openCents)} tone={overdue ? "warn" : undefined} />

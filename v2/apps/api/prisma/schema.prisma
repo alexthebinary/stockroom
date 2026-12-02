@@ -775,6 +775,9 @@ model Customer {
   termsDays Int      @default(30)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
+  billingAddress        Json?
+  shippingAddress       Json?
+  shippingSameAsBilling Boolean?
 
   orders   SalesOrder[]
   invoices CustomerInvoice[]
@@ -789,6 +792,8 @@ model SalesOrder {
   billAndHold Boolean? @default(true)
   number          String   @unique
   customerId      Int?
+  billingAddress  Json?
+  shippingAddress Json?
   warehouseId     Int
   lifecycle       String   @default("OPEN")
   invoicingStatus String   @default("NOT_INVOICED")
@@ -846,6 +851,8 @@ model CustomerInvoice {
   number        String    @unique
   status        String    @default("DRAFT")
   customerId    Int
+  billingAddress Json?
+  shippingAddress Json?
   salesOrderId  Int?
   invoiceDate   DateTime
   termsDays     Int       @default(30)

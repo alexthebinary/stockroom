@@ -5,7 +5,7 @@ import type { Deps } from "../app";
 import { AGING_BUCKETS, DAY, agingBucket } from "../aging";
 import { outstandingAt, receivableHistory } from "../aging-history";
 import { audit } from "../audit";
-import { inTx, type Db, type Tx } from "../db";
+import { inTx, Prisma, type Db, type Tx } from "../db";
 import { actorOf, idParam, notFound, parse } from "../http";
 import { postEntry, reverseEntry } from "../ledger";
 import { nextNumber } from "../numbering";
@@ -22,12 +22,35 @@ const lineBody = z.object({
   qtyOrdered: z.number().int().positive(),
   unitPriceCents: z.number().int().min(0),
 });
+const addressField = z.string().trim().max(200).nullish().transform((value) => value || null);
+const addressBody = z.object({
+  line1: addressField,
+  line2: addressField,
+  city: addressField,
+  region: addressField,
+  postalCode: addressField,
+  country: addressField,
+}).nullish().transform((address) => {
+  if (address === undefined) return undefined;
+  return address && Object.values(address).some(Boolean) ? address : Prisma.DbNull;
+});
 const customerBody = z.object({
   name: z.string().trim().min(1).max(200),
   email: z.string().trim().max(200).nullish(),
   phone: z.string().trim().max(40).nullish(),
   termsDays: z.number().int().min(0).max(365).optional(),
+  billingAddress: addressBody,
+  shippingAddress: addressBody,
+  shippingSameAsBilling: z.boolean().nullish(),
 });
+
+function addressSnapshot(customer: { billingAddress: Prisma.JsonValue; shippingAddress: Prisma.JsonValue; shippingSameAsBilling: boolean | null } | null) {
+  const billingAddress = customer?.billingAddress ?? Prisma.DbNull;
+  return {
+    billingAddress,
+    shippingAddress: customer?.shippingSameAsBilling ? billingAddress : customer?.shippingAddress ?? Prisma.DbNull,
+  };
+}
 const lifecycleFilter = z.enum(["OPEN", "CANCELED", "CLOSED", "ALL"]);
 
 type OrderLine = { id: number; itemId: number; qtyOrdered: number; qtyShipped: number; qtyInvoiced: number; unitPriceCents: number };
@@ -108,9 +131,23 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
     const actor = actorOf(request);
     return inTx(db, async (tx) => {
       const customer = await tx.customer.create({
-        data: { name: body.name, email: body.email || null, phone: body.phone || null, termsDays: body.termsDays ?? 30 },
+        data: { ...body, email: body.email || null, phone: body.phone || null },
       });
       await audit(tx, actor, "customer.created", "Customer", customer.id, { name: customer.name });
+      return customer;
+    });
+  });
+
+  app.put("/api/customers/:id", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const { email, phone, ...body } = parse(customerBody.partial(), request.body);
+    const actor = actorOf(request);
+    return inTx(db, async (tx) => {
+      const customer = await tx.customer.update({
+        where: { id },
+        data: { ...body, email: email === "" ? null : email, phone: phone === "" ? null : phone },
+      });
+      await audit(tx, actor, "customer.updated", "Customer", id);
       return customer;
     });
   });
@@ -189,6 +226,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         data: {
           number,
           customerId: customer.id,
+          ...addressSnapshot(customer),
           warehouseId: warehouse.id,
           notes: body.notes,
           shippingCents: body.shippingCents ?? 0,
@@ -224,10 +262,8 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
           so.lines.some((line) => line.qtyInvoiced > 0 || line.qtyShipped > 0 || line.qtyReturnedFromCustody > 0)) {
         throw new DomainError(`${so.number} has already been invoiced or shipped for this customer`, 409);
       }
-      if (body.customerId) {
-        const customer = await tx.customer.findUnique({ where: { id: body.customerId } });
-        if (!customer || !customer.isActive) throw new DomainError("That customer was not found", 400);
-      }
+      const customer = body.customerId ? await tx.customer.findUnique({ where: { id: body.customerId } }) : null;
+      if (body.customerId && !customer?.isActive) throw new DomainError("That customer was not found", 400);
       if (body.lines) {
         await assertSellable(tx, body.lines);
         for (const existing of so.lines) {
@@ -249,6 +285,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
         where: { id },
         data: {
           customerId: body.customerId === undefined ? undefined : body.customerId,
+          ...(body.customerId !== undefined && body.customerId !== so.customerId ? addressSnapshot(customer) : {}),
           notes: body.notes === undefined ? undefined : body.notes,
           shippingCents: body.shippingCents,
           taxRateBps: body.taxRatePct === undefined ? undefined : bpsOf(body.taxRatePct),
@@ -467,6 +504,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
           number,
           status: State.customerInvoice.DRAFT,
           customerId: so.customer.id,
+          ...addressSnapshot(so.customer),
           salesOrderId: so.id,
           invoiceDate,
           termsDays,
