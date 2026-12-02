@@ -220,6 +220,51 @@ It asks you to type `RESTORE`. Then it stops the app, replaces the database,
 starts the app, and prints the books check. On a new machine, do sections 1
 and 2 first (with the same `.env`), then restore from R2.
 
+## Backups (Neon)
+
+The live database is Neon (Postgres 18). From the repository root:
+
+```bash
+sh v2/deploy/backup/neon-backup.sh
+```
+
+That builds the `profitdoctor-backup` image and writes a custom-format dump to
+`~/.local/share/profitdoctor/backups/profitdoctor-YYYYMMDD-HHMM.dump`, plus a
+`.counts` sidecar. The sidecar is the row counts of `Company`, `Account`,
+`Item`, `JournalEntry`, and `Feedback`, taken in the same snapshot as the
+dump. The newest 14 dumps are kept (`KEEP_LOCAL`). The connection string is
+the first line of `~/.config/neon/profitdoctor-direct.url` and is passed into
+the container as `PGDATABASE`.
+
+R2 is optional. When `~/.config/profitdoctor/r2.env` exists, the wrapper reads
+`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and `R2_BUCKET`
+(the same names as `.env.example`) and hands them to rclone. With no access
+key the dump stays on this machine and the job warns. A failed run posts a
+message titled `Backup FAILED` to the ntfy URL in
+`~/.config/ntfy/profitdoctor.url`.
+
+Prove a dump without writing to Neon:
+
+```bash
+sh v2/deploy/backup/drill.sh ~/.local/share/profitdoctor/backups/profitdoctor-YYYYMMDD-HHMM.dump
+```
+
+The drill restores the dump into a throwaway Postgres 18 container, prints the
+five counts, and exits 0 when they match the sidecar.
+
+A user timer runs the backup at 03:30 local and catches up if the machine was
+off (`Persistent=true`). Enabling it is a separate step:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp v2/deploy/systemd/profitdoctor-backup.service v2/deploy/systemd/profitdoctor-backup.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now profitdoctor-backup.timer
+```
+
+`ExecStart` in the service file is the path of this checkout. Change it if the
+repository lives somewhere else.
+
 ## 6. Updates
 
 ```bash
