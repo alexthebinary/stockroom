@@ -33,6 +33,32 @@ function renderAt(path: string, route: string, key: unknown[], data: unknown, el
 
 const labelOrder = (html: string) => ["Subtotal", "Shipping &amp; handling", "Sales tax (", "Total"].map((l) => html.lastIndexOf(l));
 
+it("snapshots customer addresses at order creation and invoice issue", async () => {
+  const { admin, ids, item, customer } = await setup();
+  const customerRoute = `/api/customers/${customer.id}`;
+  expect(customer).toMatchObject({ billingAddress: null, shippingAddress: null, shippingSameAsBilling: null });
+  const oldBilling = { line1: "100 Billing St", city: "Albany" };
+  const shipping = { line1: "20 Warehouse Way", city: "Troy" };
+  ok(await admin.put(customerRoute, { billingAddress: oldBilling, shippingAddress: shipping }));
+  const order = ok(await admin.post("/api/sales-orders", {
+    customerId: customer.id, warehouseId: ids.warehouse,
+    lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 1000 }],
+  })).body;
+  expect(order).toMatchObject({ billingAddress: oldBilling, shippingAddress: shipping });
+  const newBilling = { line1: "200 Invoice Ave", line2: "Suite 4", city: "Albany", region: "NY", postalCode: "12207", country: "US" };
+  ok(await admin.put(customerRoute, { billingAddress: newBilling, shippingSameAsBilling: true }));
+  const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
+  ok(await admin.put(customerRoute, { billingAddress: null, shippingSameAsBilling: false }));
+  const detail = ok(await admin.get(`/api/customer-invoices/${invoice.id}`)).body;
+  expect(detail).toMatchObject({ billingAddress: newBilling, shippingAddress: newBilling, customer: { billingAddress: null, shippingAddress: shipping } });
+  expect(ok(await admin.get(`/api/sales-orders/${order.id}`)).body).toMatchObject({ billingAddress: oldBilling, shippingAddress: shipping });
+  const html = renderAt(`/sales/invoices/${invoice.id}`, "/sales/invoices/:id", ["customer-invoice", String(invoice.id)], detail, createElement(InvoiceDetail));
+  expect(html).toContain("Bill to");
+  expect(html).toContain("Ship to");
+  expect(html.match(/200 Invoice Ave/g)).toHaveLength(2);
+  expect(html).not.toContain("20 Warehouse Way");
+});
+
 describe("feedback #54: subtotal, shipping & handling, sales tax, total", () => {
   it("computes the order's subtotal, tax on (subtotal + shipping), and total", async () => {
     const { admin, ids, item, customer } = await setup();

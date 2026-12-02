@@ -46,6 +46,7 @@ export const EVENTS = {
   // Legacy shipments expensed units in the shipment entry. Void puts that cost back in transit.
   INVOICE_UNCOSTED: { label: "Invoice void – cost back in transit", sides: { inventoryOutbound: "DEBIT", cogs: "CREDIT" } },
   CUSTOMER_PAYMENT: { label: "Customer payment", sides: { bank: "DEBIT", receivable: "CREDIT" } },
+  CUSTOMER_REFUND: { label: "Customer refund", sides: { receivable: "DEBIT", bank: "CREDIT" } },
   BILL_PAYMENT: { label: "Vendor payment", sides: { payable: "DEBIT", bank: "CREDIT" } },
   VENDOR_REFUND: { label: "Vendor refund", sides: { bank: "DEBIT", payable: "CREDIT" } },
   SALES_RETURN: {
@@ -76,6 +77,7 @@ export const BUILTIN_DOCUMENTS = {
   "INVOICE_COSTED": { name: "Sales Invoice Cost", class: "POSTING" },
   "INVOICE_UNCOSTED": { name: "Sales Invoice Void Cost", class: "POSTING" },
   "CUSTOMER_PAYMENT": { name: "Sales Invoice Payment", class: "POSTING" },
+  "CUSTOMER_REFUND": { name: "Customer refund", class: "POSTING" },
   "BILL_PAYMENT": { name: "Vendor Bill Payment", class: "POSTING" },
   "VENDOR_REFUND": { name: "Vendor Refund", class: "POSTING" },
   "SALES_RETURN": { name: "Sales Return", class: "POSTING" },

@@ -775,10 +775,14 @@ model Customer {
   termsDays Int      @default(30)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
+  billingAddress        Json?
+  shippingAddress       Json?
+  shippingSameAsBilling Boolean?
 
   orders   SalesOrder[]
   invoices CustomerInvoice[]
   payments CustomerPayment[]
+  refunds  CustomerRefund[]
 }
 
 /// lifecycle: OPEN | CANCELED (soLifecycle). The other three axes are derived
@@ -789,6 +793,8 @@ model SalesOrder {
   billAndHold Boolean? @default(true)
   number          String   @unique
   customerId      Int?
+  billingAddress  Json?
+  shippingAddress Json?
   warehouseId     Int
   lifecycle       String   @default("OPEN")
   invoicingStatus String   @default("NOT_INVOICED")
@@ -840,12 +846,14 @@ model SalesOrderLine {
 }
 
 /// status: DRAFT | POSTED | VOID (customerInvoice). Created as a draft and
-/// posted in the same transaction. paidCents is cash applied, not voided.
+/// posted in the same transaction. paidCents is applied cash net of refunds.
 model CustomerInvoice {
   id            Int       @id @default(autoincrement())
   number        String    @unique
   status        String    @default("DRAFT")
   customerId    Int
+  billingAddress Json?
+  shippingAddress Json?
   salesOrderId  Int?
   invoiceDate   DateTime
   termsDays     Int       @default(30)
@@ -869,6 +877,7 @@ model CustomerInvoice {
   salesOrder SalesOrder?           @relation(fields: [salesOrderId], references: [id])
   lines      CustomerInvoiceLine[]
   payments   CustomerPayment[]
+  refundAllocations CustomerRefundAllocation[]
   salesReturns SalesReturn[]
 
   @@index([status])
@@ -935,6 +944,43 @@ model CustomerPayment {
   customer Customer        @relation(fields: [customerId], references: [id])
   invoice  CustomerInvoice @relation(fields: [invoiceId], references: [id])
 
+  @@index([invoiceId])
+}
+
+/// POSTED | VOID (payment machine). Dr accounts receivable / Cr cash.
+model CustomerRefund {
+  id          Int       @id @default(autoincrement())
+  number      String    @unique
+  actionId    String?   @unique @db.Uuid
+  status      String    @default("POSTED")
+  version     Int       @default(0)
+  customerId  Int
+  requestedInvoiceId Int?
+  amountCents Int
+  method      String    @default("BANK")
+  refundedAt  DateTime
+  memo        String?
+  actor       String
+  createdAt   DateTime  @default(now())
+  voidedAt    DateTime?
+  voidedBy    String?
+
+  customer    Customer                   @relation(fields: [customerId], references: [id])
+  allocations CustomerRefundAllocation[]
+
+  @@index([customerId])
+}
+
+/// The invoice credits consumed by a refund, in cents.
+model CustomerRefundAllocation {
+  refundId    Int
+  invoiceId   Int
+  amountCents Int
+
+  refund  CustomerRefund  @relation(fields: [refundId], references: [id])
+  invoice CustomerInvoice @relation(fields: [invoiceId], references: [id])
+
+  @@id([refundId, invoiceId])
   @@index([invoiceId])
 }
 

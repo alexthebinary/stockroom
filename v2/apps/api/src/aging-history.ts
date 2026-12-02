@@ -1,6 +1,6 @@
 import type { AgingBucket, Overview } from "@pi/domain";
 import { DAY } from "./aging";
-import type { Tx } from "./db";
+import { Prisma, type Tx } from "./db";
 
 type Effect = { documentId: number; date: Date; cents: number };
 type DocumentSource = { type: string; ids: number[]; parent?: Map<number, number> };
@@ -54,12 +54,19 @@ export async function receivableHistory(tx: Tx, asOf: Date) {
     tx.customerPayment.findMany({ where: { invoiceId: { in: ids } }, select: { id: true, invoiceId: true } }),
     tx.salesReturn.findMany({ where: { invoiceId: { in: ids } }, select: { id: true, invoiceId: true } }),
   ]);
-  const effects = await agingEffects(tx, "receivable", asOf, [
+  const ordinaryEffects = await agingEffects(tx, "receivable", asOf, [
     { type: "CUSTOMER_INVOICE", ids },
     { type: "CUSTOMER_PAYMENT", ids: payments.map(({ id }) => id), parent: new Map(payments.map(({ id, invoiceId }) => [id, invoiceId])) },
     { type: "SALES_RETURN", ids: returns.map(({ id }) => id), parent: new Map(returns.map(({ id, invoiceId }) => [id, invoiceId])) },
   ]);
-  return { invoices, customers, effects };
+  const refundEffects = ids.length ? await tx.$queryRaw<Effect[]>`
+    SELECT a."invoiceId" AS "documentId", e.date,
+      CASE WHEN e."reversesId" IS NULL THEN a."amountCents" ELSE -a."amountCents" END AS cents
+    FROM "CustomerRefundAllocation" a
+    JOIN "JournalEntry" e ON e."sourceType" = 'CUSTOMER_REFUND' AND e."sourceId" = a."refundId"
+    WHERE a."invoiceId" IN (${Prisma.join(ids)}) AND e.date <= ${asOf}`
+    : [];
+  return { invoices, customers, effects: [...ordinaryEffects, ...refundEffects] };
 }
 
 type OverviewAging = {
@@ -79,7 +86,8 @@ export async function overviewAging(tx: Tx, previousAsOf: Date, currentAsOf: Dat
       FROM "JournalEntry" e JOIN "JournalLine" l ON l."entryId" = e.id
       WHERE e.date <= ${currentAsOf} AND l.role IN ('payable', 'receivable')
     ), attributed AS (
-      SELECT e.role, e.date, e.cents,
+      SELECT e.role, e.date,
+        CASE WHEN ra."invoiceId" IS NOT NULL THEN SIGN(e.cents) * ra."amountCents" ELSE e.cents END AS cents,
         CASE WHEN e.role = 'payable' THEN
           CASE e."sourceType"
             WHEN 'BILL' THEN e."sourceId"
@@ -91,6 +99,7 @@ export async function overviewAging(tx: Tx, previousAsOf: Date, currentAsOf: Dat
           CASE e."sourceType"
             WHEN 'CUSTOMER_INVOICE' THEN e."sourceId"
             WHEN 'CUSTOMER_PAYMENT' THEN cp."invoiceId"
+            WHEN 'CUSTOMER_REFUND' THEN ra."invoiceId"
             WHEN 'SALES_RETURN' THEN sr."invoiceId"
           END
         END AS document_id
@@ -98,6 +107,7 @@ export async function overviewAging(tx: Tx, previousAsOf: Date, currentAsOf: Dat
       LEFT JOIN "Payment" p ON e."sourceType" = 'PAYMENT' AND p.id = e."sourceId"
       LEFT JOIN "VendorCredit" vc ON e."sourceType" = 'VENDOR_CREDIT' AND vc.id = e."sourceId"
       LEFT JOIN "CustomerPayment" cp ON e."sourceType" = 'CUSTOMER_PAYMENT' AND cp.id = e."sourceId"
+      LEFT JOIN "CustomerRefundAllocation" ra ON e."sourceType" = 'CUSTOMER_REFUND' AND ra."refundId" = e."sourceId"
       LEFT JOIN "SalesReturn" sr ON e."sourceType" = 'SALES_RETURN' AND sr.id = e."sourceId"
     ), balances AS (
       SELECT role, document_id, SUM(cents) AS current_cents,
