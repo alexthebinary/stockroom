@@ -2,11 +2,6 @@ BEGIN;
 
 -- Prisma runs this migration separately in each company's schema.
 INSERT INTO "Account" ("code", "name", "type", "normalSide", "purpose")
-VALUES ('4060', 'Sales Returns & Allowances – Shipping/Handling', 'INCOME', 'DEBIT',
-        'Shipping & handling credits posted on sales returns (contra-income)')
-ON CONFLICT ("code") DO NOTHING;
-
-INSERT INTO "Account" ("code", "name", "type", "normalSide", "purpose")
 SELECT '4050', 'Sales Returns and Allowances', 'INCOME', 'DEBIT',
        'Product credits posted on sales returns (contra-income)'
 WHERE EXISTS (SELECT 1 FROM "Account" WHERE "code" = '4500')
@@ -34,7 +29,7 @@ WHERE duplicate."code" = '4500'
   AND NOT EXISTS (SELECT 1 FROM "PostingRuleChange" WHERE duplicate."id" IN ("fromAccountId", "toAccountId"));
 
 INSERT INTO "PostingRule" ("role", "accountId")
-SELECT 'salesReturnsShipping', "id" FROM "Account" WHERE "code" = '4060'
+SELECT 'salesReturnsShipping', "id" FROM "Account" WHERE "code" = '4510'
 ON CONFLICT ("role") DO NOTHING;
 
 -- Existing built-in documents keep their explicit overrides and row order.

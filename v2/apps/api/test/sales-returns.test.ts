@@ -51,7 +51,7 @@ describe("Sales Returns", () => {
     expect(journal).toHaveLength(1);
     expect(journal[0]).toMatchObject({ event: "SALES_RETURN", date: saved.returnDate });
     expect(journal[0].lines.map((l: { account: { code: string }; side: string; amountCents: number }) => [l.account.code, l.side, l.amountCents])).toEqual(expect.arrayContaining([
-      ["4050", "DEBIT", 2400], ["4060", "DEBIT", 100], ["2100", "DEBIT", 250], ["1100", "CREDIT", 2750],
+      ["4050", "DEBIT", 2400], ["4510", "DEBIT", 100], ["2100", "DEBIT", 250], ["1100", "CREDIT", 2750],
       ["1200", "DEBIT", 1000], ["5000", "CREDIT", 1000],
     ]));
     expect(journal[0].lines).toHaveLength(6);
@@ -112,7 +112,7 @@ describe("Sales Returns", () => {
     const [entry] = ok(await admin.get(`/api/journal?sourceType=SALES_RETURN&sourceId=${first.id}`)).body;
     expect(entry.lines.map((line: { account: { code: string }; side: string; amountCents: number }) =>
       [line.account.code, line.side, line.amountCents])).toEqual(expect.arrayContaining([
-      ["4050", "DEBIT", 1200], ["4060", "DEBIT", 1], ["2100", "DEBIT", 121], ["1100", "CREDIT", 1322],
+      ["4050", "DEBIT", 1200], ["4510", "DEBIT", 1], ["2100", "DEBIT", 121], ["1100", "CREDIT", 1322],
       ["1200", "DEBIT", 500], ["5000", "CREDIT", 500],
     ]));
     await expectBooksSound();
@@ -146,7 +146,8 @@ describe("Sales Returns", () => {
   it("merges 4500 journal and account assignments and upgrades the existing Transaction Map", async () => {
     const { admin, db, draft, post } = await sale({ shippingCents: 0, taxRatePct: 0 });
     expect(await db.account.findUnique({ where: { code: "4500" } })).toBeNull();
-    const shipping = await db.account.findUniqueOrThrow({ where: { code: "4060" } });
+    expect(await db.account.findUnique({ where: { code: "4060" } })).toBeNull();
+    const shipping = await db.account.findUniqueOrThrow({ where: { code: "4510" } });
     expect(shipping).toMatchObject({ name: "Sales Returns & Allowances – Shipping/Handling", type: "INCOME", normalSide: "DEBIT" });
 
     const saved = ok(await draft(1)).body;
@@ -157,7 +158,6 @@ describe("Sales Returns", () => {
     await db.journalLine.updateMany({ where: { role: "salesReturns" }, data: { accountId: duplicate.id } });
     await db.postingRule.update({ where: { role: "salesReturns" }, data: { accountId: duplicate.id } });
     await db.postingRule.delete({ where: { role: "salesReturnsShipping" } });
-    await db.account.delete({ where: { id: shipping.id } });
     await db.transactionMapLine.updateMany({ where: { documentId: document.id, role: "salesReturns" }, data: { accountId: duplicate.id } });
     await db.transactionMapLine.updateMany({ where: { documentId: document.id, role: "salesReturnsShipping" }, data: {
       role: "shippingRevenue", label: "Shipping & handling revenue",
@@ -172,17 +172,18 @@ describe("Sales Returns", () => {
     }
 
     expect(await db.account.findUnique({ where: { code: "4500" } })).toBeNull();
+    expect(await db.account.findUnique({ where: { code: "4060" } })).toBeNull();
     expect(await db.journalLine.findFirstOrThrow({ where: { role: "salesReturns" } })).toMatchObject({ accountId: product.id, amountCents: 1200 });
     expect(await db.postingRule.findUniqueOrThrow({ where: { role: "salesReturns" } })).toMatchObject({ accountId: product.id });
     const map = ok(await admin.get("/api/transaction-map")).body;
     const updated = map.documents.find((row: { id: number }) => row.id === document.id);
     expect(updated.lines).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: "salesReturns", accountId: product.id }),
-      expect.objectContaining({ role: "salesReturnsShipping", side: "DEBIT", account: expect.objectContaining({ code: "4060" }) }),
+      expect.objectContaining({ role: "salesReturnsShipping", side: "DEBIT", account: expect.objectContaining({ id: shipping.id, code: "4510" }) }),
     ]));
     expect(updated.lines.map((line: { role: string }) => line.role)).not.toContain("shippingRevenue");
 
-    const override = await db.account.findUniqueOrThrow({ where: { code: "4510" } });
+    const override = await db.account.findUniqueOrThrow({ where: { code: "4100" } });
     const lines = updated.lines.map((line: { side: string; role: string; label: string; accountId: number | null }) => ({
       ...line, accountId: line.role === "salesReturnsShipping" ? override.id : line.accountId,
     }));

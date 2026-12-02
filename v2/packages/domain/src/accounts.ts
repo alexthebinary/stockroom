@@ -28,9 +28,8 @@ export const CHART: AccountDef[] = [
   { code: "3000", name: "Opening Balance Equity", type: "EQUITY", normalSide: "CREDIT", purpose: "Offset to the opening inventory balance" },
   { code: "4000", name: "Sales Revenue", type: "INCOME", normalSide: "CREDIT", purpose: "Product sales recognised at invoicing (bill-and-hold)" },
   { code: "4050", name: "Sales Returns and Allowances", type: "INCOME", normalSide: "DEBIT", purpose: "Product credits posted on sales returns (contra-income)" },
-  { code: "4060", name: "Sales Returns & Allowances – Shipping/Handling", type: "INCOME", normalSide: "DEBIT", purpose: "Shipping & handling credits posted on sales returns (contra-income)" },
   { code: "4100", name: "Shipping & Handling Revenue", type: "INCOME", normalSide: "CREDIT", purpose: "Shipping & handling charged to customers" },
-  { code: "4510", name: "Sales Returns & Allowances – Shipping/Handling", type: "INCOME", normalSide: "DEBIT", purpose: "Refunded shipping & handling on full returns (contra-income)" },
+  { code: "4510", name: "Sales Returns & Allowances – Shipping/Handling", type: "INCOME", normalSide: "DEBIT", purpose: "Shipping & handling credits posted on sales returns (contra-income)" },
   { code: "4900", name: "Inventory Adjustment Gain", type: "INCOME", normalSide: "CREDIT", purpose: "Inventory overage / found stock" },
   { code: "5000", name: "Cost of Goods Sold", type: "EXPENSE", normalSide: "DEBIT", purpose: "Cost of units sold, at average landed cost" },
   { code: "6100", name: "Outbound Shipping Expense", type: "EXPENSE", normalSide: "DEBIT", purpose: "Actual freight-out billed by third-party carriers" },
@@ -91,5 +90,5 @@ export const DEFAULT_ROLE_ACCOUNTS: Record<Role, string> = {
   shippingRevenue: "4100",
   salesTaxPayable: "2100",
   salesReturns: "4050",
-  salesReturnsShipping: "4060",
+  salesReturnsShipping: "4510",
 };
