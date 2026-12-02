@@ -139,7 +139,8 @@ export function registerFeedback(app: FastifyInstance, { db, clarifier }: Deps) 
   app.post("/api/feedback/:id/confirm", async (request) => {
     const { id } = parse(idParam, request.params);
     const { revision } = parse(z.object({ revision: z.number().int().positive() }), request.body);
-    if (!(await db.feedback.findUnique({ where: { id }, select: { id: true } }))) throw notFound("That note");
+    const row = await db.feedback.findUnique({ where: { id }, select: { author: true, path: true } });
+    if (!row) throw notFound("That note");
     await transition({
       machine: "feedbackSpec",
       to: State.feedbackSpec.CONFIRMED,
@@ -152,6 +153,7 @@ export function registerFeedback(app: FastifyInstance, { db, clarifier }: Deps) 
       })).count,
       current: async () => (await db.feedback.findUnique({ where: { id }, select: { specState: true } }))?.specState ?? null,
     });
+    notify(`Spec confirmed #${id} by ${row.author}`, row.path, { click: `${request.protocol}://${request.headers.host}/feedback` });
     return state(id, null);
   });
 
