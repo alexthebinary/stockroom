@@ -1,4 +1,4 @@
-import { Anchor, Badge, Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Card, List, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../../components/ui";
@@ -224,8 +224,8 @@ export function Guide() {
         </List>
       </Section>
 
-      <Section title="Security and privacy">
-        <Badge color="orange" variant="light" mb="sm">Draft v0.1, not yet approved</Badge>
+      <Section title="Security and privacy (draft)">
+        <Text fw={700} c="orange.8" mb="sm">DRAFT v0.1, not yet approved. Not in force.</Text>
         <Text mb="sm">
           This is a draft. It sets out how Profit.Doctor will protect your data and what it does with it. Where a rule is not in force yet, it says so.
         </Text>
