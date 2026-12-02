@@ -1,0 +1,9 @@
+[Unit]
+Description=Profit.Doctor nightly Neon database backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh %h/Desktop/Projects/web/ProfitDoctor/v2/deploy/backup/neon-backup.sh
+TimeoutStartSec=2h

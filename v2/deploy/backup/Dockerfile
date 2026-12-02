@@ -1,5 +1,5 @@
-# pg_dump / pg_restore matching the database, plus rclone for Cloudflare R2.
-FROM postgres:16-bookworm
+# pg_dump / pg_restore matching Postgres 18 (Neon), plus rclone for Cloudflare R2.
+FROM postgres:18-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends rclone curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
