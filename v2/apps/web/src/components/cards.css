@@ -834,3 +834,47 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   box-shadow: var(--shadow-focus-signal);
   pointer-events: none;
 }
+
+.pi-home-cash-card .pi-card-heading { flex-wrap: wrap; }
+.pi-chart-controls { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
+.pi-home-cash-chart { position: relative; }
+.pi-home-cash-chart + .pi-data-summary { margin-top: var(--space-3); }
+.pi-home-cash-chart > div { transition: opacity var(--dur-slow) var(--ease-out), visibility 0s; }
+.pi-home-cash-chart > div:not([data-active]) {
+  position: absolute;
+  inset: 0 0 auto;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, var(--dur-slow);
+}
+.pi-bar-chart [data-series="in"] { --series: var(--signal); }
+.pi-bar-chart [data-series="out"] { --series: var(--chart-out); }
+.pi-bar-chart .pi-chart-legend span::before {
+  border-color: color-mix(in srgb, var(--series) 65%, var(--signal-ink));
+}
+.pi-bar-chart .pi-chart-plot:focus-visible { outline: 2px solid var(--ink); outline-offset: var(--space-1); }
+.pi-cash-bar { fill: var(--series); }
+.pi-cash-bar-top { fill: color-mix(in srgb, var(--series) 86%, var(--signal-ink)); }
+.pi-cash-bar-side { fill: color-mix(in srgb, var(--series) 68%, var(--signal-ink)); }
+.pi-cash-bar[data-future] :is(rect, polygon) {
+  fill: none;
+  stroke: color-mix(in srgb, var(--series) 65%, var(--signal-ink));
+  vector-effect: non-scaling-stroke;
+}
+.pi-cash-baseline { stroke: color-mix(in srgb, var(--ink) 48%, var(--surface-border)); }
+.pi-home-cash-chart [data-active] .pi-cash-bar-faces {
+  transform-origin: 0 0;
+  animation: pi-grow-cash-bars var(--dur-slow) var(--ease-out) both;
+}
+@keyframes pi-grow-cash-bars { from { transform: scaleY(0); } }
+
+@media (max-width: 640px) {
+  .pi-chart-controls { width: 100%; justify-content: space-between; }
+  .pi-view-switch.pi-chart-view-switch { display: inline-flex; width: max-content; min-height: var(--space-7); }
+  .pi-chart-view-switch .mantine-SegmentedControl-label { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-home-cash-chart > div { transition: none; }
+  .pi-home-cash-chart [data-active] .pi-cash-bar-faces { animation: none; }
+}

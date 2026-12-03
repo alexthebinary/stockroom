@@ -1,3 +1,4 @@
+import { useElementSize } from "@mantine/hooks";
 import type { OverviewPoint } from "@pi/domain";
 import { useId, useState, type PointerEvent } from "react";
 import { usd } from "./ui";
@@ -24,16 +25,26 @@ const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numer
 const shortUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
 const date = (value: string) => shortDate.format(new Date(value));
 const range = ({ from, through }: OverviewPoint) => from === through ? date(from) : `${date(from)} – ${date(through)}`;
+type CashChartProps = { current: OverviewPoint[]; previous: OverviewPoint[] };
 
-export function LineChart({ current, previous }: { current: OverviewPoint[]; previous: OverviewPoint[] }) {
+function cashTickStep(points: OverviewPoint[]) {
+  const peak = Math.max(0, ...points.flatMap((point) => [point.moneyInCents, point.moneyOutCents]));
+  const target = Math.max(peak / 3, 100);
+  const order = 10 ** Math.floor(Math.log10(target));
+  return Math.ceil(target / order) * order;
+}
+
+function CashReadout({ point, previous }: { point: OverviewPoint; previous?: boolean }) {
+  return <div><b>{range(point)}{previous ? " · Previous" : ""}</b><span>In {usd(point.moneyInCents)} · Out {usd(point.moneyOutCents)}</span></div>;
+}
+
+export function LineChart({ current, previous }: CashChartProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const description = useId();
   const count = Math.max(current.length, previous.length);
   if (!count) return null;
 
-  const peak = Math.max(0, ...[...current, ...previous].flatMap((point) => [point.moneyInCents, point.moneyOutCents]));
-  const order = 10 ** Math.floor(Math.log10(Math.max(peak / 3, 100)));
-  const step = Math.ceil(Math.max(peak / 3, 100) / order) * order;
+  const step = cashTickStep([...current, ...previous]);
   const top = step * 3;
   const inspect = (event: PointerEvent<HTMLDivElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -86,8 +97,8 @@ export function LineChart({ current, previous }: { current: OverviewPoint[]; pre
           </svg>
           <div className="pi-chart-tooltip" role="status" data-visible={active != null || undefined}
             data-right={active != null && active >= count / 2 || undefined}>
-            {currentPoint && <div><b>{range(currentPoint)}</b><span>In {usd(currentPoint.moneyInCents)} · Out {usd(currentPoint.moneyOutCents)}</span></div>}
-            {previousPoint && <div><b>{range(previousPoint)} · Previous</b><span>In {usd(previousPoint.moneyInCents)} · Out {usd(previousPoint.moneyOutCents)}</span></div>}
+            {currentPoint && <CashReadout point={currentPoint} />}
+            {previousPoint && <CashReadout point={previousPoint} previous />}
           </div>
         </div>
         <div className="pi-chart-ticks">
@@ -98,6 +109,126 @@ export function LineChart({ current, previous }: { current: OverviewPoint[]; pre
             return <span key={index} data-edge={edge} className={today ? "pi-chart-today" : undefined}
               aria-hidden={!today || undefined} style={{ left: `${xAt(index, count)}%` }}>
               {today ? "Today" : date((current[index] ?? previous[index])!.from)}
+            </span>;
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CashBar({ x, width, end, depth, series, future }: {
+  x: number; width: number; end: number; depth: number; series: "in" | "out"; future: boolean;
+}) {
+  const top = Math.min(0, end);
+  const bottom = Math.max(0, end);
+  const right = x + width;
+  const rise = depth * 0.45;
+  return (
+    <g className="pi-cash-bar" data-series={series} data-future={future || undefined}>
+      <rect x={x} y={top} width={width} height={bottom - top} />
+      {end !== 0 && <>
+        <polygon className="pi-cash-bar-top" points={`${x},${top} ${x + depth},${top - rise} ${right + depth},${top - rise} ${right},${top}`} />
+        <polygon className="pi-cash-bar-side" points={`${right},${top} ${right + depth},${top - rise} ${right + depth},${bottom - rise} ${right},${bottom}`} />
+      </>}
+    </g>
+  );
+}
+
+export function BarChart3D({ current, previous }: CashChartProps) {
+  const { ref, width, height } = useElementSize<HTMLDivElement>();
+  const [selected, setSelected] = useState<number | null>(null);
+  const [hovered, setHovered] = useState<number | null>(null);
+  const description = useId();
+  const count = current.length;
+  if (!count) return null;
+
+  const bucketWidth = width / count;
+  const compact = width > 0 && bucketWidth < 10;
+  const net = current.map(({ moneyInCents, moneyOutCents }) => moneyInCents - moneyOutCents);
+  const step = cashTickStep([...current, ...previous]);
+  const negativeSteps = compact ? Math.ceil(-Math.min(0, ...net) / step) : 0;
+  const ticks = Array.from({ length: 4 + negativeSteps }, (_, index) => (3 - index) * step);
+  const units = height / ((3 + negativeSteps) * step);
+  const baseline = 3 * step * units;
+  const groupWidth = Math.min(bucketWidth * 0.82, 78);
+  const depth = Math.min(7, groupWidth * 0.18);
+  const gap = depth + Math.min(3, groupWidth * 0.1);
+  const barWidth = compact ? groupWidth - depth : (groupWidth - gap - depth) / 2;
+  const center = (index: number) => (index + 0.5) * bucketWidth;
+  const indexAt = (event: PointerEvent<HTMLDivElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return Math.max(0, Math.min(count - 1, Math.floor((event.clientX - bounds.left) / bounds.width * count)));
+  };
+  const selection = hovered ?? selected;
+  const active = selection == null ? null : Math.min(selection, count - 1);
+  const today = new Date().toISOString().slice(0, 10);
+  const todayIndex = current.findIndex(({ from, through }) => from <= today && through >= today);
+  const tickIndices = [...new Set([0, Math.round((count - 1) / 3), Math.round(2 * (count - 1) / 3), count - 1, todayIndex])]
+    .filter((index) => index >= 0 && (todayIndex < 0 || index === todayIndex || Math.abs(index - todayIndex) * bucketWidth >= 56));
+
+  return (
+    <div className="pi-bar-chart">
+      <div className="pi-chart-legend" id={description}>
+        <span data-series="in">{compact ? "Net cash in" : "Money in"}</span>
+        <span data-series="out">{compact ? "Net cash out" : "Money out"}</span>
+      </div>
+      <div className="pi-chart-grid">
+        <div className="pi-chart-axis" aria-hidden="true">
+          {ticks.map((tick) => <span key={tick}>{shortUsd.format(tick / 100)}</span>)}
+        </div>
+        <div ref={ref} className="pi-chart-plot" role="group" aria-label="Money in and out. Use arrow keys to inspect each date."
+          aria-describedby={description} tabIndex={0}
+          onFocus={() => setSelected((index) => index ?? 0)} onBlur={() => setSelected(null)}
+          onPointerDown={(event) => { setHovered(null); setSelected(indexAt(event)); }}
+          onPointerMove={(event) => { if (event.pointerType !== "touch") setHovered(indexAt(event)); }}
+          onPointerLeave={() => setHovered(null)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              setHovered(null);
+              setSelected(Math.min(count - 1, Math.max(0, (active ?? 0) + (event.key === "ArrowRight" ? 1 : -1))));
+            } else if (event.key === "Escape") {
+              setHovered(null);
+              setSelected(null);
+            }
+          }}>
+          {width > 0 && height > 0 && (
+            <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+              {ticks.filter((tick) => tick !== 0).map((tick) => <line className="pi-chart-gridline" key={tick} x1="0" x2={width} y1={baseline - tick * units} y2={baseline - tick * units} />)}
+              <g transform={`translate(0 ${baseline})`}>
+                <g className="pi-cash-bar-faces">
+                  {current.map((point, index) => {
+                    const x = center(index) - groupWidth / 2;
+                    const future = point.from > today;
+                    const value = net[index]!;
+                    return <g key={point.from}>
+                      {compact ? <CashBar x={x} width={barWidth} end={-value * units} depth={depth} series={value >= 0 ? "in" : "out"} future={future} /> : <>
+                        <CashBar x={x} width={barWidth} end={-point.moneyInCents * units} depth={depth} series="in" future={future} />
+                        <CashBar x={x + barWidth + gap} width={barWidth} end={-point.moneyOutCents * units} depth={depth} series="out" future={future} />
+                      </>}
+                    </g>;
+                  })}
+                </g>
+              </g>
+              <line className="pi-cash-baseline" x1="0" x2={width} y1={baseline} y2={baseline} />
+              {active != null && <line className="pi-chart-cursor" x1={center(active)} x2={center(active)} y1="0" y2={height} />}
+            </svg>
+          )}
+          <div className="pi-chart-tooltip" role="status" data-visible={active != null || undefined}
+            data-right={active != null && active >= count / 2 || undefined}>
+            {active != null && <CashReadout point={current[active]!} />}
+          </div>
+        </div>
+        <div className="pi-chart-ticks">
+          {tickIndices.map((index) => {
+            const today = index === todayIndex;
+            const x = center(index);
+            const edge = count === 1 || width === 0 ? undefined : x < 26 ? "start" : width - x < 26 ? "end" : undefined;
+            const position = edge === "start" ? 0 : edge === "end" ? 100 : (index + 0.5) * 100 / count;
+            return <span key={index} data-edge={edge} className={today ? "pi-chart-today" : undefined}
+              aria-hidden={!today || undefined} style={{ left: `${position}%` }}>
+              {today ? "Today" : date(current[index]!.from)}
             </span>;
           })}
         </div>
