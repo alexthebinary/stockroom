@@ -457,6 +457,7 @@ export function SalesOrders() {
               { key: "shipping", label: "Shipping", width: 140, render: (order) => <StatusPill status={order.shippingStatus} label={order.shippingStatus === "PARTIAL" ? "Part shipped" : undefined} /> },
               { key: "total", label: "Total", width: 120, align: "right", strong: true, render: (order) => <Money cents={order.totalCents} /> },
             ]}
+            totals={[{ key: "total", label: "Total", kind: "sum", format: "money", value: (order) => order.totalCents }]}
             phoneGroup={(order) => ({ key: order.customerId ?? "unassigned", label: order.customer?.name ?? "Customer not set" })}
             phone={(order, grouped) => ({
               title: grouped ? order.number : `${order.number} · ${order.customer?.name ?? "Customer not set"}`,
@@ -928,6 +929,11 @@ function AllInvoices({ rows, viewSwitch }: { rows: Invoice[]; viewSwitch: ReactN
         search: { label: "Search invoices", placeholder: "Invoice number, customer or sales order", value: search, onChange: setSearch },
         count: { shown: filtered.length, total: rows.length, noun: "invoice" },
         clear: search ? () => setSearch("") : undefined,
+        savedViews: {
+          storageKey: "customer-invoices",
+          current: search ? { search } : {},
+          apply: (values) => setSearch(values.search ?? ""),
+        },
       }}
       label="Invoices"
       rows={filtered}
@@ -942,6 +948,10 @@ function AllInvoices({ rows, viewSwitch }: { rows: Invoice[]; viewSwitch: ReactN
         { key: "due", label: "Due", width: 120, render: (invoice) => formatDate(invoice.dueDate) },
         { key: "status", label: "Status", width: 110, render: (invoice) => invoice.status },
         { key: "open", label: "Open", width: 120, align: "right", strong: true, render: (invoice) => <Money cents={invoice.openCents} /> },
+      ]}
+      totals={[
+        { key: "total", label: "Total", kind: "sum", format: "money", value: (invoice) => invoice.totalCents },
+        { key: "open", label: "Balance", kind: "sum", format: "money", value: (invoice) => invoice.openCents },
       ]}
       phoneActions={(invoice) => invoice.status === "POSTED" && invoice.openCents > 0 ? invoicePaymentAction(invoice.id, "all") : null}
       phoneGroup={(invoice) => ({ key: invoice.customer?.id ?? "unassigned", label: invoice.customer?.name ?? "Customer not set" })}

@@ -162,6 +162,11 @@ function BillList({ rows, review, items, viewSwitch }: { rows: Bill[]; review: b
         search: { label: "Search bills", placeholder: "Bill number, vendor, invoice or purchase order", value: search, onChange: setSearch },
         count: { shown: filtered.length, total: rows.length, noun: "bill" },
         clear: search ? () => setSearch("") : undefined,
+        savedViews: {
+          storageKey: "bills",
+          current: search ? { search } : {},
+          apply: (values) => setSearch(values.search ?? ""),
+        },
       }}
       label="Bills"
       rows={filtered}
@@ -192,6 +197,15 @@ function BillList({ rows, review, items, viewSwitch }: { rows: Bill[]; review: b
         { key: "status", label: "Status", width: 94, render: billStatus },
         { key: "amount", label: "Amount", width: 110, align: "right", strong: true, render: (b) => <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} /> },
       ]}
+      totals={review
+        ? [
+            { key: "amount", label: "Total", kind: "sum", format: "money", value: (b) => b.totalCents },
+            { key: "balance", label: "Balance due", kind: "sum", format: "money", value: () => 0 },
+          ]
+        : [
+            { key: "total", label: "Total", kind: "sum", format: "money", value: (b) => b.totalCents },
+            { key: "amount", label: "Balance due", kind: "sum", format: "money", value: (b) => (b.status === "POSTED" ? (b.openCents ?? b.totalCents - (b.paidCents ?? 0) - (b.creditedCents ?? 0)) : 0) },
+          ]}
       phoneActions={(b) => billActions(b, review ? "review" : "all")}
       phoneGroup={(b) => ({ key: b.vendor?.id ?? "unassigned", label: b.vendor?.name ?? "Vendor not set" })}
       phone={(b, grouped) => ({
