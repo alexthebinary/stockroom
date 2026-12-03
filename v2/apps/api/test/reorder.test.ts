@@ -7,7 +7,9 @@ describe("reorder", () => {
     const { admin, clerk, ids } = await sampleCompany();
     const other = ok(await admin.post("/api/vendors", { name: "Other Supply", kind: "SUPPLIER" })).body;
 
-    ok(await admin.put(`/api/items/${ids.widget}`, { reorderPoint: 10, reorderQty: 3, lastCostCents: 4321 }));
+    ok(await admin.put(`/api/items/${ids.widget}`, { reorderPoint: 10, reorderQty: 3 }));
+    // Last cost comes from bills (the item guard refuses it on PUT); set it directly for this fixture.
+    await testDb().item.update({ where: { id: ids.widget }, data: { lastCostCents: 4321 } });
     await testDb().stockBalance.create({ data: { itemId: ids.widget, warehouseId: ids.warehouse, onHand: 4 } });
     ok(await admin.post("/api/purchase-orders", {
       vendorId: ids.supplier,
