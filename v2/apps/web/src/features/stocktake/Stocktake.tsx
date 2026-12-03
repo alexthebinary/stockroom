@@ -171,6 +171,7 @@ function CountStep({
 }) {
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   // On hand at this warehouse. Rows with nothing here are omitted, so a listed item missing from this result is expected 0.
+  // A row that is present without a numeric onHand is unknown, not zero: the per-item fetch fills it in.
   const stock = useQuery({
     queryKey: ["stocktake-on-hand", warehouse.id],
     queryFn: () => get<{ id: number; onHand?: number }[]>(`/items?warehouseId=${warehouse.id}`),
@@ -189,20 +190,39 @@ function CountStep({
     if (cached != null) return cached;
     if (!stock.isSuccess) return null;
     const row = stock.data?.find((item) => item.id === itemId);
-    if (row && typeof row.onHand === "number") return row.onHand;
+    if (row) return typeof row.onHand === "number" ? row.onHand : null;
     if (items.data?.some((item) => item.id === itemId)) return 0;
     return null;
   };
 
+  const ensureExpected = async (itemId: number) => {
+    if (expectedQty(itemId) != null || loading.current.has(itemId)) return;
+    loading.current.add(itemId);
+    try {
+      const detail = await get<ItemStock>(`/items/${itemId}`);
+      const expected = detail.balances.find((balance) => balance.warehouseId === warehouse.id)?.onHand ?? 0;
+      expectedCache.current.set(itemId, expected);
+      setLines((prev) => prev.map((line) => (line.itemId === itemId ? { ...line, expected, ready: true } : line)));
+    } catch (error) {
+      toastErr(error);
+    } finally {
+      loading.current.delete(itemId);
+    }
+  };
+
   useEffect(() => {
     if (!stock.isSuccess) return;
+    const unknown = new Set<number>();
     for (const row of stock.data ?? []) {
       if (typeof row.onHand === "number") expectedCache.current.set(row.id, row.onHand);
+      else unknown.add(row.id);
     }
     setLines((prev) => {
       let dirty = false;
       const next = prev.map((line) => {
         if (line.ready) return line;
+        // Present, but onHand is not a number: unknown. Leave it for the per-item fetch.
+        if (unknown.has(line.itemId)) return line;
         const known = expectedCache.current.get(line.itemId);
         const listed = items.data?.some((item) => item.id === line.itemId) ?? false;
         if (known == null && !listed) return line;
@@ -211,15 +231,20 @@ function CountStep({
       });
       return dirty ? next : prev;
     });
+    // Lines already on screen were waiting on this list. A missing number is not zero.
+    for (const line of lines) {
+      if (!line.ready && unknown.has(line.itemId)) void ensureExpected(line.itemId);
+    }
+    // `lines` is the list at the moment the stock query settles. Later adds fetch themselves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stock.isSuccess, stock.data, items.data, setLines]);
 
   const pasteItems = useMemo(
-    () => (items.data ?? []).map((item) => ({
-      id: item.id,
-      sku: item.sku,
-      name: item.name,
-      barcode: item.barcodes?.[0]?.code ?? null,
-    })),
+    () => (items.data ?? []).flatMap((item) => {
+      const codes = [...new Set((item.barcodes ?? []).map((barcode) => barcode.code.trim()).filter((code) => code !== ""))];
+      if (codes.length === 0) return [{ id: item.id, sku: item.sku, name: item.name }];
+      return codes.map((barcode) => ({ id: item.id, sku: item.sku, name: item.name, barcode }));
+    }),
     [items.data],
   );
 
@@ -274,21 +299,6 @@ function CountStep({
       return "warn";
     }
     return (await addCount(item)) ? "ok" : "error";
-  };
-
-  const ensureExpected = async (itemId: number) => {
-    if (expectedQty(itemId) != null || loading.current.has(itemId)) return;
-    loading.current.add(itemId);
-    try {
-      const detail = await get<ItemStock>(`/items/${itemId}`);
-      const expected = detail.balances.find((balance) => balance.warehouseId === warehouse.id)?.onHand ?? 0;
-      expectedCache.current.set(itemId, expected);
-      setLines((prev) => prev.map((line) => (line.itemId === itemId ? { ...line, expected, ready: true } : line)));
-    } catch (error) {
-      toastErr(error);
-    } finally {
-      loading.current.delete(itemId);
-    }
   };
 
   const applyCounts = (matched: PastedLine[]) => {

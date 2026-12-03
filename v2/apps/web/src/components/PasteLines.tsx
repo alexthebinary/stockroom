@@ -30,8 +30,11 @@ export type PasteLinesModalProps = {
   kind: PasteKind;
   items: PasteItem[];
   applyLabel: string;
-  /** Called with the matched rows. The modal closes after this resolves. */
-  onApply: (matched: PastedLine[]) => void | Promise<void>;
+  /**
+   * Called with the matched rows. The modal closes after this resolves.
+   * Return false to keep it open (the preview and its warnings stay visible).
+   */
+  onApply: (matched: PastedLine[]) => void | false | Promise<void | false>;
   /** Extra preview columns. Every row should return the same labels, in the same order. */
   describe?: (line: PastedLine) => PastePreviewCell[];
 };
@@ -82,8 +85,8 @@ export function PasteLinesModal({ opened, onClose, title, kind, items, applyLabe
     if (busy || matched.length === 0) return;
     setBusy(true);
     try {
-      await onApply(matched);
-      onClose();
+      const keepOpen = await onApply(matched);
+      if (keepOpen !== false) onClose();
     } catch (error) {
       toastErr(error);
     } finally {

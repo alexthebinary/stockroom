@@ -50,6 +50,15 @@ const PAY_METHODS = [
 ];
 const methodLabel = (method: string) => PAY_METHODS.find((item) => item.value === method)?.label ?? method;
 
+type PasteSource = { id: number; sku: string; name: string; barcodes?: { code: string }[] };
+
+/** One paste row per barcode so a UPC matches as well as a SKU. */
+function pasteRows(item: PasteSource): PasteItem[] {
+  const codes = [...new Set((item.barcodes ?? []).map((barcode) => barcode.code.trim()).filter((code) => code !== ""))];
+  if (codes.length === 0) return [{ id: item.id, sku: item.sku, name: item.name }];
+  return codes.map((barcode) => ({ id: item.id, sku: item.sku, name: item.name, barcode }));
+}
+
 export function BillPage() {
   const { id } = useParams();
   const [params] = useSearchParams();
@@ -169,42 +178,57 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
     [bill.lines],
   );
   const pasteItems = useMemo<PasteItem[]>(() => {
-    const byId = new Map<number, PasteItem>();
-    const toPasteItem = (item: Item): PasteItem => ({
-      id: item.id,
-      sku: item.sku,
-      name: item.name,
-      barcode: item.barcodes?.[0]?.code ?? null,
-    });
-    for (const item of allItems.data ?? []) byId.set(item.id, toPasteItem(item));
+    const seen = new Set<number>();
+    const rows: PasteItem[] = [];
+    const add = (item: PasteSource) => {
+      if (seen.has(item.id)) return;
+      seen.add(item.id);
+      rows.push(...pasteRows(item));
+    };
+    for (const item of allItems.data ?? []) add(item);
     for (const line of bill.lines) {
-      if (line.item && !byId.has(line.item.id)) byId.set(line.item.id, toPasteItem(line.item));
+      if (line.item) add(line.item);
     }
-    return [...byId.values()];
+    return rows;
   }, [allItems.data, bill.lines]);
   const applyPasted = (matched: PastedLine[]) => {
     const byItemId = new Map<number, PastedLine>();
     for (const line of matched) {
       if (billItemIds.has(line.item.id)) byItemId.set(line.item.id, line);
     }
-    if (byItemId.size === 0) return;
-    const lineItemId = new Map<number, number>();
-    for (const line of bill.lines) {
-      if (line.itemId != null) lineItemId.set(line.id, line.itemId);
+    // The preview already says "Not on this bill: …". Stay open so that warning remains, and say why Update did nothing.
+    if (byItemId.size === 0) {
+      notifications.show({ message: "Nothing on this bill matched", color: "orange", autoClose: 7000 });
+      return false;
     }
-    setForm((current) => ({
-      ...current,
-      lines: current.lines.map((line) => {
-        const itemId = lineItemId.get(line.id);
-        const pasted = itemId != null ? byItemId.get(itemId) : undefined;
-        if (!pasted) return line;
-        return {
-          ...line,
-          qty: pasted.qty,
-          unitCost: pasted.amountCents != null ? pasted.amountCents / 100 : line.unitCost,
-        };
-      }),
-    }));
+    const lineItemId = new Map<number, number>();
+    const countByItem = new Map<number, number>();
+    for (const line of bill.lines) {
+      if (line.itemId == null) continue;
+      lineItemId.set(line.id, line.itemId);
+      countByItem.set(line.itemId, (countByItem.get(line.itemId) ?? 0) + 1);
+    }
+    for (const [itemId, pasted] of byItemId) {
+      const count = countByItem.get(itemId) ?? 0;
+      if (count > 1) notifications.show({ message: `${pasted.item.sku} is on ${count} lines; only the first was updated`, color: "orange", autoClose: 7000 });
+    }
+    setForm((current) => {
+      const seen = new Set<number>();
+      return {
+        ...current,
+        lines: current.lines.map((line) => {
+          const itemId = lineItemId.get(line.id);
+          const pasted = itemId != null ? byItemId.get(itemId) : undefined;
+          if (!pasted || itemId == null || seen.has(itemId)) return line;
+          seen.add(itemId);
+          return {
+            ...line,
+            qty: pasted.qty,
+            unitCost: pasted.amountCents != null ? pasted.amountCents / 100 : line.unitCost,
+          };
+        }),
+      };
+    });
   };
 
   return (
