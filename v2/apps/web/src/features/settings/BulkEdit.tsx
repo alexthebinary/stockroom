@@ -23,6 +23,7 @@ type Draft =
   | { kind: "replace"; field: ReplaceField; find: string; replace: string; matchCase: boolean; wholeCell: boolean };
 
 type ItemDetail = Item & { rowHash: string; pool: { qty: number; valueCents: number } | null };
+type BulkEditTarget = Pick<Item, "id" | "isBundle">;
 
 const TRANSFORMS: { value: Kind; label: string }[] = [
   { value: "markup", label: "Price from cost (markup)" },
@@ -137,7 +138,7 @@ function toBatchFields(fields: ReturnType<typeof applyTransform>[number]["fields
   return out;
 }
 
-async function loadDetails(items: Item[]) {
+async function loadDetails(items: BulkEditTarget[]) {
   const details: ItemDetail[] = [];
   for (let i = 0; i < items.length; i += 20) {
     details.push(...await Promise.all(items.slice(i, i + 20).map((item) => get<ItemDetail>(`/items/${item.id}`))));
@@ -238,7 +239,7 @@ function StepEditor({ index, step, vendors, onChange, onRemove }: {
 }
 
 /** Selection-bar transform. Desktop only: the stock list has no selection bar on a phone. */
-export function BulkEdit({ items, onApplied }: { items: Item[]; onApplied: () => Promise<void> }) {
+export function BulkEdit({ items, onApplied }: { items: BulkEditTarget[]; onApplied: () => Promise<void> }) {
   const phone = usePhone();
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
   const [open, setOpen] = useState(false);

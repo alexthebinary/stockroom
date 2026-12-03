@@ -17,6 +17,7 @@ import { get, post } from "../../lib/api";
 import { downloadCsv, toCsv, type CsvCell } from "../../lib/csv";
 import { usePhone } from "../../lib/phone";
 import type { JournalEntry, Warehouse } from "../../lib/types";
+import { Margin } from "./Margin";
 import "./reports.css";
 
 type Books = { sound: boolean; problems: string[]; figures: Record<string, number> };
@@ -242,6 +243,7 @@ const REPORT_TABS = {
   toReceive: { label: "To receive", description: "Open purchase orders with units not yet delivered.", component: ToReceiveReport },
   reorder: { label: "Reorder", description: "Items at or below minimum stock levels.", component: ReorderReport },
   stock: { label: "Stock value", description: "Owned stock valuation compared with inventory ledger postings.", component: StockValue },
+  margin: { label: "Margin", description: "Compare item prices, margins, and costs.", component: Margin },
   bundles: { label: "Bundles", description: "Available bundle builds and component average costs.", component: BundlesReport },
   movement: { label: "Inventory movement", description: "Chronological on-hand stock changes across warehouses.", component: InventoryMovementReport },
 };
@@ -250,7 +252,7 @@ type ReportTab = keyof typeof REPORT_TABS;
 const REPORT_CATEGORIES: { value: string; label: string; tabs: ReportTab[] }[] = [
   { value: "accounting", label: "Accounting", tabs: ["books", "tb", "journal"] },
   { value: "purchases", label: "Purchases", tabs: ["held", "toReceive", "reorder"] },
-  { value: "inventory", label: "Inventory", tabs: ["stock", "bundles", "movement"] },
+  { value: "inventory", label: "Inventory", tabs: ["stock", "margin", "bundles", "movement"] },
 ];
 
 const REPORT_PILLS = REPORT_CATEGORIES.flatMap((group) =>
