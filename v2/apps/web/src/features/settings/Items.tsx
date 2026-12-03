@@ -1,9 +1,9 @@
 import { ActionIcon, Autocomplete, Button, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import type { CSSProperties } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
-import { IconDownload, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconClipboard, IconDownload, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertBanner } from "../../components/Card";
 import { useBlurErrors } from "../../components/form";
@@ -19,6 +19,8 @@ import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
 import { TransferList, TransferWarehouseNotice } from "../stock/Transfers";
+import { BulkEdit } from "./BulkEdit";
+import { CatalogImport, downloadCatalog } from "./CatalogImport";
 
 const sheetStyles = {
   content: {
@@ -152,6 +154,7 @@ export function Items() {
   const filterCount = Number(Boolean(brand)) + Number(Boolean(category)) + Number(Boolean(warehouseId));
   const figuresFor = (item: ListedItem) => stockFigures(item, stockRows.find((row) => row.itemId === item.id), Boolean(warehouseId));
   const csvInput = useRef<HTMLInputElement>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const inventoryToolbar = {
     label: "Filter stock",
     search: { label: "Search stock", placeholder: "Search name, SKU, brand or barcode", value: search, onChange: setSearch },
@@ -160,9 +163,11 @@ export function Items() {
     clear: filterCount || search ? () => { setSearch(""); setBrand(null); setCategory(null); setWarehouse(null); } : undefined,
     viewsExtra: (
       <>
-        <Menu.Label>Import items</Menu.Label>
-        <Menu.Item leftSection={<IconUpload size={16} />} onClick={() => csvInput.current?.click()}>Upload CSV</Menu.Item>
-        <Menu.Item leftSection={<IconDownload size={16} />} component="a" href={ITEM_CSV_TEMPLATE} download="items-template.csv">Download template</Menu.Item>
+        <Menu.Label>Catalog</Menu.Label>
+        <Menu.Item closeMenuOnClick leftSection={<IconDownload size={16} />} onClick={() => { void downloadCatalog().catch(toastErr); }}>Download catalog (CSV)</Menu.Item>
+        <Menu.Item closeMenuOnClick leftSection={<IconDownload size={16} />} component="a" href={ITEM_CSV_TEMPLATE} download="items-template.csv">Download template</Menu.Item>
+        <Menu.Item closeMenuOnClick leftSection={<IconUpload size={16} />} onClick={() => csvInput.current?.click()}>Upload catalog changes</Menu.Item>
+        <Menu.Item closeMenuOnClick leftSection={<IconClipboard size={16} />} onClick={() => setPasteOpen(true)}>Paste from Excel</Menu.Item>
       </>
     ),
     savedViews: {
@@ -190,7 +195,7 @@ export function Items() {
   return (
     <>
       <title>Stock · Profit.Doctor</title>
-      <ItemCsvImport onImported={refreshItems} input={csvInput} />
+      <CatalogImport fileRef={csvInput} pasteOpen={pasteOpen} onPasteOpenChange={setPasteOpen} onApplied={refreshItems} />
       <div className="pi-pilot">
       <PullToRefresh onRefresh={refreshList}>
       <PageHeader
@@ -240,6 +245,7 @@ export function Items() {
         rowKey={(i) => i.id}
         empty={items.data ? (brand || category || debounced || warehouseId ? "No items match these filters." : <><div>No items yet. Add one, or import a CSV.</div><Button size="compact-md" mt="sm" onClick={() => setAdding(true)}>+ Add item</Button></>) : <Loading />}
         onOpen={(i) => (i.isBundle ? setBundleForm(i) : setEditing(i))}
+        selectionActions={(selected) => <BulkEdit items={selected} onApplied={refreshItems} />}
         selectable={{
           filename: "stock-selected.csv",
           csv: (i) => stockCsvRow(i, warehouseId
@@ -880,88 +886,6 @@ export function EditItem({ item, facets, onSaved }: { item: Item | null; facets:
   );
 }
 
-type ImportRow = { row: number; ok: boolean; error?: string; data?: { sku: string; name: string } };
-type ImportResult = { commit: boolean; results: ImportRow[] };
 const ITEM_CSV_COLUMNS = "sku,name,weight_kg,length_cm,width_cm,height_cm,brand,category,barcode,pack_qty,tracking,vendor,vendor_sku,cost";
 
 const ITEM_CSV_TEMPLATE = `data:text/csv;charset=utf-8,${encodeURIComponent(`${ITEM_CSV_COLUMNS}\r\n`)}`;
-
-/** The import flow. Its triggers live in the Views menu: a hidden file input, opened through `input`. */
-function ItemCsvImport({ onImported, input }: { onImported: () => Promise<void>; input: RefObject<HTMLInputElement | null> }) {
-  const [preview, setPreview] = useState<{ csv: string; filename: string; rows: ImportRow[] } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const pick = async (file: File | null) => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      const csv = await file.text();
-      const result = await post<ImportResult>("/import/items", { csv, commit: false });
-      setPreview({ csv, filename: file.name, rows: result.results });
-    } catch (error) {
-      toastErr(error);
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = "";
-    }
-  };
-  const commit = async () => {
-    if (!preview || busy) return;
-    setBusy(true);
-    try {
-      const result = await post<ImportResult>("/import/items", { csv: preview.csv, commit: true });
-      if (result.commit) {
-        toastOk(`Imported ${result.results.length} items`);
-        setPreview(null);
-        await onImported();
-      } else {
-        setPreview({ ...preview, rows: result.results });
-      }
-    } catch (error) {
-      toastErr(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const bad = preview?.rows.filter((row) => !row.ok).length ?? 0;
-  const count = preview?.rows.filter((row) => row.ok).length ?? 0;
-
-  return (
-    <>
-      <input ref={input} type="file" accept=".csv,text/csv" hidden aria-hidden="true" tabIndex={-1} disabled={busy} onChange={(event) => void pick(event.currentTarget.files?.[0] ?? null)} />
-      <Modal styles={sheetStyles} opened={preview != null} onClose={() => { if (!busy) setPreview(null); }} title="Import items" size="lg" closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy} closeButtonProps={{ "aria-label": "Close", style: { minWidth: 44, minHeight: 44 } }}>
-        {preview ? (
-          <Stack gap="md">
-            <div>
-              <Text fw={600} size="sm">{preview.filename}</Text>
-              <Text size="sm" c="dimmed">This import adds new items. Edit existing SKUs individually. Nothing is saved until you confirm.</Text>
-            </div>
-            <Text size="sm">{count} items to add{bad ? ` · ${bad} rows need fixing` : ""}</Text>
-            {bad > 0 ? <AlertBanner tone="warn" action={null}>Fix the row errors in your CSV, then cancel and upload the corrected file.</AlertBanner> : null}
-            <DataTable
-              variant="card"
-              label="Import preview"
-              rows={preview.rows}
-              rowKey={(row) => row.row}
-              empty="No rows in this file."
-              columns={[
-                { key: "row", label: "Row", width: 72, render: (row) => row.row },
-                { key: "sku", label: "SKU", primary: true, mono: true, render: (row) => row.data?.sku ?? "—" },
-                { key: "name", label: "Name", minWidth: 140, render: (row) => row.data?.name ?? "—" },
-                { key: "result", label: "Result", render: (row) => row.ok ? <StatusPill status="POSTED" label="Add" /> : <StatusPill status="FAILED" label="Fix" /> },
-              ]}
-              phone={(row) => ({
-                title: row.data?.sku ?? `Row ${row.row}`,
-                meta: row.ok ? row.data?.name ?? "No name" : row.error ?? "Fix this row",
-                aside: <StatusPill status={row.ok ? "POSTED" : "FAILED"} label={row.ok ? "Add" : "Fix"} />,
-              })}
-            />
-            <Group justify="flex-end">
-              <Button variant="default" style={{ minHeight: 44 }} onClick={() => setPreview(null)} disabled={busy}>Cancel</Button>
-              <Button style={{ minHeight: 44 }} onClick={commit} loading={busy} disabled={bad > 0 || count === 0}>Import {count} items</Button>
-            </Group>
-          </Stack>
-        ) : null}
-      </Modal>
-    </>
-  );
-}
