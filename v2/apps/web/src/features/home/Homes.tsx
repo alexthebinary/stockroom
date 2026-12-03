@@ -1,4 +1,4 @@
-import { Button, Stack, Text } from "@mantine/core";
+import { Button, SegmentedControl, Stack, Text } from "@mantine/core";
 import type { AgingBucket, Overview, OverviewPeriod, OverviewWindow } from "@pi/domain";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -8,7 +8,7 @@ import {
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { AlertBanner, Card, HeroCard, KpiCard } from "../../components/Card";
-import { LineChart, Sparkline } from "../../components/Charts";
+import { BarChart3D, LineChart, Sparkline } from "../../components/Charts";
 import { useFormLink } from "../../components/FormSheet";
 import { COMPARISON, PeriodSelect } from "../../components/PeriodSelect";
 import { Ruled, RuledRow } from "../../components/Ruled";
@@ -16,6 +16,7 @@ import { SegmentBar, type Segment } from "../../components/SegmentBar";
 import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, PageHeader, plural, Problem, usd } from "../../components/ui";
 import { get } from "../../lib/api";
+import { useLocalStore } from "../../lib/localStore";
 import { useProfile } from "../../lib/profile";
 import type { Bill, Home, PurchaseOrder, Setup } from "../../lib/types";
 import { AskHelp } from "./AskHelp";
@@ -195,6 +196,8 @@ function AccountingHome() {
 }
 
 const cashPercent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+type ChartView = "lines" | "bars";
+const chartViews: { value: ChartView; label: string }[] = [{ value: "lines", label: "Lines" }, { value: "bars", label: "3D bars" }];
 
 function CashComparison({ data }: { data: Overview }) {
   const { current, previous, period } = data;
@@ -221,6 +224,7 @@ function AdminHome() {
   const { profile } = useProfile();
   const formLink = useFormLink();
   const [period, setPeriod] = useState<OverviewPeriod>("30d");
+  const [chartView, setChartView] = useLocalStore<ChartView>("pi.home.chartView", "lines");
   const overview = useOverview(period);
   const home = useHome();
   const orders = useOrders();
@@ -232,6 +236,7 @@ function AdminHome() {
   const previousNet = data ? data.previous.receivableCents - data.previous.payableCents : 0;
   const delta = (current: number, previous: number, lowerIsBetter?: boolean) => ({ current, previous, comparison: COMPARISON[period], lowerIsBetter });
   const reorderCount = reorder.data?.rows.length ?? 0;
+  const showBars = chartView === "bars";
   return (
     <div className="pi-pilot">
       <Greeting action={<Button component={Link} to="/orders/new" variant="default" leftSection={<IconPlus size={18} aria-hidden="true" />}>New purchase order</Button>} />
@@ -254,11 +259,22 @@ function AdminHome() {
               </div>
             </>
           ) : null}
-          <Card title="Money in vs out" icon={<IconArrowsExchange size={18} aria-hidden="true" />} subtitle={data ? `${formatDate(data.current.from)} – ${formatDate(data.current.through)}` : undefined}
-            action={<PeriodSelect value={period} onChange={setPeriod} />}>
+          <Card className="pi-home-cash-card" title="Money in vs out" icon={<IconArrowsExchange size={18} aria-hidden="true" />} subtitle={data ? `${formatDate(data.current.from)} – ${formatDate(data.current.through)}` : undefined}
+            action={<div className="pi-chart-controls">
+              <SegmentedControl<ChartView> className="pi-view-switch pi-period-segments pi-chart-view-switch" aria-label="Chart view"
+                value={showBars ? "bars" : "lines"} onChange={setChartView} data={chartViews} transitionDuration={0} withItemsBorders={false} />
+              <PeriodSelect value={period} onChange={setPeriod} />
+            </div>}>
             {overview.error ? <Problem error={overview.error} retry={() => overview.refetch()} /> : data
               ? <>
-                <LineChart current={data.current.series} previous={data.previous.series} />
+                <div className="pi-home-cash-chart">
+                  <div data-active={!showBars || undefined} inert={showBars}>
+                    <LineChart current={data.current.series} previous={data.previous.series} />
+                  </div>
+                  <div data-active={showBars || undefined} inert={!showBars}>
+                    <BarChart3D current={data.current.series} previous={data.previous.series} />
+                  </div>
+                </div>
                 <CashComparison data={data} />
               </>
               : <Loading />}
