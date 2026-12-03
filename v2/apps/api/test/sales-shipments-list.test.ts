@@ -60,7 +60,7 @@ describe("feedback #52: Sales shipments on the Stock page", () => {
   it("shows a Sales shipments tab directly after Warehouse receipts", () => {
     const html = renderStock("", []);
     const receipts = html.indexOf("Warehouse receipts");
-    const shipments = html.indexOf("Sales shipments");
+    const shipments = html.indexOf("Warehouse Issues");
     const adjustments = html.indexOf("Stock adjustments");
     expect(receipts).toBeGreaterThan(-1);
     expect(shipments).toBeGreaterThan(receipts);
@@ -72,6 +72,24 @@ describe("feedback #52: Sales shipments on the Stock page", () => {
       { number: "WH-OUT-00002", date: "2026-11-02T10:00:00Z", actor: "Tester", units: 3, valueCents: 1500, order: { id: 2, number: "SO-00002" }, customer: { id: 1, name: "Northwind" } },
       { number: "WH-OUT-00001", date: "2026-11-01T10:00:00Z", actor: "Tester", units: 4, valueCents: 2000, order: { id: 1, number: "SO-00001" }, customer: { id: 1, name: "Northwind" } },
     ]);
-    for (const text of ["Sales shipments", "WH-OUT-00001", "WH-OUT-00002", "SO-00001", "Northwind"]) expect(html).toContain(text);
+    for (const text of ["Warehouse Issues", "WH-OUT-00001", "WH-OUT-00002", "SO-00001", "Northwind"]) expect(html).toContain(text);
+    expect(html).not.toContain("Sales shipments");
+  });
+
+  it("uses Warehouse Issues for the tab, the empty state and no longer says Sales shipments", () => {
+    expect(renderStock("", [])).not.toContain("Sales shipments");
+    const html = renderStock("?tab=shipments", []);
+    expect(html).not.toContain("Sales shipments");
+    expect(html).toContain("No warehouse issues yet.");
+  });
+});
+
+describe("feedback #67: Guide references", () => {
+  it("the Guide says Warehouse Issues and never Sales shipments", async () => {
+    const { Guide } = await import(resolve(import.meta.dirname, "../../web/src/features/home/Guide.tsx"));
+    const html = renderToStaticMarkup(createElement(MantineProvider, null,
+      createElement(MemoryRouter, null, createElement(Guide))));
+    expect(html).toContain("Warehouse Issues");
+    expect(html).not.toContain("Sales shipments");
   });
 });
