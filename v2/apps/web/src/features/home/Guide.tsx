@@ -83,7 +83,7 @@ export function Guide() {
             <b>Customer payments.</b> On a posted invoice with a balance, enter Amount $ and hold Hold to record payment. The payment number is CP-00001 and up. It debits Bank / Cash and credits Accounts Receivable. The amount cannot be more than what is still open.
           </List.Item>
           <List.Item>
-            <b>Sales shipments.</b> Hold to ship remaining on the order records a WH-OUT document. Invoiced goods leave Customer Custodial. The shipment has no journal entry. Stock lists those documents under Sales shipments, with the order and the customer. A bundle ships from its Inventory row. That takes every component out of the chosen warehouse at its average cost and debits Cost of Goods Sold. If any component is short, nothing is shipped.
+            <b>Warehouse Issues.</b> Hold to ship remaining on the order records a WH-OUT document. Invoiced goods leave Customer Custodial. The shipment has no journal entry. Stock lists those documents under Warehouse Issues, with the order and the customer. A bundle ships from its Inventory row. That takes every component out of the chosen warehouse at its average cost and debits Cost of Goods Sold. If any component is short, nothing is shipped.
           </List.Item>
         </List>
       </Section>
@@ -135,7 +135,7 @@ export function Guide() {
             <b>Warehouse receipts.</b> Every WH-IN. Choose Receive at the top to start a delivery, or open a receipt to see its order, vendor, and the items counted. When a bill is already posted, the receipt moves Vendor-Held goods into the warehouse without a journal entry. Partial deliveries leave the rest to receive.
           </List.Item>
           <List.Item>
-            <b>Sales shipments.</b> The WH-OUT documents sent to customers, newest first, with the order, the customer, and the units. Shipping is done from the sales order, or from Ship on a bundle row. This tab is the register.
+            <b>Warehouse Issues.</b> The WH-OUT documents sent to customers, newest first, with the order, the customer, and the units. Shipping is done from the sales order, or from Ship on a bundle row. This tab is the register.
           </List.Item>
           <List.Item>
             <b>Stock adjustments.</b> Opening stock, gains, losses, and reclassifications. Open one to see each line. Choose New adjustment at the top of the page to enter an adjustment. Opening stock debits Inventory Asset and credits Opening Balance Equity, and it asks for a unit cost. A gain debits Inventory Asset and credits Inventory Adjustment Gain. A loss debits Inventory Adjustment Loss and credits Inventory Asset. A reclassification moves quantity and cost to a new item. The inventory asset total does not change. Posting is final. Fix a mistake with a reversing adjustment. Bundles and serial-tracked items are not adjusted here. Number ADJ-00001 and up.

@@ -44,7 +44,7 @@ type Facets = { brands: string[]; categories: string[] };
 const STOCK_TABS = [
   { value: "inventory", label: "Inventory" },
   { value: "receipts", label: "Warehouse receipts" },
-  { value: "shipments", label: "Sales shipments" },
+  { value: "shipments", label: "Warehouse Issues" },
   { value: "adjustments", label: "Stock adjustments" },
   { value: "transfers", label: "Transfers" },
 ] as const;
@@ -339,17 +339,17 @@ export function Items() {
       </section>
       </PageTabPanel>
       <PageTabPanel value="shipments" className="tab-fade">
-      <section aria-label="Sales shipments">
+      <section aria-label="Warehouse Issues">
         {shipments.error ? <Problem error={shipments.error} retry={() => shipments.refetch()} /> : (
         <DataTable
           variant="card"
           id="stock-shipments"
-          label="Sales shipments"
+          label="Warehouse Issues"
           rows={shipments.data ?? []}
           rowKey={(s) => s.number}
           to={(s) => `/sales/orders/${s.order?.id ?? ""}`}
           selectable={{ filename: "shipments-selected.csv", csv: (s) => ({ Shipment: s.number, Order: s.order?.number ?? "", Customer: s.customer?.name ?? "", Shipped: new Date(s.date).toLocaleDateString(), By: s.actor, Units: s.units }) }}
-          empty={shipments.data ? "No sales shipments yet." : <Loading />}
+          empty={shipments.data ? "No warehouse issues yet." : <Loading />}
           columns={[
             { key: "number", label: "Shipment", primary: true, strong: true, render: (s) => s.number },
             { key: "order", label: "Order", width: 130, render: (s) => s.order?.number ?? "—" },
