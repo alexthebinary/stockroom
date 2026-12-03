@@ -1,4 +1,4 @@
-import { Button, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Button, Group, Modal, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconTruck } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
@@ -119,7 +119,7 @@ export function BillDesk() {
                         return bill ? billActions(bill, "unpaid") : null;
                       }} /> : <Loading />}
                   </PageTabPanel>
-                  <PageTabPanel value="review" className="tab-fade">
+                  <PageTabPanel value="review" className="tab-fade pi-bills-review">
                     {bills.error ? <Problem error={bills.error} retry={bills.refetch} /> : bills.data ? <BillList rows={drafts} review items={items.data} /> : <Loading />}
                   </PageTabPanel>
                   {!allRows ? (
@@ -194,7 +194,7 @@ function BillList({ rows, review, items, viewSwitch }: { rows: Bill[]; review: b
         { key: "invoice", label: "Vendor invoice", width: 146, render: (b) => b.vendorInvoiceNumber ?? "—" },
         { key: "when", label: "Due / age", width: 120, render: dueOrAge },
         { key: "units", label: "Waiting", width: 86, align: "right", render: (b) => (b.heldUnits ? plural(b.heldUnits, "unit") : "—") },
-        { key: "status", label: "Status", width: 94, render: billStatus },
+        { key: "status", label: "Status", width: 94, render: (b) => (!review && b.status === "DRAFT" ? <span data-decision="true"><StatusPill status="DRAFT" /></span> : billStatus(b)) },
         { key: "amount", label: "Amount", width: 110, align: "right", strong: true, render: (b) => <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} /> },
       ]}
       totals={review
@@ -230,7 +230,7 @@ function BillList({ rows, review, items, viewSwitch }: { rows: Bill[]; review: b
             <Text fw={600}>
               <Money cents={b.status === "POSTED" ? b.openCents : b.totalCents} />
             </Text>
-            <StatusPill status={billStatus(b)} />
+            {!review && b.status === "DRAFT" ? <span data-decision="true"><StatusPill status={billStatus(b)} /></span> : <StatusPill status={billStatus(b)} />}
           </>
         ),
       })}
@@ -297,9 +297,14 @@ function UnknownItems({ rows }: { rows: UnknownRow[] }) {
           <Text size="xs" c="dimmed">
             Serial-tracked items need each unit's serial: receive those through a new delivery.
           </Text>
-          <Button onClick={() => mapping && itemId && match(mapping.row, Number(itemId), mapping.judgmentId, mapping.suggestedIds)} disabled={!itemId || busy}>
-            Match
-          </Button>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setMapping(null)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button onClick={() => mapping && itemId && match(mapping.row, Number(itemId), mapping.judgmentId, mapping.suggestedIds)} disabled={!itemId || busy}>
+              Match
+            </Button>
+          </Group>
         </Stack>
       </Modal>
     </SimpleGrid>

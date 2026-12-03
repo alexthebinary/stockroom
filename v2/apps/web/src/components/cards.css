@@ -820,3 +820,17 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
   .list-toolbar-count { font-size: var(--text-xs); }
 }
 .page-subtitle { min-height: 1.45em; }
+
+/* Bills queue: decision rows get the lime focus/active signal while keeping the 2px ink :focus-visible ring. */
+:is(.pi-bills-review :is(tbody > tr, .ruled-row), .pi-bills-list :is(tbody > tr, .ruled-row):has([data-decision="true"])):is(:focus-within, :active) {
+  position: relative;
+}
+:is(.pi-bills-review :is(tbody > tr, .ruled-row), .pi-bills-list :is(tbody > tr, .ruled-row):has([data-decision="true"])):is(:focus-within, :active)::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--space-1) + 2px);
+  z-index: 1;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-focus-signal);
+  pointer-events: none;
+}
