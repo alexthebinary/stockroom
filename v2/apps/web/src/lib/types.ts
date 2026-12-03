@@ -23,10 +23,33 @@ export type Item = {
   barcodes?: Barcode[];
   isBundle?: boolean;
   priceCents?: number | null;
+  /** First 12 hex chars of the editable fields. Present on GET /api/items/:id; the list omits it. */
+  rowHash?: string;
   /** Bundles only: the recipe, and how many can be made now (all warehouses, and per warehouse id). */
   components?: { id: number; sku: string; name: string; qty: number }[];
   available?: number;
   availableByWarehouse?: Record<string, number>;
+};
+
+export type BatchRow = {
+  row: number;
+  status: "create" | "update" | "unchanged" | "conflict" | "error";
+  id?: number;
+  sku: string;
+  name: string;
+  changes?: { field: string; from: string | null; to: string | null }[];
+  flags?: string[];
+  errors?: string[];
+};
+
+export type BatchResult = {
+  commit: boolean;
+  batchId: string;
+  company: string;
+  summary: { create: number; update: number; unchanged: number; conflict: number; error: number };
+  notes: string[];
+  rows: BatchRow[];
+  error?: string;
 };
 
 export type PoLine = {
