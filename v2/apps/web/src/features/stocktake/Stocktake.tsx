@@ -5,6 +5,7 @@ import { IconArrowRight, IconBarcode, IconCheck, IconMinus, IconPlus } from "@ta
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { AlertBanner, Card } from "../../components/Card";
 import { TactileButton } from "../../components/kitchen/TactileButton";
+import { PasteLinesModal, type PastedLine } from "../../components/PasteLines";
 import { Ruled } from "../../components/Ruled";
 import { StatusPill } from "../../components/StatusPill";
 import { Loading, PageHeader, plural, Problem, toastErr } from "../../components/ui";
@@ -43,6 +44,12 @@ function difference(line: CountLine): { status: string; label: string } | null {
   if (delta < 0) return { status: "OVERDUE", label: `short ${-delta}` };
   if (delta > 0) return { status: "OPEN", label: `over ${delta}` };
   return { status: "POSTED", label: "ok" };
+}
+
+/** Counted minus expected, with a sign on a gain. Zero stays "0". */
+function signedDelta(delta: number): string {
+  if (delta > 0) return `+${delta}`;
+  return String(delta);
 }
 
 /**
@@ -163,13 +170,58 @@ function CountStep({
   onPosted: (docNumber: string) => void;
 }) {
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
+  // On hand at this warehouse. Rows with nothing here are omitted, so a listed item missing from this result is expected 0.
+  const stock = useQuery({
+    queryKey: ["stocktake-on-hand", warehouse.id],
+    queryFn: () => get<{ id: number; onHand?: number }[]>(`/items?warehouseId=${warehouse.id}`),
+  });
   const expectedCache = useRef(new Map<number, number>());
   const loading = useRef(new Set<number>());
   const [scanning, setScanning] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [reason, setReason] = useState(stocktakeReason);
   const [finishing, setFinishing] = useState(false);
   const [pick, setPick] = useState<string | null>(null);
+
+  const expectedQty = (itemId: number): number | null => {
+    const cached = expectedCache.current.get(itemId);
+    if (cached != null) return cached;
+    if (!stock.isSuccess) return null;
+    const row = stock.data?.find((item) => item.id === itemId);
+    if (row && typeof row.onHand === "number") return row.onHand;
+    if (items.data?.some((item) => item.id === itemId)) return 0;
+    return null;
+  };
+
+  useEffect(() => {
+    if (!stock.isSuccess) return;
+    for (const row of stock.data ?? []) {
+      if (typeof row.onHand === "number") expectedCache.current.set(row.id, row.onHand);
+    }
+    setLines((prev) => {
+      let dirty = false;
+      const next = prev.map((line) => {
+        if (line.ready) return line;
+        const known = expectedCache.current.get(line.itemId);
+        const listed = items.data?.some((item) => item.id === line.itemId) ?? false;
+        if (known == null && !listed) return line;
+        dirty = true;
+        return { ...line, expected: known ?? 0, ready: true };
+      });
+      return dirty ? next : prev;
+    });
+  }, [stock.isSuccess, stock.data, items.data, setLines]);
+
+  const pasteItems = useMemo(
+    () => (items.data ?? []).map((item) => ({
+      id: item.id,
+      sku: item.sku,
+      name: item.name,
+      barcode: item.barcodes?.[0]?.code ?? null,
+    })),
+    [items.data],
+  );
 
   const byKey = useMemo(() => {
     const map = new Map<string, Item>();
@@ -222,6 +274,60 @@ function CountStep({
       return "warn";
     }
     return (await addCount(item)) ? "ok" : "error";
+  };
+
+  const ensureExpected = async (itemId: number) => {
+    if (expectedQty(itemId) != null || loading.current.has(itemId)) return;
+    loading.current.add(itemId);
+    try {
+      const detail = await get<ItemStock>(`/items/${itemId}`);
+      const expected = detail.balances.find((balance) => balance.warehouseId === warehouse.id)?.onHand ?? 0;
+      expectedCache.current.set(itemId, expected);
+      setLines((prev) => prev.map((line) => (line.itemId === itemId ? { ...line, expected, ready: true } : line)));
+    } catch (error) {
+      toastErr(error);
+    } finally {
+      loading.current.delete(itemId);
+    }
+  };
+
+  const applyCounts = (matched: PastedLine[]) => {
+    const catalog = new Map((items.data ?? []).map((item) => [item.id, item]));
+    const notes: string[] = [];
+    const accepted: { item: Item; qty: number; expected: number | null }[] = [];
+    for (const line of matched) {
+      const item = catalog.get(line.item.id);
+      if (!item) continue;
+      const why = blockReason(item);
+      if (why) {
+        notes.push(`${item.sku}: ${why}`);
+        continue;
+      }
+      accepted.push({ item, qty: line.qty, expected: expectedQty(item.id) });
+    }
+    setNote(notes.length ? notes.join(" ") : null);
+    setLines((prev) => {
+      const next = [...prev];
+      for (const { item, qty, expected } of accepted) {
+        const index = next.findIndex((line) => line.itemId === item.id);
+        const current = index === -1 ? null : next[index]!;
+        const row: CountLine = {
+          itemId: item.id,
+          sku: item.sku,
+          name: item.name,
+          expected: expected ?? current?.expected ?? 0,
+          counted: qty,
+          ready: expected != null || current?.ready === true,
+        };
+        if (index === -1) next.push(row);
+        else next[index] = row;
+      }
+      return next;
+    });
+    for (const { item, expected } of accepted) {
+      if (expected != null) expectedCache.current.set(item.id, expected);
+      else void ensureExpected(item.id);
+    }
   };
 
   const setCounted = (itemId: number, value: number | string) => {
@@ -280,6 +386,9 @@ function CountStep({
             <IconBarcode size={28} aria-hidden="true" />
             {lines.length ? "Scan more" : "Open scanner"}
           </TactileButton>
+          <Button variant="default" size="lg" fullWidth onClick={() => setPasteOpen(true)}>
+            Paste counts
+          </Button>
           {note ? <AlertBanner tone="warn" action={null}>{note}</AlertBanner> : null}
           <CountList
             title="Counted items"
@@ -340,6 +449,23 @@ function CountStep({
           </Group>
         </>
       ) : null}
+
+      <PasteLinesModal
+        opened={pasteOpen}
+        onClose={() => setPasteOpen(false)}
+        title="Paste counts"
+        kind="count"
+        items={pasteItems}
+        applyLabel="Use these counts"
+        onApply={applyCounts}
+        describe={(line) => {
+          const expected = expectedQty(line.item.id);
+          return [
+            { label: "Expected", value: expected == null ? "…" : String(expected) },
+            { label: "Variance", value: expected == null ? "…" : signedDelta(line.qty - expected) },
+          ];
+        }}
+      />
 
       {scanning ? (
         <Scanner onScan={onScan} onClose={() => setScanning(false)}>
