@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const video = resolve(import.meta.dirname, "fixtures/widget.y4m");
-const port = 4200;
+const port = Number(process.env.E2E_PORT ?? 4200);
 const database = process.env.E2E_DATABASE_URL ?? "postgresql://profitindex:profitindex@localhost:5432/profitindex_e2e";
 
 /**
