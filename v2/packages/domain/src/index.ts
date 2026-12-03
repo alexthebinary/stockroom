@@ -10,3 +10,4 @@ export * from "./csv";
 export * from "./catalogCsv";
 export * from "./transforms";
 export * from "./overview";
+export * from "./paste";
