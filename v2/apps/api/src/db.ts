@@ -20,6 +20,6 @@ export function createDb(url = process.env.DATABASE_URL, schema?: string): Db {
  * that lost a race (serialization or deadlock); that is reported as 409 by the
  * error handler so the client can retry, never as a 500.
  */
-export function inTx<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T> {
-  return db.$transaction(work, { maxWait: 10_000, timeout: 30_000 });
+export function inTx<T>(db: Db, work: (tx: Tx) => Promise<T>, { timeout = 30_000 }: { timeout?: number } = {}): Promise<T> {
+  return db.$transaction(work, { maxWait: 10_000, timeout });
 }
