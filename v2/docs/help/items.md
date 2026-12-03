@@ -8,7 +8,7 @@ Select an item row to open Item details and edit it. The form supports SKU, Name
 
 Default vendor is a supplier. Reorder minimum is the on-hand plus still-to-receive level that lists the item on Reports, Purchases, Reorder. Reorder quantity is how many to buy; the order uses that many, or the shortfall if the shortfall is larger. Leave both blank to keep the item off that report. Bundles and serial-tracked items are not listed there.
 
-+ Add item opens Add item; enter SKU and Name, optional measurements and grouping, then Save. Upload CSV previews new items; Download template gives the expected columns. Review the row results. Fix errors in the file and upload again if necessary. Import followed by the item count confirms the import; nothing is added until that confirmation. Existing SKUs must be edited individually.
++ Add item opens Add item; enter SKU and Name, optional measurements and grouping, then Save. Views › Download catalog (CSV) gives every item in a file you can edit in Excel; Upload catalog changes or Paste from Excel previews the edits and new items, and Apply saves them all together. Download template gives the columns for new items. Tick rows and choose Bulk edit to change prices or fields for several items at once. Details are in catalog-spreadsheet.md.
 
 In Reports, choose Inventory and select Stock value for quantity, average cost and value across warehouses. The assistant cannot look up a particular SKU or its current quantity. Use Stock → Inventory to see those records.
 
