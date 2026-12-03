@@ -69,10 +69,10 @@ async function applyVendors(rows: InputRow[], { create, update }: Plan["summary"
   } catch {
     throw new ApiError("No connection. Try again when you're back online.", 0);
   }
-  const result = await response.json() as Plan & { error?: string };
+  const result = await response.json().catch(() => null) as (Plan & { error?: string }) | null;
   scopeHeaders();
-  if (response.ok || (response.status === 409 && result.summary && Array.isArray(result.rows))) return result;
-  throw new ApiError(result.error ?? `Request failed (${response.status})`, response.status);
+  if ((response.ok || response.status === 409) && result?.summary && Array.isArray(result.rows)) return result;
+  throw new ApiError(result?.error ?? `Request failed (${response.status})`, response.status);
 }
 
 function displayValue(field: string, value: unknown) {

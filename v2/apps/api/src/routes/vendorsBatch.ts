@@ -38,18 +38,8 @@ const nameKey = (name: string) => name.trim().toLowerCase();
 async function planBatch(tx: Tx, input: BatchInput) {
   const vendors = await tx.vendor.findMany();
   const byId = new Map(vendors.map((vendor) => [vendor.id, vendor]));
-  const owners = new Map<string, Set<number>>();
-  const claimName = (name: string, id: number) => {
-    const key = nameKey(name);
-    const ids = owners.get(key) ?? new Set<number>();
-    ids.add(id);
-    owners.set(key, ids);
-  };
-  for (const vendor of vendors) {
-    if (vendor.isActive) claimName(vendor.name, vendor.id);
-  }
 
-  const prepared = input.map(({ row, id, fields }, index) => {
+  const prepared = input.map(({ row, id, fields }) => {
     const current = id === undefined ? undefined : byId.get(id);
     const parsed = vendorFields.safeParse(fields);
     const patch = parsed.success ? parsed.data : {};
@@ -58,7 +48,6 @@ async function planBatch(tx: Tx, input: BatchInput) {
     if (id === undefined && fields.name === undefined) errors.push("Name is required");
 
     const name = typeof fields.name === "string" ? fields.name.trim() : current?.name ?? "";
-    if (name && (current || id === undefined)) claimName(name, id ?? -(index + 1));
 
     const changes: Change[] = [];
     for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
@@ -74,12 +63,26 @@ async function planBatch(tx: Tx, input: BatchInput) {
       row, id, name,
       status: id === undefined ? "create" : changes.length ? "update" : "unchanged",
     };
-    return { result, name, patch, changes, errors };
+    return { result, patch, changes, errors };
   });
 
+  // Count names in the proposed final state so renamed and deactivated vendors release their old names.
+  const owners = new Map<string, number>();
+  const claimName = (name: string) => {
+    const key = nameKey(name);
+    owners.set(key, (owners.get(key) ?? 0) + 1);
+  };
+  for (const vendor of byId.values()) {
+    if (vendor.isActive) claimName(vendor.name);
+  }
+  for (const { result, patch, errors } of prepared) {
+    if (result.id === undefined && !errors.length && (patch.isActive ?? true)) claimName(result.name);
+  }
+
   const summary: Summary = { create: 0, update: 0, unchanged: 0, error: 0 };
-  for (const { result, name, changes, errors } of prepared) {
-    if ((owners.get(nameKey(name))?.size ?? 0) > 1) errors.push(`Another vendor is named ${name}`);
+  for (const { result, patch, changes, errors } of prepared) {
+    const final = result.id === undefined ? { name: result.name, isActive: patch.isActive ?? true } : byId.get(result.id);
+    if (final?.isActive && (owners.get(nameKey(final.name)) ?? 0) > 1) errors.push(`Another vendor is named ${final.name}`);
     if (errors.length) {
       result.status = "error";
       result.errors = errors;
