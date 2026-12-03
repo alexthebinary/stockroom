@@ -15,6 +15,7 @@ import type { Setup, Vendor, Warehouse } from "../../lib/types";
 import { formatAccount, postingAccountOptions, type PostingAccount, useAccountAssignments } from "./accountAssignments";
 import { CompaniesPanel, TestCompanyNotice, useCompanies } from "./Companies";
 import { TransactionMap } from "./TransactionMap";
+import { VendorImport } from "./VendorImport";
 
 type ChartAccount = PostingAccount & { parentId: number | null };
 
@@ -232,9 +233,12 @@ function Places() {
         title="Vendors"
         subtitle="Suppliers and freight carriers."
         action={
-          <Link className="pi-card-link" to="/setup">
-            Add in setup <IconArrowRight size={15} aria-hidden="true" />
-          </Link>
+          <Group gap="sm">
+            <VendorImport onApplied={() => queryClient.invalidateQueries({ queryKey: ["vendors"] })} />
+            <Link className="pi-card-link" to="/setup">
+              Add in setup <IconArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </Group>
         }
       >
         {vendors.error ? (
@@ -246,8 +250,15 @@ function Places() {
             label="Vendors"
             rows={vendors.data ?? []}
             rowKey={(v) => v.id}
-            empty="No vendors yet. Add them from setup."
+            empty="No vendors yet. Paste rows or add them from setup."
             columns={vendorColumns}
+            selectable={{
+              filename: "vendors.csv",
+              actions: (selected, clear) => <VendorImport vendors={selected} onApplied={async () => {
+                clear();
+                await queryClient.invalidateQueries({ queryKey: ["vendors"] });
+              }} />,
+            }}
             phone={(v) => ({
               title: v.name,
               meta: `${v.paymentTermsDays} days`,
