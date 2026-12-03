@@ -17,6 +17,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPaperclip } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -27,8 +28,9 @@ import { useFormLink } from "../../components/FormSheet";
 import { StatusPill } from "../../components/StatusPill";
 import { plural, formatDate, Loading, Money, PageHeader, Problem, toInputDate, toastErr, toastOk, usd } from "../../components/ui";
 import { useBlurErrors } from "../../components/form";
+import { PasteLinesModal, type PastedLine, type PasteItem } from "../../components/PasteLines";
 import { del, get, patch, post } from "../../lib/api";
-import type { Bill, PurchaseOrder, Vendor } from "../../lib/types";
+import type { Bill, Item, PurchaseOrder, Vendor } from "../../lib/types";
 import { MatchPanel, type OrderMatch } from "./MatchPanel";
 
 type Rule = { role: string; account: { code: string; name: string } };
@@ -81,6 +83,8 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
   const navigate = useNavigate();
   const account = useRules();
   const vendors = useQuery({ queryKey: ["vendors", "SUPPLIER"], queryFn: () => get<Vendor[]>("/vendors?kind=SUPPLIER") });
+  const allItems = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [form, setForm] = useState({
     vendorId: bill.vendorId ? String(bill.vendorId) : null,
     vendorInvoiceNumber: bill.vendorInvoiceNumber ?? "",
@@ -90,7 +94,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
     basis: bill.allocationBasis as AllocationBasis,
     notes: bill.notes ?? "",
     attachment: typeof bill.attachment === "string" ? bill.attachment : null,
-    lines: bill.lines.map((l) => ({ id: l.id, qty: l.qty, unitCost: dollars(l.unitCostCents), discount: dollars(l.discountCents) })),
+    lines: bill.lines.map((l) => ({ id: l.id, qty: l.qty, unitCost: l.unitCostCents / 100, discount: dollars(l.discountCents) })),
   });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -141,7 +145,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
       if (what === "post") {
         await post(`/bills/${bill.id}/post`, { version: saved.version });
         toastOk(`${bill.number} posted${landingNow ? ` — ${plural(landingNow, "unit")} now in stock` : ""}`);
-      } else toastOk("Saved");
+      } else notifications.show({ message: "Saved", color: "lime.4", autoClose: 3000, role: "status" });
       await queryClient.invalidateQueries();
     } catch (error) {
       toastErr(error);
@@ -160,6 +164,48 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
     }
   };
   const setLine = (id: number, patchLine: Partial<(typeof form.lines)[number]>) => setForm({ ...form, lines: form.lines.map((l) => (l.id === id ? { ...l, ...patchLine } : l)) });
+  const billItemIds = useMemo(
+    () => new Set(bill.lines.map((l) => l.itemId).filter((id): id is number => id != null)),
+    [bill.lines],
+  );
+  const pasteItems = useMemo<PasteItem[]>(() => {
+    const byId = new Map<number, PasteItem>();
+    const toPasteItem = (item: Item): PasteItem => ({
+      id: item.id,
+      sku: item.sku,
+      name: item.name,
+      barcode: item.barcodes?.[0]?.code ?? null,
+    });
+    for (const item of allItems.data ?? []) byId.set(item.id, toPasteItem(item));
+    for (const line of bill.lines) {
+      if (line.item && !byId.has(line.item.id)) byId.set(line.item.id, toPasteItem(line.item));
+    }
+    return [...byId.values()];
+  }, [allItems.data, bill.lines]);
+  const applyPasted = (matched: PastedLine[]) => {
+    const byItemId = new Map<number, PastedLine>();
+    for (const line of matched) {
+      if (billItemIds.has(line.item.id)) byItemId.set(line.item.id, line);
+    }
+    if (byItemId.size === 0) return;
+    const lineItemId = new Map<number, number>();
+    for (const line of bill.lines) {
+      if (line.itemId != null) lineItemId.set(line.id, line.itemId);
+    }
+    setForm((current) => ({
+      ...current,
+      lines: current.lines.map((line) => {
+        const itemId = lineItemId.get(line.id);
+        const pasted = itemId != null ? byItemId.get(itemId) : undefined;
+        if (!pasted) return line;
+        return {
+          ...line,
+          qty: pasted.qty,
+          unitCost: pasted.amountCents != null ? pasted.amountCents / 100 : line.unitCost,
+        };
+      }),
+    }));
+  };
 
   return (
     <Stack gap="lg">
@@ -203,7 +249,14 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         </Group>
       </Card>
 
-      <Card title="Lines">
+      <Card
+        title="Lines"
+        action={
+          <Button variant="default" size="compact-md" onClick={() => setPasteOpen(true)}>
+            Paste quantities
+          </Button>
+        }
+      >
         <Stack gap="sm">
           {bill.lines.map((l) => {
             const f = form.lines.find((x) => x.id === l.id)!;
@@ -220,7 +273,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
                 </Group>
                 <SimpleGrid cols={{ base: 3 }} spacing="xs">
                   <NumberInput label="Qty billed" value={f.qty} min={0} onChange={(v) => setLine(l.id, { qty: Number(v) || 0 })} />
-                  <TextInput label="Unit cost $" value={f.unitCost} inputMode="decimal" onChange={(e) => setLine(l.id, { unitCost: e.currentTarget.value })} />
+                  <NumberInput label="Unit cost $" value={f.unitCost} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLine(l.id, { unitCost: Number(v) || 0 })} />
                   <TextInput label="Discount $" value={f.discount} inputMode="decimal" onChange={(e) => setLine(l.id, { discount: e.currentTarget.value })} />
                 </SimpleGrid>
                 {l.poLine && f.qty !== l.poLine.qtyReceived - l.poLine.qtyBilled ? (
@@ -241,7 +294,7 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
 
       {bill.match?.length ? (
         <Table.ScrollContainer minWidth={1080} type="native">
-          <MatchPanel match={bill.match} current={form.lines.map((l) => ({ billLineId: l.id, qty: l.qty, unitCostCents: parseUsd(l.unitCost) }))} />
+          <MatchPanel match={bill.match} current={form.lines.map((l) => ({ billLineId: l.id, qty: l.qty, unitCostCents: parseUsd(String(l.unitCost)) }))} />
         </Table.ScrollContainer>
       ) : null}
 
@@ -305,6 +358,21 @@ function DraftInventoryBill({ bill, listUrl }: { bill: FullBill; listUrl: string
         </HoldToConfirmButton>
       </aside>
       </div>
+      <PasteLinesModal
+        opened={pasteOpen}
+        onClose={() => setPasteOpen(false)}
+        title="Paste quantities"
+        kind="cost"
+        items={pasteItems}
+        applyLabel="Update lines"
+        onApply={applyPasted}
+        describe={(line) => [
+          {
+            label: "Bill",
+            value: billItemIds.has(line.item.id) ? "On this bill" : `Not on this bill: ${line.sku}`,
+          },
+        ]}
+      />
     </Stack>
   );
 }
