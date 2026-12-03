@@ -1650,6 +1650,7 @@ function ReorderReport() {
                   return (
                     <Card
                       key={key}
+                      className={vendor ? undefined : "pi-reorder-no-vendor"}
                       title={label}
                       subtitle={`${plural(units, "unit")} · ${usd(cost)} estimated cost`}
                       action={vendor && (
@@ -1693,8 +1694,8 @@ function ReorderReport() {
                 </Group>
               )}
               <Stack gap="md" role="group" aria-label="Items to reorder">
-                {[...groups].map(([key, { label, rows: vendorRows }]) => (
-                  <section key={key} className="phone-inset">
+                {[...groups].map(([key, { vendor, label, rows: vendorRows }]) => (
+                  <section key={key} className={vendor ? "phone-inset" : "phone-inset pi-reorder-no-vendor"}>
                     <Title order={2} size="sm" className="phone-group-title">{label}</Title>
                     <Ruled label={label}>
                       {vendorRows.map((row) => (

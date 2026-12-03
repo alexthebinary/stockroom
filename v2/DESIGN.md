@@ -178,3 +178,4 @@ charts show positive open balances by due date.
 - 2026-11-29 card-based redesign. References in `docs/design/refs/`.
 - 2026-11-29 desktop navigation moves to a top bar. The phone tab bar stays.
 - 2026-11-29 polish: one sheet, folder tabs, ink for "you are here", motion tokens.
+- 2026-12-03 adds `--shadow-emboss`, `--shadow-inset` and `--shadow-focus-signal`, a focused Reorder exception, inset period switches, a short Home and Margin summary, and a static Today chart marker.
