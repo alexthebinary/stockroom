@@ -10,6 +10,7 @@ import { PageTabPanel } from "./PageTabs";
 import { SwipeRow } from "./PhoneList";
 import { Ruled, RuledRow } from "./Ruled";
 import { StatusPill } from "./StatusPill";
+import { computeTotals, PhoneTotalsSummary, TableTotalsFoot, type TotalSpec } from "./TableTotals";
 
 export type Column<T> = {
   key: string;
@@ -82,6 +83,8 @@ type Props<T> = {
   tabPanel?: string;
   /** Buttons in the selection bar, immediately left of Export CSV. */
   selectionActions?: (selected: T[]) => ReactNode;
+  /** Optional summary totals rendered in a footer over selected rows (when any) or all shown rows. */
+  totals?: TotalSpec<T>[];
 };
 
 const DOCUMENT_LABEL = /^(bill|order|invoice|receipt|shipment|document|transfer|return|credit|adjustment)$/i;
@@ -92,7 +95,7 @@ function isDocumentColumn(column: { key: string; label: string; primary?: boolea
 }
 
 /** One list pattern for every document and item list: a one-line-per-row table on wide screens, ruled rows on phones. */
-export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, phoneActions, selectable, id, prefetch, toolbar, listToolbar, tabPanel, selectionActions }: Props<T>) {
+export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColumns, label, to, onOpen, empty, phone, phoneGroup, phoneInset, phoneActions, selectable, id, prefetch, toolbar, listToolbar, tabPanel, selectionActions, totals }: Props<T>) {
   const isPhone = usePhone();
   const wide = useMediaQuery("(min-width: 900px)") ?? true;
   const navigate = useNavigate();
@@ -105,6 +108,11 @@ export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColum
   const toggle = (key: string | number) => setPicked((cur) => { const next = new Set(cur); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const allOn = selected.length === rows.length && rows.length > 0;
   const clear = () => setPicked(new Set());
+  const selectedCount = selectable ? selected.length : 0;
+  const totalResults = useMemo(
+    () => (totals && totals.length > 0 ? computeTotals(selectedCount > 0 ? selected : rows, totals) : []),
+    [totals, selectedCount, selected, rows],
+  );
   const primary = columns.find((c) => c.primary);
   const rowName = (row: T) => { const v = primary?.render(row); return typeof v === "string" || typeof v === "number" ? String(v) : String(rowKey(row)); };
   const columnMenu = wide && id && optional.length > 1 ? (
@@ -138,6 +146,9 @@ export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColum
 
   if (!wide) {
     const grouped = isPhone && phoneGroup != null;
+    const phoneTotals = totalResults.length > 0 ? (
+      <PhoneTotalsSummary results={totalResults} shownCount={rows.length} selectedCount={selectedCount} />
+    ) : null;
     const renderRow = (row: T) => {
       const { title, meta, aside } = phone(row, grouped);
       const actions = isPhone && phoneActions?.(row);
@@ -156,18 +167,22 @@ export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColum
         else groups.set(key, { label: groupLabel, rows: [row] });
       }
       return render(
-        <div className="phone-inset-groups" role="group" aria-label={label}>
-          {[...groups].map(([key, group]) => (
-            <section key={key} className="phone-inset">
-              <Title order={2} className="phone-group-title">{group.label}</Title>
-              <Ruled label={group.label}>{group.rows.map(renderRow)}</Ruled>
-            </section>
-          ))}
-        </div>
+        <>
+          <div className="phone-inset-groups" role="group" aria-label={label}>
+            {[...groups].map(([key, group]) => (
+              <section key={key} className="phone-inset">
+                <Title order={2} className="phone-group-title">{group.label}</Title>
+                <Ruled label={group.label}>{group.rows.map(renderRow)}</Ruled>
+              </section>
+            ))}
+          </div>
+          {phoneTotals}
+        </>
       );
     }
     const list = <Ruled label={label}>{rows.map(renderRow)}</Ruled>;
-    return render(isPhone && phoneInset ? <div className="phone-inset">{list}</div> : list);
+    if (isPhone && phoneInset) return render(<div className="phone-inset">{list}{phoneTotals}</div>);
+    return render(phoneTotals ? <>{list}{phoneTotals}</> : list);
   }
 
   const basis = (column: Column<T>) => (isDocumentColumn(column) ? Math.max(column.width ?? 0, column.minWidth ?? 0, 148) : (column.width ?? column.minWidth ?? 0));
@@ -240,6 +255,15 @@ export function DataTable<T>({ rows, variant = "card", rowKey, columns: allColum
           </tr>
         ))}
       </tbody>
+      {totalResults.length > 0 ? (
+        <TableTotalsFoot
+          columns={columns}
+          results={totalResults}
+          shownCount={rows.length}
+          selectedCount={selectedCount}
+          selectable={Boolean(selectable)}
+        />
+      ) : null}
     </table>
     </div>
     </>
