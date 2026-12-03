@@ -18,6 +18,7 @@ import { registerFeedback } from "./routes/feedback";
 import { registerQuestions } from "./routes/questions";
 import { registerHelp } from "./routes/help";
 import { registerItemsBatch } from "./routes/itemsBatch";
+import { registerMargin } from "./routes/margin";
 import { registerVendorsBatch } from "./routes/vendorsBatch";
 import { registerPayables } from "./routes/payables";
 import { registerOverview } from "./routes/overview";
@@ -157,6 +158,7 @@ export function buildApp(input: Deps): FastifyInstance {
   registerSalesReturns(app, deps);
   registerPayables(app, deps);
   registerReports(app, deps);
+  registerMargin(app, deps);
   registerOverview(app, deps);
   registerSearch(app, deps);
   registerAdjustments(app, deps);
