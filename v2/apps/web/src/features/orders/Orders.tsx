@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
+import { PasteLinesModal, type PastedLine } from "../../components/PasteLines";
 import { useBlurErrors } from "../../components/form";
 import { orderLifecycleTabs, PageTabs } from "../../components/PageTabs";
 import { PullToRefresh } from "../../components/PhoneList";
@@ -144,6 +145,15 @@ export function Orders() {
   );
 }
 
+/** One paste row per barcode so a UPC matches as well as a SKU. */
+function pasteItems(list: Item[]) {
+  return list.flatMap((item) => {
+    const codes = [...new Set((item.barcodes ?? []).map((barcode) => barcode.code.trim()).filter((code) => code !== ""))];
+    if (codes.length === 0) return [{ id: item.id, sku: item.sku, name: item.name }];
+    return codes.map((barcode) => ({ id: item.id, sku: item.sku, name: item.name, barcode }));
+  });
+}
+
 export function NewOrder() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -154,6 +164,7 @@ export function NewOrder() {
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState([{ itemId: null as string | null, qty: 1, cost: 0 }]);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const form = useBlurErrors();
@@ -187,6 +198,20 @@ export function NewOrder() {
     const item = items.data?.find((x) => String(x.id) === value);
     setLines(lines.map((l, j) => (j === i ? { ...l, itemId: value, cost: item ? item.lastCostCents / 100 : l.cost } : l)));
   };
+  const orderable = (items.data ?? []).filter((item) => !item.isBundle);
+  const applyPasted = (matched: PastedLine[]) => {
+    const byId = new Map(orderable.map((item) => [item.id, item]));
+    const incoming = matched.map((line) => {
+      const item = byId.get(line.item.id);
+      const cents = line.amountCents ?? item?.lastCostCents ?? 0;
+      return { itemId: String(line.item.id), qty: line.qty, cost: cents / 100 };
+    });
+    setLines((current) => {
+      const first = current[0];
+      const dropBlank = first != null && first.itemId == null && first.qty === 1 && first.cost === 0;
+      return [...(dropBlank ? current.slice(1) : current), ...incoming];
+    });
+  };
   const label = (i: number, text: string) => (stacked || i === 0 ? { label: text } : { "aria-label": `${text}, line ${i + 1}` });
   return (
     <div className="pi-pilot">
@@ -215,8 +240,8 @@ export function NewOrder() {
                     nothingFoundMessage="No item matches. Add it in Stock first."
                     onBlur={form.blur(`item-${i}`)} error={form.show(`item-${i}`, line.itemId ? null : lines.length > 1 ? "Choose an item, or remove this line." : "Choose the item to order.")}
                   />
-                  <NumberInput {...label(i, "Qty")} value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
-                  <NumberInput {...label(i, "Unit $")} value={line.cost} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, cost: Number(v) || 0 } : l)))} />
+                  <NumberInput {...label(i, "Qty")} role="spinbutton" value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
+                  <NumberInput {...label(i, "Unit $")} role="spinbutton" value={line.cost} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, cost: Number(v) || 0 } : l)))} />
                   <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={() => setLines(lines.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label={lines.length === 1 ? "Remove line (an order needs at least one)" : `Remove line ${i + 1}`}>
                     <IconTrash size={18} aria-hidden="true" />
                   </ActionIcon>
@@ -226,9 +251,19 @@ export function NewOrder() {
                 <Button variant="light" leftSection={<IconPlus size={16} aria-hidden="true" />} onClick={() => setLines([...lines, { itemId: null, qty: 1, cost: 0 }])}>
                   Add line
                 </Button>
+                <Button variant="default" disabled={items.isLoading} onClick={() => setPasteOpen(true)}>Paste lines</Button>
               </Group>
             </Stack>
           </Card>
+          <PasteLinesModal
+            opened={pasteOpen}
+            onClose={() => setPasteOpen(false)}
+            title="Paste lines"
+            kind="cost"
+            items={pasteItems(orderable)}
+            applyLabel="Add lines"
+            onApply={applyPasted}
+          />
           <Card title="Notes and summary">
             <Stack gap="md">
               <Textarea label="Notes" description="Optional. Shown on the order." value={notes} onChange={(e) => setNotes(e.currentTarget.value)} autosize minRows={2} />
