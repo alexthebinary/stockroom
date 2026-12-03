@@ -99,8 +99,8 @@ describe("catalogToCsv", () => {
     expect(lines[0]).toBe(CATALOG_COLUMNS.join(","));
     expect(lines).toHaveLength(3);
     expect(lines[2]).toBe("");
-    expect(lines[1].split(",")).toHaveLength(22);
-    expect(lines[1].startsWith("i1,W-1,Widget,")).toBe(true);
+    expect(lines[1]!.split(",")).toHaveLength(22);
+    expect(lines[1]!.startsWith("i1,W-1,Widget,")).toBe(true);
     expect(out.slice(1)).not.toMatch(/(^|[^\r])\n/);
   });
 
@@ -112,7 +112,7 @@ describe("catalogToCsv", () => {
     const out = catalogToCsv([
       { sku: "-X1", name: "=SUM(A1)", brand: "+1", category: "@home" },
     ]);
-    const cells = out.slice(1).split("\r\n")[1].split(",");
+    const cells = out.slice(1).split("\r\n")[1]!.split(",");
     expect(cells[1]).toBe("'-X1");
     expect(cells[2]).toBe("'=SUM(A1)");
     expect(cells[3]).toBe("'+1");
@@ -121,7 +121,7 @@ describe("catalogToCsv", () => {
 
   it("does not guard numbers, including negative ones", () => {
     const out = catalogToCsv([{ reorder_point: -3, price: 12.5 }]);
-    const cells = out.slice(1).split("\r\n")[1].split(",");
+    const cells = out.slice(1).split("\r\n")[1]!.split(",");
     expect(cells[CATALOG_COLUMNS.indexOf("reorder_point")]).toBe("-3");
     expect(cells[CATALOG_COLUMNS.indexOf("price")]).toBe("12.5");
   });
@@ -137,7 +137,7 @@ describe("catalogFromCsv", () => {
   it("numbers rows as spreadsheet rows (header 1, first data row 2)", () => {
     const r = catalogFromCsv("sku,name\r\nA,Alpha\r\nB,Beta\r\n");
     expect(r.rows.map((x) => x.row)).toEqual([2, 3]);
-    expect(r.rows[0].fields).toEqual({ sku: "A", name: "Alpha" });
+    expect(r.rows[0]!.fields).toEqual({ sku: "A", name: "Alpha" });
   });
 
   it("skips blank lines but they still occupy a row number", () => {
@@ -154,31 +154,31 @@ describe("catalogFromCsv", () => {
 
   it("ignores a leading BOM on the first header", () => {
     const r = catalogFromCsv(BOM + "id,sku\r\ni1,A\r\n");
-    expect(r.rows[0].fields).toEqual({ id: "i1", sku: "A" });
+    expect(r.rows[0]!.fields).toEqual({ id: "i1", sku: "A" });
   });
 
   it("normalizes headers and aliases, and trims cell values", () => {
     const r = catalogFromCsv("SKU,Weight (lb),Model Number\n  A-1 , 2.5 ,MN\n");
-    expect(r.rows[0].fields).toEqual({ sku: "A-1", weight_lb: "2.5", model_number: "MN" });
+    expect(r.rows[0]!.fields).toEqual({ sku: "A-1", weight_lb: "2.5", model_number: "MN" });
   });
 
   it("reports read-only columns as ignored and drops them from fields", () => {
     const r = catalogFromCsv("id,sku,avg_cost,on_hand,tracking\ni1,A,4.00,7,none\n");
     expect(r.ignoredColumns.sort()).toEqual(["avg_cost", "on_hand"]);
-    expect(r.rows[0].fields).toEqual({ id: "i1", sku: "A", tracking: "none" });
+    expect(r.rows[0]!.fields).toEqual({ id: "i1", sku: "A", tracking: "none" });
     expect(r.unknownColumns).toEqual([]);
   });
 
   it("reports unknown columns by original header and drops them from fields", () => {
     const r = catalogFromCsv("sku,My Notes,price\nA,hi,1.00\n");
     expect(r.unknownColumns).toEqual(["My Notes"]);
-    expect(r.rows[0].fields).toEqual({ sku: "A", price: "1.00" });
+    expect(r.rows[0]!.fields).toEqual({ sku: "A", price: "1.00" });
   });
 
   it("accepts the create-row extras and metric columns", () => {
     const r = catalogFromCsv("sku,barcode,pack_qty,cost,vendor_sku,weight_kg,length_cm\nA,0123,6,3.50,V1,1.2,30\n");
     expect(r.unknownColumns).toEqual([]);
-    expect(r.rows[0].fields).toEqual({
+    expect(r.rows[0]!.fields).toEqual({
       sku: "A", barcode: "0123", pack_qty: "6", cost: "3.50", vendor_sku: "V1",
       weight_kg: "1.2", length_cm: "30",
     });
@@ -186,19 +186,19 @@ describe("catalogFromCsv", () => {
 
   it("unguards fields but keeps the raw cell", () => {
     const r = catalogFromCsv("sku,name\n'-X1,'=SUM\n");
-    expect(r.rows[0].fields).toEqual({ sku: "-X1", name: "=SUM" });
-    expect(r.rows[0].raw).toEqual({ sku: "'-X1", name: "'=SUM" });
+    expect(r.rows[0]!.fields).toEqual({ sku: "-X1", name: "=SUM" });
+    expect(r.rows[0]!.raw).toEqual({ sku: "'-X1", name: "'=SUM" });
   });
 
   it("treats short rows as blank cells", () => {
     const r = catalogFromCsv("sku,name,brand\nA,Alpha\n");
-    expect(r.rows[0].fields).toEqual({ sku: "A", name: "Alpha", brand: "" });
+    expect(r.rows[0]!.fields).toEqual({ sku: "A", name: "Alpha", brand: "" });
   });
 
   it("keeps a quoted newline inside one row", () => {
     const r = catalogFromCsv('sku,name\r\nA,"line 1\nline 2"\r\nB,Beta\r\n');
     expect(r.rows.map((x) => x.row)).toEqual([2, 3]);
-    expect(r.rows[0].fields.name).toBe("line 1\nline 2");
+    expect(r.rows[0]!.fields.name).toBe("line 1\nline 2");
   });
 });
 
@@ -223,7 +223,7 @@ describe("round trip", () => {
     rows.forEach((src, i) => {
       for (const [k, v] of Object.entries(src)) {
         if (k === "avg_cost" || k === "on_hand") continue;
-        expect(parsed.rows[i].fields[k]).toBe(v == null ? "" : String(v));
+        expect(parsed.rows[i]!.fields[k]).toBe(v == null ? "" : String(v));
       }
     });
   });
@@ -232,7 +232,7 @@ describe("round trip", () => {
     const text = catalogToCsv(rows);
     expect(text).toContain(",'-X1,");
     expect(text).toContain(",'=SUM,");
-    const first = catalogFromCsv(text).rows[0];
+    const first = catalogFromCsv(text).rows[0]!;
     expect(first.fields.sku).toBe("-X1");
     expect(first.fields.name).toBe("=SUM");
     expect(first.raw.sku).toBe("'-X1");

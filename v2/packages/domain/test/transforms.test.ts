@@ -52,7 +52,7 @@ function item(over: Partial<TransformInput> = {}): TransformInput {
     priceCents: 2000, avgCostCents: 1000, lastCostCents: 800, ...over,
   };
 }
-const one = (i: TransformInput, t: Transform | Transform[]) => applyTransform([i], t)[0];
+const one = (i: TransformInput, t: Transform | Transform[]) => applyTransform([i], t)[0]!;
 const price = (i: TransformInput, t: Transform | Transform[]) => one(i, t).fields.priceCents;
 
 describe("markup", () => {
@@ -273,6 +273,6 @@ describe("pipeline", () => {
     const out = applyTransform(items, [{ kind: "markup", pct: 17.5, basis: "avg" }, { kind: "adjust", pct: 3.3 }]);
     expect(out.map((o) => o.id)).toEqual(["a", "b", "c"]);
     for (const o of out) if (o.fields.priceCents !== undefined) expect(Number.isInteger(o.fields.priceCents)).toBe(true);
-    expect(out[2].skipped).toBe("no cost");
+    expect(out[2]!.skipped).toBe("no cost");
   });
 });
