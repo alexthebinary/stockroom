@@ -279,6 +279,18 @@ export function Items() {
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
         ]}
+        totals={[
+          { key: "qty", label: "On hand", kind: "sum", format: "number", value: (i) => (i.isBundle ? null : figuresFor(i).onHand) },
+          ...(valuation.data?.rows && !warehouseId
+            ? [{
+                key: "value",
+                label: "Value",
+                kind: "sum" as const,
+                format: "money" as const,
+                value: (i: ListedItem) => (i.isBundle ? null : stockRows.find((row) => row.itemId === i.id)?.valueCents ?? 0),
+              }]
+            : []),
+        ]}
         phoneActions={(i) => <Button size="compact-md" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button>}
         phoneGroup={(i) => {
           const vendor = vendors.data?.find((entry) => entry.id === i.defaultVendorId);
