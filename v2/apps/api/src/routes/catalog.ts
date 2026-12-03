@@ -5,7 +5,9 @@ import type { Deps } from "../app";
 import { audit } from "../audit";
 import { addBarcode, lookupCode } from "../catalog";
 import { inTx } from "../db";
+import type { Item } from "../generated/prisma/client";
 import { actorOf, idParam, notFound, parse } from "../http";
+import { guardItemPatch, rowHash } from "../itemGuard";
 import { withBundleInfo } from "./bundles";
 
 const JOBS = ["CLERK", "ACCOUNTING", "ADMIN"] as const;
@@ -44,6 +46,7 @@ const itemBody = z.object({
   defaultVendorId: z.number().int().positive().nullish(),
   reorderPoint: z.number().int().min(0).nullish(),
   reorderQty: z.number().int().min(0).nullish(),
+  priceCents: z.number().int().min(0).nullish(),
   lastCostCents: z.number().int().min(0).default(0),
   barcodes: z.array(z.object({ raw: z.string().trim().min(1), packQty: z.number().int().positive().default(1) })).default([]),
   vendorItems: z
@@ -57,6 +60,8 @@ const itemUpdate = itemBody
   .partial()
   .extend({
     isActive: z.boolean().optional(),
+    isBundle: z.boolean().optional(),
+    isSample: z.boolean().optional(),
     trackingMode: z.enum(["NONE", "SERIAL"]).optional(),
     condition: z.enum(["NEW", "OPEN_BOX", "REFURBISHED", "DAMAGED"]).optional(),
     lastCostCents: z.number().int().min(0).optional(),
@@ -140,7 +145,7 @@ export function registerCatalog(app: FastifyInstance, { db }: Deps) {
     const item = await db.item.findUnique({ where: { id }, include: { barcodes: true, vendorItems: { include: { vendor: true } }, variants: true, conditionOf: true } });
     if (!item) throw notFound("Item");
     const [balances, pool] = await Promise.all([db.stockBalance.findMany({ where: { itemId: id } }), db.costPool.findUnique({ where: { itemId: id } })]);
-    return { ...item, balances, pool };
+    return { ...item, balances, pool, rowHash: rowHash(item) };
   });
   app.post("/api/items", async (request) => {
     const body = parse(itemBody, request.body);
@@ -149,7 +154,25 @@ export function registerCatalog(app: FastifyInstance, { db }: Deps) {
   app.put("/api/items/:id", async (request) => {
     const { id } = parse(idParam, request.params);
     const body = parse(itemUpdate, request.body);
-    return db.item.update({ where: { id }, data: body });
+    return inTx(db, async (tx) => {
+      const [current] = await tx.$queryRaw<Item[]>`
+        SELECT * FROM "Item" WHERE id = ${id} FOR UPDATE`;
+      if (!current) throw notFound("Item");
+
+      if (body.sku !== undefined && body.sku !== current.sku) {
+        // Different item rows can compete for the same case-insensitive SKU.
+        await tx.$queryRaw`
+          SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':item-sku:' || lower(${body.sku}), 0))::text`;
+      }
+      const { data, changes, errors } = await guardItemPatch(tx, current, body);
+      const [error] = errors;
+      if (error) throw new DomainError(error.message, error.status);
+      if (Object.keys(changes).length === 0) return { ...current, rowHash: rowHash(current) };
+
+      const item = await tx.item.update({ where: { id }, data });
+      await audit(tx, actorOf(request), "item.updated", "Item", id, { changes });
+      return { ...item, rowHash: rowHash(item) };
+    });
   });
   /** Teach an item a barcode — the mapping step for an unknown scan. */
   app.post("/api/items/:id/barcodes", async (request) => {
