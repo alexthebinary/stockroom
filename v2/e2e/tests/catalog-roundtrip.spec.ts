@@ -16,7 +16,11 @@ let headers: Record<string, string> = {};
 
 async function ensureCompany(page: Page) {
   await page.goto("/");
-  if (await page.getByRole("button", { name: "Get started" }).isVisible().catch(() => false)) {
+  const start = page.getByRole("button", { name: "Get started" });
+  const home = page.getByText("The books are sound");
+  const who = page.getByRole("button", { name: "Ada Admin, Admin" });
+  await start.or(home).or(who).first().waitFor();
+  if (await start.isVisible()) {
     await page.getByRole("button", { name: "Get started" }).click();
     await page.getByLabel("Company name").fill("Catalog Test Co");
     await page.getByLabel("State").fill("PA");
@@ -28,6 +32,10 @@ async function ensureCompany(page: Page) {
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Open Profit.Doctor" }).click();
     await expect(page.getByText("The books are sound")).toBeVisible();
+  } else if (await who.isVisible()) {
+    // Later tests get a fresh browser context: pick the admin on the "Who's working?" screen.
+    await who.click();
+    await expect(home).toBeVisible();
   }
   const profiles = await (await page.request.get("/api/profiles")).json();
   const admin = profiles.find((p: { job: string }) => p.job === "ADMIN") ?? profiles[0];
@@ -156,8 +164,8 @@ test.describe("catalog spreadsheet round trip", () => {
     const b = await seed(page.request, `${PREFIX}-BK-B`, "RT Bulk Beta", 9090);
     await page.goto("/items");
     await page.getByRole("searchbox", { name: "Search stock" }).or(page.getByRole("textbox", { name: "Search stock" })).first().fill(`${PREFIX}-BK`);
-    await page.getByRole("checkbox", { name: "Select RT Bulk Alpha" }).check();
-    await page.getByRole("checkbox", { name: "Select RT Bulk Beta" }).check();
+    await page.getByRole("row").filter({ hasText: "RT Bulk Alpha" }).getByRole("checkbox").check();
+    await page.getByRole("row").filter({ hasText: "RT Bulk Beta" }).getByRole("checkbox").check();
 
     await page.getByRole("button", { name: "Bulk edit" }).click();
     const modal = page.getByRole("dialog", { name: "Bulk edit" });
