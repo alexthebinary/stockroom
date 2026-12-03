@@ -10,6 +10,7 @@ import { useFormLink } from "../../components/FormSheet";
 import { PullToRefresh } from "../../components/PhoneList";
 import { orderLifecycleTabs, PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
 import { DataTable } from "../../components/DataTable";
+import { PasteLinesModal, type PastedLine } from "../../components/PasteLines";
 import { matchesListSearch } from "../../components/ListToolbar";
 import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
@@ -474,6 +475,19 @@ export function SalesOrders() {
 
 type DraftLine = { key: string; id?: number; itemId: string | null; qty: number; price: number; qtyShipped: number; qtyInvoiced: number };
 
+/** One paste row per barcode so a UPC matches as well as a SKU. */
+function pasteItems(list: Item[]) {
+  return list.flatMap((item) => {
+    const codes = [...new Set((item.barcodes ?? []).map((barcode) => barcode.code.trim()).filter((code) => code !== ""))];
+    if (codes.length === 0) return [{ id: item.id, sku: item.sku, name: item.name }];
+    return codes.map((barcode) => ({ id: item.id, sku: item.sku, name: item.name, barcode }));
+  });
+}
+
+function priceDollars(cents: number | null, item: Item | undefined): number {
+  return (cents ?? item?.priceCents ?? 0) / 100;
+}
+
 export function NewSalesOrder() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -486,6 +500,7 @@ export function NewSalesOrder() {
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState([{ itemId: null as string | null, qty: 1, price: 0 }]);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [shipping, setShipping] = useState(0);
   const [taxRate, setTaxRate] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -493,6 +508,19 @@ export function NewSalesOrder() {
   const form = useBlurErrors();
   const stacked = useMediaQuery("(max-width: 899px)") ?? false;
   const sellable = (items.data ?? []).filter((item) => !item.isBundle && item.trackingMode !== "SERIAL");
+  const applyPasted = (matched: PastedLine[]) => {
+    const byId = new Map(sellable.map((item) => [item.id, item]));
+    const incoming = matched.map((line) => ({
+      itemId: String(line.item.id),
+      qty: line.qty,
+      price: priceDollars(line.amountCents, byId.get(line.item.id)),
+    }));
+    setLines((current) => {
+      const first = current[0];
+      const dropBlank = first != null && first.itemId == null && first.qty === 1 && first.price === 0;
+      return [...(dropBlank ? current.slice(1) : current), ...incoming];
+    });
+  };
   const subtotal = lines.reduce((s, l) => s + l.qty * Math.round(l.price * 100), 0);
   const shippingCents = Math.round(shipping * 100);
   const taxCents = Math.round(((subtotal + shippingCents) * Math.round(taxRate * 100)) / 10000);
@@ -567,16 +595,28 @@ export function NewSalesOrder() {
                   searchable nothingFoundMessage="No item matches. Add it in Stock first."
                   onBlur={form.blur(`item-${i}`)} error={form.show(`item-${i}`, line.itemId ? null : lines.length > 1 ? "Choose an item, or remove this line." : "Choose the item to sell.")}
                 />
-                <NumberInput {...label(i, "Qty")} value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
-                <NumberInput {...label(i, "Price $")} value={line.price} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, price: Number(v) || 0 } : l)))} />
+                <NumberInput {...label(i, "Qty")} role="spinbutton" value={line.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, qty: Number(v) || 1 } : l)))} />
+                <NumberInput {...label(i, "Price $")} role="spinbutton" value={line.price} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => setLines(lines.map((l, j) => (j === i ? { ...l, price: Number(v) || 0 } : l)))} />
                 <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={() => setLines(lines.filter((_, j) => j !== i))} disabled={lines.length === 1} aria-label={lines.length === 1 ? "Remove line (an order needs at least one)" : `Remove line ${i + 1}`}>
                   <IconTrash size={18} aria-hidden="true" />
                 </ActionIcon>
               </div>
             ))}
-            <Group><Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button></Group>
+            <Group>
+              <Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button>
+              <Button variant="default" disabled={items.isLoading} onClick={() => setPasteOpen(true)}>Paste lines</Button>
+            </Group>
           </Stack>
         </Card>
+        <PasteLinesModal
+          opened={pasteOpen}
+          onClose={() => setPasteOpen(false)}
+          title="Paste lines"
+          kind="price"
+          items={pasteItems(sellable)}
+          applyLabel="Add lines"
+          onApply={applyPasted}
+        />
         <Card title="Shipping and notes">
           <Stack gap="sm">
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -629,6 +669,7 @@ export function SalesOrderDetail() {
   const [shipping, setShipping] = useState(0);
   const [taxRate, setTaxRate] = useState(0);
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seed, setSeed] = useState("");
   useEffect(() => {
@@ -656,6 +697,23 @@ export function SalesOrderDetail() {
   const open = current.lifecycle === "OPEN";
   const invoiceReason = invoiceHoldReason(current);
   const sellable = (items.data ?? []).filter((item) => !item.isBundle && item.trackingMode !== "SERIAL");
+  const applyPasted = (matched: PastedLine[]) => {
+    const byId = new Map(sellable.map((item) => [item.id, item]));
+    const stamp = Date.now();
+    const incoming: DraftLine[] = matched.map((line, index) => ({
+      key: `paste-${stamp}-${index}`,
+      itemId: String(line.item.id),
+      qty: line.qty,
+      price: priceDollars(line.amountCents, byId.get(line.item.id)),
+      qtyShipped: 0,
+      qtyInvoiced: 0,
+    }));
+    setLines((existing) => {
+      const first = existing[0];
+      const dropBlank = first != null && first.id == null && first.itemId == null && first.qty === 1 && first.price === 0 && first.qtyShipped === 0 && first.qtyInvoiced === 0;
+      return [...(dropBlank ? existing.slice(1) : existing), ...incoming];
+    });
+  };
   const act = async (work: () => Promise<unknown>, done: string) => {
     if (busy) return;
     setBusy(true);
@@ -712,12 +770,12 @@ export function SalesOrderDetail() {
                     )}
                   </Table.Td>
                   <Table.Td ta="right">
-                    {open ? <NumberInput aria-label={`Quantity, line ${i + 1}`} value={line.qty} min={Math.max(1, line.qtyShipped, line.qtyInvoiced)} allowDecimal={false} hideControls w={88} ml="auto" onChange={(v) => setLines(lines.map((l, j) => j === i ? { ...l, qty: Number(v) || 1 } : l))} /> : line.qty}
+                    {open ? <NumberInput role="spinbutton" aria-label={`Quantity, line ${i + 1}`} value={line.qty} min={Math.max(1, line.qtyShipped, line.qtyInvoiced)} allowDecimal={false} hideControls w={88} ml="auto" onChange={(v) => setLines(lines.map((l, j) => j === i ? { ...l, qty: Number(v) || 1 } : l))} /> : line.qty}
                   </Table.Td>
                   <Table.Td ta="right">{line.qtyShipped}</Table.Td>
                   <Table.Td ta="right">{line.qtyInvoiced}</Table.Td>
                   <Table.Td ta="right">
-                    {open && line.qtyInvoiced === 0 ? <NumberInput aria-label={`Price, line ${i + 1}`} value={line.price} min={0} decimalScale={2} hideControls w={110} ml="auto" onChange={(v) => setLines(lines.map((l, j) => j === i ? { ...l, price: Number(v) || 0 } : l))} /> : usd(Math.round(line.price * 100))}
+                    {open && line.qtyInvoiced === 0 ? <NumberInput role="spinbutton" aria-label={`Price, line ${i + 1}`} value={line.price} min={0} decimalScale={2} hideControls w={110} ml="auto" onChange={(v) => setLines(lines.map((l, j) => j === i ? { ...l, price: Number(v) || 0 } : l))} /> : usd(Math.round(line.price * 100))}
                   </Table.Td>
                   <Table.Td>
                     {open && line.qtyShipped === 0 && line.qtyInvoiced === 0 && lines.length > 1 ? (
@@ -731,9 +789,23 @@ export function SalesOrderDetail() {
         </Table.ScrollContainer>
         {open ? (
           <Group mt="sm" justify="space-between">
-            <Button variant="light" onClick={() => setLines([...lines, { key: `new-${lines.length}-${Date.now()}`, itemId: null, qty: 1, price: 0, qtyShipped: 0, qtyInvoiced: 0 }])}>Add line</Button>
+            <Group>
+              <Button variant="light" onClick={() => setLines([...lines, { key: `new-${lines.length}-${Date.now()}`, itemId: null, qty: 1, price: 0, qtyShipped: 0, qtyInvoiced: 0 }])}>Add line</Button>
+              <Button variant="default" disabled={items.isLoading || busy} onClick={() => setPasteOpen(true)}>Paste lines</Button>
+            </Group>
             <Button onClick={() => void save()} loading={busy} disabled={lines.some((line) => !line.itemId)}>Save lines</Button>
           </Group>
+        ) : null}
+        {open ? (
+          <PasteLinesModal
+            opened={pasteOpen}
+            onClose={() => setPasteOpen(false)}
+            title="Paste lines"
+            kind="price"
+            items={pasteItems(sellable)}
+            applyLabel="Add lines"
+            onApply={applyPasted}
+          />
         ) : null}
         {open ? (
           <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
