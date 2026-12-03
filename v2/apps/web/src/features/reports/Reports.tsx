@@ -1,11 +1,11 @@
 import { EVENTS, OVERVIEW_PERIODS, type EventType, type OverviewPeriod } from "@pi/domain";
-import { Button, Checkbox, Group, Select, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Button, Checkbox, Group, NumberInput, Select, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconAlertTriangle, IconCircleCheck, IconDownload } from "@tabler/icons-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
-import { DataTable } from "../../components/DataTable";
+import { DataTable, type Column } from "../../components/DataTable";
 import { ListToolbar, matchesListSearch as matches } from "../../components/ListToolbar";
 import { PageTabs } from "../../components/PageTabs";
 import { PeriodSelect } from "../../components/PeriodSelect";
@@ -15,6 +15,7 @@ import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { downloadCsv, toCsv, type CsvCell } from "../../lib/csv";
+import { usePhone } from "../../lib/phone";
 import type { JournalEntry, Warehouse } from "../../lib/types";
 import "./reports.css";
 
@@ -95,16 +96,17 @@ type InventoryMovement = {
   }[];
 };
 type ReorderRow = {
-  item: { id: number; sku: string; name: string };
+  item: { id: number; sku: string; name: string; lastCostCents: number };
   onHand: number;
   onOrder: number;
+  awaitingBill: number;
   reorderPoint: number;
   reorderQty: number | null;
   suggestedQty: number;
   vendor: { id: number; name: string } | null;
 };
 type ReorderReportData = { rows: ReorderRow[] };
-type ReorderCreated = { orders: { id: number; number: string }[]; skipped: { name: string; reason: string }[] };
+type ReorderCreated = { orders: { id: number; number: string }[]; skipped: { itemId: number; name: string; reason: string }[] };
 
 const DAY_MS = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -1448,24 +1450,68 @@ function ReorderReport() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const filters = useReportFilters("reorder", { q: "" });
+  const isPhone = usePhone();
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [creatingFor, setCreatingFor] = useState<number | "selected" | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [quantities, setQuantities] = useState<Record<number, number | string>>({});
   const data = useQuery({ queryKey: ["reorder"], queryFn: () => get<ReorderReportData>("/reports/reorder") });
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const deliverTo = warehouseId ?? (warehouses.data?.[0] ? String(warehouses.data[0].id) : null);
+  const reportRows = data.data?.rows;
+  useEffect(() => {
+    if (!reportRows) return;
+    const currentIds = new Set(reportRows.map((row) => row.item.id));
+    setQuantities((prev) => {
+      const removed = Object.keys(prev).map(Number).filter((id) => !currentIds.has(id));
+      if (removed.length === 0) return prev;
+      const next = { ...prev };
+      for (const id of removed) delete next[id];
+      return next;
+    });
+    setSelectedIds((prev) => {
+      const next = new Set([...prev].filter((id) => currentIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [reportRows]);
   if (data.error) return <Problem error={data.error} retry={() => data.refetch()} />;
-  if (!data.data) return <Loading />;
-  const rows = data.data.rows.filter((row) => matches(filters.values.q, row.item.sku, row.item.name, row.vendor?.name));
-  const suggestedTotal = rows.reduce((sum, r) => sum + r.suggestedQty, 0);
-  const vendorCount = new Set(rows.map((r) => r.vendor?.id).filter((id): id is number => id != null)).size;
-  const readyCount = rows.filter((r) => r.vendor != null).length;
-  const missingVendorCount = rows.length - readyCount;
+  if (!reportRows) return <Loading />;
+  const rows = reportRows.filter((row) => matches(filters.values.q, row.item.sku, row.item.name, row.vendor?.name));
+  const groups = new Map<number | string, { vendor: ReorderRow["vendor"]; label: string; rows: ReorderRow[] }>();
+  for (const row of rows) {
+    const key = row.vendor?.id ?? "unassigned";
+    const group = groups.get(key);
+    if (group) group.rows.push(row);
+    else groups.set(key, { vendor: row.vendor, label: row.vendor?.name ?? "No default vendor", rows: [row] });
+  }
+  const rowKey = (row: ReorderRow) => row.item.id;
+  const selected = rows.filter((row) => selectedIds.has(rowKey(row)));
+  const missingVendorCount = groups.get("unassigned")?.rows.length ?? 0;
+  const vendorCount = groups.size - Number(missingVendorCount > 0);
+  const orderQty = (row: ReorderRow) => {
+    const value = quantities[row.item.id];
+    if (value == null || value === row.suggestedQty) return row.suggestedQty;
+    return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+  };
+  const suggestedTotal = rows.reduce((sum, row) => sum + (orderQty(row) ?? 0), 0);
+  const canCreate = (orderRows: ReorderRow[]) => Boolean(deliverTo) && creatingFor == null
+    && orderRows.some((row) => row.vendor && (orderQty(row) ?? 0) > 0)
+    && orderRows.every((row) => orderQty(row) != null);
 
-  const createOrders = async (selected: ReorderRow[], clear: () => void) => {
-    if (!deliverTo || busy) return;
-    setBusy(true);
+  const createOrders = async (orderRows: ReorderRow[], source: number | "selected") => {
+    if (!deliverTo || !canCreate(orderRows)) return;
+    const itemIds = orderRows.map(rowKey);
+    const overrides = orderRows.flatMap((row) => {
+      const qty = orderQty(row);
+      return qty != null && qty !== row.suggestedQty ? [{ itemId: row.item.id, qty }] : [];
+    });
+    setCreatingFor(source);
     try {
-      const result = await post<ReorderCreated>("/reports/reorder", { itemIds: selected.map((row) => row.item.id), warehouseId: Number(deliverTo) });
+      const result = await post<ReorderCreated>("/reports/reorder", {
+        itemIds,
+        warehouseId: Number(deliverTo),
+        quantities: overrides,
+      });
       const skipped = result.skipped.filter((row) => row.reason === "no vendor").map((row) => row.name);
       const parts: string[] = [];
       if (result.orders.length) parts.push(`Created ${plural(result.orders.length, "purchase order")}.`);
@@ -1473,16 +1519,93 @@ function ReorderReport() {
       else if (skipped.length > 1) parts.push(`No vendor set for ${skipped.join(", ")}, so those rows were skipped.`);
       if (parts.length) toastOk(parts.join(" "));
       else toastOk("Nothing to order.");
-      clear();
+      if (result.orders.length) {
+        const skippedIds = new Set(result.skipped.map((row) => row.itemId));
+        const orderedIds = itemIds.filter((id) => !skippedIds.has(id));
+        setQuantities((prev) => {
+          const next = { ...prev };
+          for (const id of orderedIds) delete next[id];
+          return next;
+        });
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of orderedIds) next.delete(id);
+          return next;
+        });
+      }
       await queryClient.invalidateQueries({ queryKey: ["reorder"] });
       await queryClient.invalidateQueries({ queryKey: ["orders"] });
       if (result.orders.length) navigate("/orders");
     } catch (error) {
       toastErr(error);
     } finally {
-      setBusy(false);
+      setCreatingFor(null);
     }
   };
+
+  const quantityInput = (row: ReorderRow) => (
+    <div onClick={(event) => event.stopPropagation()}>
+      <NumberInput
+        aria-label={`Suggested quantity for ${row.item.sku}`}
+        value={quantities[row.item.id] ?? row.suggestedQty}
+        onChange={(value) => setQuantities((prev) => ({ ...prev, [row.item.id]: value }))}
+        error={orderQty(row) == null}
+        disabled={creatingFor != null}
+        allowDecimal={false}
+        allowNegative={false}
+        hideControls
+        inputMode="numeric"
+        size={isPhone ? "sm" : "xs"}
+        w={76}
+        ml="auto"
+      />
+    </div>
+  );
+  const columns: Column<ReorderRow>[] = [
+    { key: "item", label: "Item", primary: true, strong: true, minWidth: 160, render: (row) => row.item.name },
+    { key: "sku", label: "SKU", width: 140, mono: true, render: (row) => row.item.sku },
+    { key: "onHand", label: "On hand", width: 90, align: "right", render: (row) => row.onHand },
+    { key: "onOrder", label: "On order", width: 90, align: "right", render: (row) => row.onOrder },
+    { key: "awaitingBill", label: "Awaiting bill", width: 115, align: "right", render: (row) => row.awaitingBill },
+    { key: "minimum", label: "Minimum", width: 95, align: "right", render: (row) => row.reorderPoint },
+    { key: "reorderQty", label: "Reorder qty", width: 105, align: "right", render: (row) => row.reorderQty ?? "—" },
+    { key: "suggested", label: "Suggested", width: 105, align: "right", render: quantityInput },
+    { key: "vendor", label: "Vendor", width: 170, render: (row) => row.vendor?.name ?? <StatusPill status="DRAFT" label="No vendor" /> },
+  ];
+  const compactRow = (row: ReorderRow) => ({
+    title: row.item.name,
+    meta: `${row.item.sku} · on hand ${row.onHand} · on order ${row.onOrder} · awaiting bill ${row.awaitingBill} · min ${row.reorderPoint}`,
+    aside: (
+      <>
+        <Text size="xs" c="dimmed">Suggested</Text>
+        {quantityInput(row)}
+      </>
+    ),
+  });
+  const selectable = {
+    filename: "reorder.csv",
+    csv: (row: ReorderRow) => {
+      const qty = orderQty(row);
+      return {
+        SKU: row.item.sku,
+        Item: row.item.name,
+        Vendor: row.vendor?.name,
+        "On hand": row.onHand,
+        "On order": row.onOrder,
+        "Awaiting bill": row.awaitingBill,
+        Minimum: row.reorderPoint,
+        "Reorder qty": row.reorderQty,
+        Suggested: qty,
+        "Last cost": cents(row.item.lastCostCents),
+        "Est. cost": qty == null ? null : cents(qty * row.item.lastCostCents),
+      };
+    },
+  };
+  const exportSelected = () => {
+    const records = selected.map(selectable.csv);
+    if (records.length) downloadCsv(selectable.filename, toCsv(Object.keys(records[0]!), records.map(Object.values)));
+  };
+  const empty = filters.active ? "Nothing matches these filters." : "Nothing is at or under its reorder minimum.";
 
   return (
     <Stack gap="md">
@@ -1496,7 +1619,7 @@ function ReorderReport() {
           <SegmentBar
             label={`${plural(rows.length, "item")} below reorder point`}
             segments={[
-              { label: "Vendor assigned", value: readyCount, tone: "lime" },
+              { label: "Vendor assigned", value: rows.length - missingVendorCount, tone: "lime" },
               { label: "No default vendor", value: missingVendorCount, tone: "orange" },
             ]}
           />
@@ -1509,55 +1632,101 @@ function ReorderReport() {
         title="Items to reorder"
         subtitle="On hand plus units still to receive. The suggested quantity is the reorder quantity, or the shortfall if that is larger, at the item's last cost."
       >
-        <DataTable
-          id="report-reorder"
-          listToolbar={{
-            label: "Filter items to reorder",
-            search: { label: "Search items", placeholder: "Search name, SKU or vendor", value: filters.values.q, onChange: (value) => filters.set("q", value) },
-            count: { shown: rows.length, total: data.data.rows.length, noun: "item" },
-            clear: filters.active ? filters.clear : undefined,
-          }}
-          label="Items to reorder"
-          rows={rows}
-          rowKey={(row) => row.item.id}
-          empty={filters.active ? "Nothing matches these filters." : "Nothing is at or under its reorder minimum."}
-          columns={[
-            { key: "item", label: "Item", primary: true, strong: true, minWidth: 160, render: (row) => row.item.name },
-            { key: "sku", label: "SKU", width: 140, mono: true, render: (row) => row.item.sku },
-            { key: "onHand", label: "On hand", width: 90, align: "right", render: (row) => row.onHand },
-            { key: "onOrder", label: "On order", width: 90, align: "right", render: (row) => row.onOrder },
-            { key: "minimum", label: "Minimum", width: 95, align: "right", render: (row) => row.reorderPoint },
-            { key: "reorderQty", label: "Reorder qty", width: 105, align: "right", render: (row) => row.reorderQty ?? "—" },
-            { key: "suggested", label: "Suggested", width: 105, align: "right", strong: true, render: (row) => row.suggestedQty },
-            {
-              key: "vendor",
-              label: "Vendor",
-              width: 170,
-              render: (row) => row.vendor?.name ?? <StatusPill status="DRAFT" label="No vendor" />,
-            },
-          ]}
-          phoneGroup={(row) => ({ key: row.vendor?.id ?? "unassigned", label: row.vendor?.name ?? "No default vendor" })}
-          phone={(row) => ({
-            title: row.item.name,
-            meta: `${row.item.sku} · on hand ${row.onHand} · on order ${row.onOrder} · min ${row.reorderPoint}`,
-            aside: (
-              <>
-                <Text fw={600} size="sm">
-                  Order {row.suggestedQty}
-                </Text>
-                {row.vendor ? <StatusPill status="POSTED" label={row.vendor.name} /> : <StatusPill status="DRAFT" label="No vendor" />}
-              </>
-            ),
-          })}
-          selectable={{
-            filename: "reorder.csv",
-            actions: (selected, clear) => (
-              <Button size="compact-md" loading={busy} disabled={!deliverTo} onClick={() => createOrders(selected, clear)}>
-                Create purchase orders
-              </Button>
-            ),
-          }}
+        <ListToolbar
+          label="Filter items to reorder"
+          search={{ label: "Search items", placeholder: "Search name, SKU or vendor", value: filters.values.q, onChange: (value) => filters.set("q", value) }}
+          count={{ shown: rows.length, total: reportRows.length, noun: "item" }}
+          clear={filters.active ? filters.clear : undefined}
         />
+        {rows.length === 0 ? <Ruled label="Items to reorder" empty={empty} /> : (
+          <>
+            <div className="report-wide">
+              <Stack gap="sm">
+                {[...groups].map(([key, { vendor, label, rows: vendorRows }]) => {
+                  const units = vendorRows.reduce((sum, row) => sum + (orderQty(row) ?? 0), 0);
+                  const cost = vendorRows.reduce((sum, row) => sum + (orderQty(row) ?? 0) * row.item.lastCostCents, 0);
+                  return (
+                    <Card
+                      key={key}
+                      title={label}
+                      subtitle={`${plural(units, "unit")} · ${usd(cost)} estimated cost`}
+                      action={vendor && (
+                        <Button
+                          aria-label={`Create draft PO for ${vendor.name}`}
+                          size="compact-md"
+                          loading={creatingFor === vendor.id}
+                          disabled={!canCreate(vendorRows)}
+                          onClick={() => createOrders(vendorRows, vendor.id)}
+                        >
+                          Create draft PO
+                        </Button>
+                      )}
+                    >
+                      <DataTable
+                        id={`report-reorder-${key}`}
+                        label={`Items to reorder for ${label}`}
+                        rows={vendorRows}
+                        rowKey={rowKey}
+                        empty={empty}
+                        columns={columns}
+                        phone={compactRow}
+                        selectable={selectable}
+                      />
+                    </Card>
+                  );
+                })}
+              </Stack>
+            </div>
+            <div className="report-narrow">
+              {selected.length > 0 && (
+                <Group className="select-bar no-print" role="toolbar" aria-label="Selected rows" justify="space-between" gap="xs">
+                  <Text fw={600} role="status">{selected.length} selected</Text>
+                  <Group gap="xs">
+                    <Button size="compact-md" variant="default" onClick={exportSelected}>Export CSV</Button>
+                    <Button size="compact-md" disabled={!canCreate(selected)} loading={creatingFor === "selected"} onClick={() => createOrders(selected, "selected")}>
+                      Create purchase orders
+                    </Button>
+                    <Button size="compact-md" variant="subtle" onClick={() => setSelectedIds(new Set())}>Clear</Button>
+                  </Group>
+                </Group>
+              )}
+              <Stack gap="md" role="group" aria-label="Items to reorder">
+                {[...groups].map(([key, { label, rows: vendorRows }]) => (
+                  <section key={key} className="phone-inset">
+                    <Title order={2} size="sm" className="phone-group-title">{label}</Title>
+                    <Ruled label={label}>
+                      {vendorRows.map((row) => (
+                        <RuledRow
+                          key={rowKey(row)}
+                          {...compactRow(row)}
+                          title={(
+                            <Group gap="xs" wrap="nowrap">
+                              <Checkbox
+                                size="md"
+                                aria-label={`Select ${row.item.name}`}
+                                checked={selectedIds.has(rowKey(row))}
+                                onChange={(event) => {
+                                  const checked = event.currentTarget.checked;
+                                  setSelectedIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (checked) next.add(rowKey(row));
+                                    else next.delete(rowKey(row));
+                                    return next;
+                                  });
+                                }}
+                              />
+                              {row.item.name}
+                            </Group>
+                          )}
+                        />
+                      ))}
+                    </Ruled>
+                  </section>
+                ))}
+              </Stack>
+            </div>
+          </>
+        )}
       </ReportSection>
     </Stack>
   );
