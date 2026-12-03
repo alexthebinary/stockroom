@@ -194,6 +194,29 @@ function AccountingHome() {
   );
 }
 
+const cashPercent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+
+function CashComparison({ data }: { data: Overview }) {
+  const { current, previous, period } = data;
+  const comparison = period === "7d" || period === "30d" ? `the ${COMPARISON[period]}` : COMPARISON[period];
+  const compareIncome = current.moneyInCents !== previous.moneyInCents;
+  const key = compareIncome ? "moneyInCents" : "moneyOutCents";
+  const difference = current[key] - previous[key];
+  if (difference === 0) {
+    const unchanged = current.moneyInCents === 0 && current.moneyOutCents === 0
+      ? "No money moved in either period."
+      : `Money in and out match ${comparison}.`;
+    return <p className="pi-data-summary">{unchanged}</p>;
+  }
+
+  const relative = previous[key] === 0 ? 0 : Math.abs(difference / previous[key]);
+  const amount = relative >= 0.001 ? cashPercent.format(relative) : usd(Math.abs(difference));
+  const worse = compareIncome ? difference < 0 : difference > 0;
+  return <p className="pi-data-summary" data-tone={worse ? "warn" : undefined}>
+    {compareIncome ? "Money in" : "Money out"} is {amount} {difference < 0 ? "lower" : "higher"} than in {comparison}.
+  </p>;
+}
+
 function AdminHome() {
   const { profile } = useProfile();
   const formLink = useFormLink();
@@ -234,7 +257,10 @@ function AdminHome() {
           <Card title="Money in vs out" icon={<IconArrowsExchange size={18} aria-hidden="true" />} subtitle={data ? `${formatDate(data.current.from)} – ${formatDate(data.current.through)}` : undefined}
             action={<PeriodSelect value={period} onChange={setPeriod} />}>
             {overview.error ? <Problem error={overview.error} retry={() => overview.refetch()} /> : data
-              ? <LineChart current={data.current.series} previous={data.previous.series} />
+              ? <>
+                <LineChart current={data.current.series} previous={data.previous.series} />
+                <CashComparison data={data} />
+              </>
               : <Loading />}
           </Card>
           {data ? <><AgingCard current={data.current} receivables /><DueCard bills={data.dueThisWeek} /></> : null}

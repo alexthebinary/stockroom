@@ -4,7 +4,7 @@ import { IconDownload } from "@tabler/icons-react";
 import { useState } from "react";
 import { Card, KpiCard } from "../../components/Card";
 import { DataTable, type Column } from "../../components/DataTable";
-import { Loading, Problem, usd } from "../../components/ui";
+import { Loading, plural, Problem, usd } from "../../components/ui";
 import { get } from "../../lib/api";
 import { downloadCsv, toCsv } from "../../lib/csv";
 import { BulkEdit } from "../settings/BulkEdit";
@@ -21,6 +21,7 @@ type MarginRow = {
 };
 
 const percent = (value: number | null) => value == null ? "—" : `${value.toFixed(1)}%`;
+const lowMarginThreshold = 20;
 const itemLabel = ({ item }: MarginRow) => `${item.sku} · ${item.name}`;
 
 const columns: Column<MarginRow>[] = [
@@ -60,6 +61,12 @@ export function Margin() {
   const margins = rows.flatMap((row) => row.marginPct == null ? [] : [row.marginPct]);
   const averageMargin = margins.length ? margins.reduce((sum, value) => sum + value, 0) / margins.length : null;
   const higherLastCost = rows.filter((row) => (row.driftCents ?? 0) > 0).length;
+  const lowMargins = margins.filter((margin) => margin < lowMarginThreshold).length;
+  const marginSummary = `${plural(lowMargins, "item")} ${lowMargins === 1 ? "has" : "have"} a margin below ${lowMarginThreshold}%`;
+  const costSummary = `last cost is above average for ${plural(higherLastCost, "item")}`;
+  const summary = rows.length === 0 ? "No items to compare."
+    : margins.length === 0 ? `No margins available, and ${costSummary}.`
+    : `${marginSummary}, and ${costSummary}.`;
   const refresh = async () => {
     await Promise.all(["margin", "items", "item-facets"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
   };
@@ -71,6 +78,7 @@ export function Margin() {
         <KpiCard label="Average margin" value={percent(averageMargin)} />
         <KpiCard label="Items with higher last cost" value={higherLastCost} tone={higherLastCost ? "warn" : undefined} />
       </div>
+      <p className="pi-data-summary" data-tone={lowMargins || higherLastCost ? "warn" : undefined}>{summary}</p>
       <Group align="end" gap="md" className="no-print">
         <NumberInput label="Margin below %" value={below} onChange={setBelow} hideControls w={160} />
         <Checkbox label="Last cost above average" checked={aboveAverage} onChange={(event) => setAboveAverage(event.currentTarget.checked)} mb="xs" />

@@ -44,7 +44,8 @@ export function LineChart({ current, previous }: { current: OverviewPoint[]; pre
   const active = selected == null ? null : Math.min(selected, count - 1);
   const currentPoint = active == null ? undefined : current[active];
   const previousPoint = active == null ? undefined : previous[active];
-  const tickIndices = new Set([0, Math.round((count - 1) / 3), Math.round(2 * (count - 1) / 3), count - 1]);
+  const currentEnd = current.length - 1;
+  const tickIndices = new Set([0, Math.round((count - 1) / 3), Math.round(2 * (count - 1) / 3), count - 1, currentEnd]);
   const lines = [
     { css: "previous-in", points: previous, key: "moneyInCents" },
     { css: "previous-out", points: previous, key: "moneyOutCents" },
@@ -89,10 +90,15 @@ export function LineChart({ current, previous }: { current: OverviewPoint[]; pre
             {previousPoint && <div><b>{range(previousPoint)} · Previous</b><span>In {usd(previousPoint.moneyInCents)} · Out {usd(previousPoint.moneyOutCents)}</span></div>}
           </div>
         </div>
-        <div className="pi-chart-ticks" aria-hidden="true">
+        <div className="pi-chart-ticks">
           {[...tickIndices].map((index) => {
+            if (index < 0) return null;
             const edge = count === 1 ? undefined : index === 0 ? "start" : index === count - 1 ? "end" : undefined;
-            return <span key={index} data-edge={edge} style={{ left: `${xAt(index, count)}%` }}>{date((current[index] ?? previous[index])!.from)}</span>;
+            const today = index === currentEnd;
+            return <span key={index} data-edge={edge} className={today ? "pi-chart-today" : undefined}
+              aria-hidden={!today || undefined} style={{ left: `${xAt(index, count)}%` }}>
+              {today ? "Today" : date((current[index] ?? previous[index])!.from)}
+            </span>;
           })}
         </div>
       </div>

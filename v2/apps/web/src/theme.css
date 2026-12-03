@@ -9,6 +9,9 @@
   --radius-control: 8px;
   --text-hero: 44px;
   --shadow-card: 0 2px 10px rgb(17 18 16 / 8%);
+  --shadow-emboss: inset 0 1px 0 rgb(255 255 255 / 0.7), inset 0 -1px 0 rgb(17 18 16 / 0.04), 0 8px 24px -12px rgb(17 18 16 / 0.12);
+  --shadow-inset: inset 0 1px 2px rgb(17 18 16 / 0.06);
+  --shadow-focus-signal: 0 0 0 2px var(--surface), 0 0 0 4px var(--signal);
   --canvas: var(--surface-sunken);
   --surface-raised: #ffffff;
   --hero-ink: #111210;
@@ -52,6 +55,9 @@
   :root { --page-x: 32px; }
 }
 :root[data-mantine-color-scheme="dark"] {
+  --shadow-emboss: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.55);
+  --shadow-inset: inset 0 1px 2px rgb(0 0 0 / 0.45);
+  --shadow-focus-signal: 0 0 0 2px var(--surface), 0 0 0 4px var(--signal);
   --chart-in: var(--signal);
   --chart-out: var(--warn-fg);
   --chart-compare-muted: #a3a69a;
