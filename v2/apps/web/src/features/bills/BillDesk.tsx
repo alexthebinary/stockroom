@@ -200,7 +200,6 @@ function BillList({ rows, review, items, viewSwitch }: { rows: Bill[]; review: b
       totals={review
         ? [
             { key: "amount", label: "Total", kind: "sum", format: "money", value: (b) => b.totalCents },
-            { key: "balance", label: "Balance due", kind: "sum", format: "money", value: () => 0 },
           ]
         : [
             { key: "total", label: "Total", kind: "sum", format: "money", value: (b) => b.totalCents },
