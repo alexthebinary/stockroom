@@ -220,7 +220,7 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
       vendor: vendors.find((v) => v.id === o.vendorId) ?? null,
       lines: o.lines
         .filter((l) => l.qtyBilled > l.qtyReceived)
-        .map((l) => ({ id: l.id, itemId: l.itemId, item: items.find((i) => i.id === l.itemId), outstanding: l.qtyBilled - l.qtyReceived })),
+        .map((l) => ({ id: l.id, itemId: l.itemId, item: items.find((i) => i.id === l.itemId), outstanding: l.qtyBilled - l.qtyReceived, billedNotReceived: l.qtyBilled - l.qtyReceived })),
     }));
   });
 
