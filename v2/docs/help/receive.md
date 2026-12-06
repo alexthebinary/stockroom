@@ -10,4 +10,8 @@ The receipt shows In stock now and Awaiting the bill. Without a posted vendor bi
 
 The warehouse receipt records stock movement without a journal entry. Partial deliveries leave the remaining units to receive. In Reports, choose Purchases and select To receive for outstanding units, or Awaiting bill for counted goods waiting on accounting.
 
+### Customer returns
+
+A posted sales return of goods the customer already had waits on this screen under **Customer returns waiting**. Posting the return already wrote the credit. Those units sit in Inbound Inventory – Customer returns until the warehouse receives them. Enter the quantity, choose one serial per unit when the item is serial-tracked, and choose **Receive return**. Profit.Doctor writes a WH-IN warehouse receipt and puts the units on hand. That receipt posts no journal entry. The section is hidden when nothing is waiting. Goods that never left the warehouse stay in Outbound Inventory – Customer Held until the return is posted, then go back to available stock, and they do not appear here. A purchase receipt is different: when the vendor bill is already posted, it moves Inbound Inventory (billed goods still with the vendor) into the warehouse, also with no journal entry.
+
 Offline scans queue on the phone and send when back online. Wait for pending scans to send before finishing. The help assistant cannot count or submit a receipt for you.

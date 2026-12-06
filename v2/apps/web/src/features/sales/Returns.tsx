@@ -29,8 +29,14 @@ type ReturnDetail = ReturnSummary & {
   subtotalCents: number;
   shippingCents: number;
   taxCents: number;
-  lines: { id: number; item?: ReturnItem; qty: number; qtyFromCustody: number; serials: string[]; amountCents: number; costCents: number }[];
+  lines: { id: number; item?: ReturnItem; qty: number; qtyFromCustody: number; qtyReceived?: number; serials: string[]; amountCents: number; costCents: number }[];
 };
+
+/** Shipped units still parked until a warehouse receipt. Missing qtyReceived matches returns already put away. */
+function unitsWaitingToReceive(line: ReturnDetail["lines"][number]) {
+  const received = line.qtyReceived ?? Math.max(0, line.qty - line.qtyFromCustody);
+  return Math.max(0, line.qty - line.qtyFromCustody - received);
+}
 
 export function SalesReturns() {
   const [search, setSearch] = useState("");
@@ -149,7 +155,7 @@ function ReturnForm({ invoice, warehouses }: { invoice: Returnable; warehouses: 
     const serials = splitSerials(choice.serials);
     const problems = {
       shipped: Number.isInteger(choice.shipped) && choice.shipped >= 0 && choice.shipped <= line.shippedQty ? null : `Enter 0 to ${line.shippedQty} shipped units.`,
-      custody: Number.isInteger(choice.custody) && choice.custody >= 0 && choice.custody <= line.custodyQty ? null : `Enter 0 to ${line.custodyQty} custodial units.`,
+      custody: Number.isInteger(choice.custody) && choice.custody >= 0 && choice.custody <= line.custodyQty ? null : `Enter 0 to ${line.custodyQty} units from customer custody.`,
       serials: line.item?.trackingMode === "SERIAL" && qty > 0 && (serials.length !== qty || new Set(serials).size !== qty)
         ? `Enter ${qty} unique serial numbers.` : null,
     };
@@ -242,6 +248,7 @@ export function SalesReturnDetail() {
   if (record.error) return <Problem error={record.error} retry={() => void record.refetch()} />;
   if (!record.data) return <Loading />;
   const doc = record.data;
+  const waiting = doc.status === "POSTED" ? doc.lines.some((line) => unitsWaitingToReceive(line) > 0) : false;
   const act = async (action: "post" | "void") => {
     if (busy) return;
     setBusy(true);
@@ -265,6 +272,7 @@ export function SalesReturnDetail() {
         subtitle={`Returned ${formatDate(doc.returnDate)}`}
         action={<StatusPill status={doc.status} />} />
       <Text size="sm" c="dimmed">{doc.invoice.customer.name} · {doc.warehouse.name}</Text>
+      {waiting ? <Text size="sm">Waiting for warehouse receipt</Text> : null}
       <div className="pi-kpis">
         <KpiCard label="Total credit" value={usd(doc.totalCents)} />
       </div>
@@ -300,22 +308,29 @@ export function SalesReturnDetail() {
           rowKey={(line) => line.id}
           empty="No items on this return."
           columns={[
-            { key: "item", label: "Item", primary: true, render: (line) => (
+            { key: "item", label: "Item", primary: true, render: (line) => {
+              const pending = doc.status === "POSTED" ? unitsWaitingToReceive(line) : 0;
+              return (
               <Stack gap="xs">
                 <Text inherit>{line.item ? `${line.item.sku} · ${line.item.name}` : "—"}</Text>
+                {pending > 0 ? <Text size="sm">Waiting to be received: {pending}</Text> : null}
                 {line.serials.length ? <Text size="sm" c="dimmed">{line.serials.join(", ")}</Text> : null}
               </Stack>
-            ) },
+              );
+            } },
             { key: "custody", label: "From custody", align: "right", width: 120, render: (line) => line.qtyFromCustody },
             { key: "shipped", label: "From shipped", align: "right", width: 130, render: (line) => line.qty - line.qtyFromCustody },
             { key: "credit", label: "Credit", align: "right", width: 120, render: (line) => <Money cents={line.amountCents} /> },
             { key: "stock", label: "Stock value", align: "right", width: 130, render: (line) => <Money cents={line.costCents} /> },
           ]}
-          phone={(line) => ({
+          phone={(line) => {
+            const pending = doc.status === "POSTED" ? unitsWaitingToReceive(line) : 0;
+            return {
             title: line.item ? `${line.item.sku} · ${line.item.name}` : "—",
-            meta: <>From custody {line.qtyFromCustody} · from shipped {line.qty - line.qtyFromCustody}{line.serials.length ? ` · ${line.serials.join(", ")}` : null}</>,
+            meta: <>From custody {line.qtyFromCustody} · from shipped {line.qty - line.qtyFromCustody}{pending > 0 ? ` · Waiting to be received: ${pending}` : ""}{line.serials.length ? ` · ${line.serials.join(", ")}` : null}</>,
             aside: <Money cents={line.amountCents} strong />,
-          })}
+            };
+          }}
         />
       </Card>
     </Stack>

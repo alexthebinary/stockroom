@@ -18,6 +18,7 @@ import { usePhone } from "../../lib/phone";
 import { get, patch, post, put } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
+import { VendorReturnsWaiting } from "../receive/ReturnWaiting";
 import { TransferList, TransferWarehouseNotice } from "../stock/Transfers";
 import { BulkEdit } from "./BulkEdit";
 import { CatalogImport, downloadCatalog } from "./CatalogImport";
@@ -40,7 +41,8 @@ function SaveAlert({ title, detail }: { title: string; detail: string }) {
 
 type Valuation = { rows: { itemId: number; onHand: number; held: number; transferInTransit?: number; valueCents: number; averageCents: number }[] };
 type ReceiptRow = { id: number; number: string; state: string; receivedAt: string; receivedBy: string; po: { number: string }; lines: { qty: number }[] };
-type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null };
+type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null; vendor?: { id: number; name: string } | null };
+const shipmentParty = (row: ShipmentRow) => row.customer?.name ?? row.vendor?.name ?? null;
 type OtherTx = { number: string; type: string; date: string; qty: number; lines: number; actor: string };
 type Facets = { brands: string[]; categories: string[] };
 const STOCK_TABS = [
@@ -358,6 +360,7 @@ export function Items() {
       </PageTabPanel>
       <PageTabPanel value="shipments" className="tab-fade">
       <section aria-label="Warehouse Issues">
+        <VendorReturnsWaiting enabled={tab === "shipments"} />
         {shipments.error ? <Problem error={shipments.error} retry={() => shipments.refetch()} /> : (
         <DataTable
           variant="card"
@@ -366,20 +369,20 @@ export function Items() {
           rows={shipments.data ?? []}
           rowKey={(s) => s.number}
           to={(s) => `/sales/orders/${s.order?.id ?? ""}`}
-          selectable={{ filename: "shipments-selected.csv", csv: (s) => ({ Shipment: s.number, Order: s.order?.number ?? "", Customer: s.customer?.name ?? "", Shipped: new Date(s.date).toLocaleDateString(), By: s.actor, Units: s.units }) }}
+          selectable={{ filename: "shipments-selected.csv", csv: (s) => ({ Shipment: s.number, Order: s.order?.number ?? "", Customer: shipmentParty(s) ?? "", Shipped: new Date(s.date).toLocaleDateString(), By: s.actor, Units: s.units }) }}
           empty={shipments.data ? "No warehouse issues yet." : <Loading />}
           columns={[
             { key: "number", label: "Shipment", primary: true, strong: true, render: (s) => s.number },
             { key: "order", label: "Order", width: 130, render: (s) => s.order?.number ?? "—" },
-            { key: "customer", label: "Customer", width: 180, render: (s) => s.customer?.name ?? "—" },
+            { key: "customer", label: "Customer", width: 180, render: (s) => shipmentParty(s) ?? "—" },
             { key: "date", label: "Shipped", width: 130, render: (s) => new Date(s.date).toLocaleDateString() },
             { key: "by", label: "By", width: 140, render: (s) => s.actor },
             { key: "units", label: "Units", width: 90, align: "right", strong: true, render: (s) => s.units },
           ]}
-          phoneGroup={(s) => ({ key: s.customer?.id ?? "unassigned", label: s.customer?.name ?? "No customer" })}
+          phoneGroup={(s) => ({ key: s.customer?.id ?? (s.vendor ? `vendor-${s.vendor.id}` : "unassigned"), label: shipmentParty(s) ?? "No customer" })}
           phone={(s, grouped) => ({
             title: s.number,
-            meta: `${s.order?.number ?? "—"} · ${grouped ? "" : `${s.customer?.name ?? "No customer"} · `}${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
+            meta: `${s.order?.number ?? "—"} · ${grouped ? "" : `${shipmentParty(s) ?? "No customer"} · `}${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
             aside: <><span className="fig">{s.units}</span><span className="fig-unit">{s.units === 1 ? "unit" : "units"}</span></>,
           })}
         />

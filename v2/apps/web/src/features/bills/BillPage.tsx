@@ -35,7 +35,14 @@ import { MatchPanel, type OrderMatch } from "./MatchPanel";
 
 type Rule = { role: string; account: { code: string; name: string } };
 type Payment = { id: number; number: string; direction: "OUT" | "IN"; amountCents: number; method: string; paidAt: string; status: string; actor: string };
-type Credit = { id: number; number: string; kind: string; totalCents: number; date: string; memo: string | null; actor: string; lines: { id: number; itemId: number; qty: number; amountCents: number }[] };
+type CreditLine = { id: number; itemId: number; qty: number; amountCents: number; received?: boolean; qtyIssued?: number };
+type Credit = { id: number; number: string; kind: string; totalCents: number; date: string; memo: string | null; actor: string; lines: CreditLine[] };
+/** Received units still waiting for a warehouse issue. A missing qtyIssued matches credits already shipped back. */
+function unitsWaitingToShip(line: CreditLine) {
+  if (!line.received) return 0;
+  const issued = line.qtyIssued ?? line.qty;
+  return Math.max(0, line.qty - issued);
+}
 type FullBill = Bill & { payments: Payment[]; credits: Credit[]; allocations: { poLineId: number; amountCents: number; inboundCents: number; onHandCents: number; soldCents: number }[]; match: OrderMatch[] | null; allocatedTo?: { orders: { id: number; number: string }[]; bills: { id: number; number: string }[] } | null };
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
@@ -753,13 +760,16 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
                       </Table.Tr>
                     );
                   }
-                  return returned.map((l, i) => (
+                  return returned.map((l, i) => {
+                    const waiting = unitsWaitingToShip(l);
+                    return (
                     <Table.Tr key={`${c.id}-${l.id}`}>
                       <Table.Td>
                         {i === 0 ? heading : null}
                         <Text size="xs" c="dimmed">
                           {bill.lines.find((bl) => bl.itemId === l.itemId)?.item?.name ?? `Item ${l.itemId}`}
                         </Text>
+                        {waiting > 0 ? <Text size="xs">Waiting to ship back: {waiting}</Text> : null}
                       </Table.Td>
                       <Table.Td ta="right">{l.qty}</Table.Td>
                       <Table.Td ta="right">{usd(Math.round(l.amountCents / l.qty))}</Table.Td>
@@ -768,7 +778,8 @@ function PostedBill({ bill, listUrl }: { bill: FullBill; listUrl: string }) {
                       </Table.Td>
                       <Table.Td />
                     </Table.Tr>
-                  ));
+                    );
+                  });
                 })}
               </Table.Tbody>
             </Table>
