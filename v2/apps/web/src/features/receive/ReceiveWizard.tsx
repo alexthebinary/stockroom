@@ -32,6 +32,7 @@ import { ApiError, get, patch, post } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { type ScanFeedback, Scanner } from "../scan/Scanner";
 import { enqueue, eventsFor, flush, forget, receiptLines, recalled, remember, type QueuedEvent } from "./outbox";
+import { CustomerReturnsWaiting } from "./ReturnWaiting";
 
 type Expected = { id: number; number: string; warehouseId: number | null; billingStatus: string; vendor: Vendor | null; lines: { id: number; itemId: number; item: Item; outstanding: number }[] }[];
 type Session = { id: number; clientId: string; warehouseId: number; vendorId: number | null; poId: number | null; status: string };
@@ -122,6 +123,7 @@ export function ReceiveWizard() {
       <Stack gap="md" style={{ maxWidth: 720, marginInline: "auto" }}>
         {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
         <Progress aria-label={`Step ${Math.min(step + 1, 5)} of 5`} value={(Math.min(step + 1, 5) / 5) * 100} color="lime.4" size="md" />
+        {step < 2 ? <CustomerReturnsWaiting /> : null}
         {step === 0 && warehouses.data && onlyWarehouse == null && (
           <WhereStep
             warehouses={warehouses.data ?? []}

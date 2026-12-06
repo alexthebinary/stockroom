@@ -169,3 +169,44 @@ export type Home = {
 
 export type JournalLine = { id: number; side: "DEBIT" | "CREDIT"; amountCents: number; role: string; account: { code: string; name: string } };
 export type JournalEntry = { id: number; number: string; sourceType: string; sourceId: number; billId?: number | null; event: string; date: string; memo: string | null; actor: string; reverses: { number: string } | null; lines: JournalLine[] };
+
+/** Customer return whose shipped units still need a warehouse receipt. Pending lines only. */
+export type PendingCustomerReturnLine = {
+  lineId: number;
+  itemId: number;
+  sku: string;
+  name: string;
+  pending: number;
+  serials: string[];
+  trackingMode: string;
+};
+export type PendingCustomerReturn = {
+  returnId: number;
+  number: string;
+  customer: { id: number; name: string };
+  warehouseId: number;
+  date: string;
+  lines: PendingCustomerReturnLine[];
+};
+/** Vendor return of received goods still waiting for a warehouse issue. Pending lines only. */
+export type PendingVendorReturnLine = {
+  lineId: number;
+  itemId: number;
+  sku: string;
+  name: string;
+  pending: number;
+};
+export type PendingVendorReturn = {
+  creditId: number;
+  number: string;
+  vendor: { id: number; name: string };
+  warehouseId: number;
+  date: string;
+  lines: PendingVendorReturnLine[];
+};
+export type PendingReturns = {
+  customerReturns: PendingCustomerReturn[];
+  vendorReturns: PendingVendorReturn[];
+};
+export type ReceiveReturnLine = { lineId: number; qty: number; serials?: string[] };
+export type IssueVendorReturnLine = { lineId: number; qty: number };
