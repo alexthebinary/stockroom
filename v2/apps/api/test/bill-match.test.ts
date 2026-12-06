@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchStatus, priceDriftPercent } from "../src/routes/purchasing";
-import { ok, sampleCompany } from "./helpers";
+import { legacyReceive, ok, sampleCompany } from "./helpers";
 
 type Note = { text: string; tone: string };
 type Match = {
@@ -62,13 +62,11 @@ describe("GET /api/bills/:id match", () => {
         { id: lineId(gasket.id), qty: 5, unitCostCents: 5000 },
       ],
     }));
-    ok(await c.clerk.post(`/api/purchase-orders/${po.id}/receive`, {
-      items: [
+    ok(await legacyReceive(c.clerk, po.id, [
         { itemId: c.ids.widget, qty: 4 },
         { itemId: c.ids.openBox, qty: 4 },
         { itemId: gasket.id, qty: 2 },
-      ],
-    }));
+      ]));
 
     const got = ok(await c.accountant.get(`/api/bills/${draft.id}`)).body as { version: number; match: Match[] };
     expect(byItem(got, c.ids.widget)).toMatchObject({
@@ -133,7 +131,7 @@ describe("GET /api/bills/:id match", () => {
     expect(before.match[0]).toMatchObject({ qtyThisBill: 4, qtyAllBills: 4, qtyReceived: 0 });
     expect(texts(before.match[0]!)).toEqual(["Billing more than received"]);
 
-    ok(await c.clerk.post(`/api/purchase-orders/${po.id}/receive`, { items: [{ itemId: c.ids.widget, qty: 4 }] }));
+    ok(await legacyReceive(c.clerk, po.id, [{ itemId: c.ids.widget, qty: 4 }]));
     const fresh = ok(await c.accountant.get(`/api/bills/${draft.id}`)).body as { version: number; lines: { id: number }[] };
     const edited = ok(await c.accountant.patch(`/api/bills/${draft.id}`, {
       version: fresh.version,

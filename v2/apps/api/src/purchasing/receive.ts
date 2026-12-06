@@ -7,6 +7,8 @@ import { ensureDraftBill } from "./bills";
 import { lockPoLinesForOrders } from "./locks";
 import { createPo, estimateCost, refreshPoStatus } from "./po";
 
+export type ReceiveOptions = { allowReverseFlow?: boolean };
+
 export type Arrival = { itemId: number; qty: number; serials: string[]; slipPriceCents?: number | null };
 
 export type ReceiveResult = {
@@ -30,19 +32,13 @@ export function inboundShare(inboundCents: number, remaining: number, n: number)
 }
 
 /**
- * Goods physically arrived at a warehouse. Against `poId` when the delivery
- * was matched to an order; otherwise a new PO (source SCAN) is opened for it.
- *
- * Per item, units fill the PO's outstanding lines. Of those, units the
- * vendor has already billed move from vendor custody to physical stock.
- * The rest are held without value until accounting
- * posts the bill. Units beyond the order go onto the same PO while it is
- * unbilled, or onto a new PO if its bill is already posted (a posted bill is
- * never edited). Every PO left holding units gets a draft bill.
+ * Receive billed units from vendor custody into physical stock.
+ * The internal legacy option can recreate pending-bill receipts for accounting tests.
  */
 export async function receive(
   ctx: StockCtx,
   input: { warehouseId: number; vendorId: number | null; poId: number | null; arrivals: Arrival[]; scanSessionId?: number; date?: Date },
+  options: ReceiveOptions = {},
 ): Promise<ReceiveResult> {
   const { tx, actor } = ctx;
   const arrivals = input.arrivals.filter((a) => a.qty > 0);
@@ -63,20 +59,33 @@ export async function receive(
   if (po && po.lifecycle !== State.poLifecycle.OPEN) throw new DomainError(`${po.number} is ${po.lifecycle.toLowerCase()}; receive against an open order`, 409);
   const vendorId = po?.vendorId ?? input.vendorId;
 
-  // Split each arrival into what the target PO expected, and the extras.
+  const strict = !options.allowReverseFlow;
+  const billed = new Map<number, number>();
+  if (strict && po?.vendorId && po.bills.some((bill) => bill.kind === "INVENTORY" && bill.status === State.bill.POSTED)) {
+    for (const line of po.lines) billed.set(line.id, Math.max(0, line.qtyBilled - line.qtyReceived));
+  }
+
+  // Allocate each count against the same PO, without reusing a line's remaining quantity.
   type Planned = { itemId: number; poLineId: number | null; qty: number; serials: string[]; slipPriceCents?: number | null };
   const expected: Planned[] = [];
   const extras: Planned[] = [];
   for (const a of arrivals) {
     let left = a.qty;
     let serials = [...a.serials];
-    for (const line of po?.lines.filter((l) => l.itemId === a.itemId) ?? []) {
-      const outstanding = line.qtyOrdered - line.qtyReceived;
+    const lines = po?.lines.filter((line) => line.itemId === a.itemId) ?? [];
+    const remaining = lines.reduce((sum, line) => sum + (billed.get(line.id) ?? 0), 0);
+    if (strict && a.qty > remaining) {
+      const item = items.find((row) => row.id === a.itemId)!;
+      throw new DomainError(`${item.name}: only ${remaining} unit(s) are billed and waiting to be received. Post the vendor bill first.`, 409);
+    }
+    for (const line of lines) {
+      const outstanding = strict ? (billed.get(line.id) ?? 0) : line.qtyOrdered - line.qtyReceived;
       if (outstanding <= 0 || left === 0) continue;
       const n = Math.min(outstanding, left);
       expected.push({ itemId: a.itemId, poLineId: line.id, qty: n, serials: serials.slice(0, n) });
       serials = serials.slice(n);
       left -= n;
+      if (strict) billed.set(line.id, outstanding - n);
     }
     if (left > 0) extras.push({ itemId: a.itemId, poLineId: null, qty: left, serials, slipPriceCents: a.slipPriceCents });
   }

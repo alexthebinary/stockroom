@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ok, sampleCompany, testDb } from "./helpers";
-import { deliver } from "./scan";
+import { deliverLegacy } from "./scan";
 
 describe("reorder", () => {
   it("lists items at or under the minimum and creates one draft purchase order per vendor", async () => {
@@ -44,7 +44,7 @@ describe("reorder", () => {
       warehouseId: ids.warehouse,
       lines: [{ itemId: partial.id, qtyOrdered: 10, unitCostCents: 700 }],
     })).body;
-    const received = await deliver(clerk, { warehouseId: ids.warehouse, poId: partialPo.id }, [{ itemId: partial.id, qty: 6 }]);
+    const received = await deliverLegacy(clerk, { warehouseId: ids.warehouse, poId: partialPo.id }, [{ itemId: partial.id, qty: 6 }]);
     expect(received.submitted.status, JSON.stringify(received.submitted.body)).toBe(200);
 
     const bolt = ok(await admin.post("/api/items", {

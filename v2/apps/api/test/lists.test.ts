@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ok, sampleCompany } from "./helpers";
-import { deliver } from "./scan";
+import { deliverLegacy } from "./scan";
 
 describe("list endpoints the screens read", () => {
   it("bills, orders, expected deliveries, receipts, registers and reports all answer after a delivery", async () => {
     const c = await sampleCompany();
-    await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: "012345678905", qty: 2 }]);
+    await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: "012345678905", qty: 2 }]);
     const bills = ok(await c.accountant.get("/api/bills")).body;
     expect(bills).toHaveLength(1);
     expect(bills[0]).toMatchObject({ status: "DRAFT", heldUnits: 2, vendor: { id: c.ids.supplier } });

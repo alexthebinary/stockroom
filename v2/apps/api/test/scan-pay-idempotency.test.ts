@@ -3,9 +3,8 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { inTx } from "../src/db";
-import { submitSession } from "../src/purchasing/scan";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
-import { deliver } from "./scan";
+import { legacyResolve, legacySubmit, submitBeforeBill, expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { deliver, deliverLegacy } from "./scan";
 
 const WIDGET = "012345678905";
 const event = () => ({ clientId: randomUUID(), code: WIDGET, qty: 1, source: "BARCODE", capturedAt: new Date().toISOString() });
@@ -30,7 +29,7 @@ async function pausedSubmit(sessionId: number, work: () => Promise<void>) {
   const started = new Promise<void>((resolve) => { ready = resolve; });
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const submit = inTx(testDb(), async (tx) => {
-    const result = await submitSession({ tx, actor: "Test" }, sessionId, 1);
+    const result = await submitBeforeBill({ tx, actor: "Test" }, sessionId, 1);
     ready();
     await gate;
     return result;
@@ -44,7 +43,7 @@ describe("scan/pay review regression batch", () => {
     const c = await sampleCompany();
     const { session, submitted } = await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: "unknown-batch", qty: 3 }]);
     ok(submitted);
-    const resolve = () => c.clerk.post(`/api/scan-sessions/${session.id}/resolve`, { code: "unknown-batch", itemId: c.ids.widget, learn: false });
+    const resolve = () => legacyResolve(c.clerk, session.id, { code: "unknown-batch", itemId: c.ids.widget, learn: false });
     const results = await Promise.all([resolve(), resolve()]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
     expect((await testDb().stockBalance.findFirstOrThrow({ where: { itemId: c.ids.widget } })).held).toBe(3);
@@ -84,14 +83,14 @@ describe("scan/pay review regression batch", () => {
   it("#16 a recognized case barcode counts packQty even with the client's itemId", async () => {
     const c = await sampleCompany();
     await testDb().itemBarcode.updateMany({ where: { itemId: c.ids.widget }, data: { packQty: 12 } });
-    const { submitted } = await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET, itemId: c.ids.widget }]);
+    const { submitted } = await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET, itemId: c.ids.widget }]);
     expect(ok(submitted).body.heldUnits).toBe(12);
     const next = ok(await c.clerk.post("/api/scan-sessions", { clientId: randomUUID(), warehouseId: c.ids.warehouse, vendorId: c.ids.supplier })).body;
     ok(await c.clerk.post(`/api/scan-sessions/${next.id}/events`, { events: [
       { ...event(), itemId: c.ids.widget },
       { ...event(), itemId: c.ids.widget, source: "MANUAL", qty: -1 },
     ] }));
-    expect(ok(await c.clerk.post(`/api/scan-sessions/${next.id}/submit`, { expectedEventCount: 2 })).body.heldUnits).toBe(11);
+    expect(ok(await legacySubmit(c.clerk, next.id, 2)).body.heldUnits).toBe(11);
     await expectBooksSound();
   });
 
@@ -103,13 +102,13 @@ describe("scan/pay review regression batch", () => {
       { ...event(), itemId: null },
       { ...event(), itemId: null, source: "MANUAL", qty: 1 },
     ] }));
-    expect(ok(await c.clerk.post(`/api/scan-sessions/${session.id}/submit`, { expectedEventCount: 2 })).body.heldUnits).toBe(13);
+    expect(ok(await legacySubmit(c.clerk, session.id, 2)).body.heldUnits).toBe(13);
     await expectBooksSound();
   });
 
   it("#21 retrying submit with the same count returns the saved result", async () => {
     const c = await sampleCompany();
-    const { session, submitted } = await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET }]);
+    const { session, submitted } = await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET }]);
     ok(submitted);
     const retry = await c.clerk.post(`/api/scan-sessions/${session.id}/submit`, { expectedEventCount: 1 });
     expect(ok(retry).body).toEqual(submitted.body);

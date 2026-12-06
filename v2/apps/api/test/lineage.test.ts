@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ok, sampleCompany, testDb, expectBooksSound } from "./helpers";
 import { inTx } from "../src/db";
 import { postEntry } from "../src/ledger";
-import { deliver } from "./scan";
+import { deliver, deliverLegacy } from "./scan";
 
 type Company = Awaited<ReturnType<typeof sampleCompany>>;
 async function order(c: Company, qty: number, serial = false) {
@@ -139,7 +139,7 @@ describe('bill line lineage', () => {
     const a = await bill(c,po,2);
     const freight = ok(await c.accountant.post('/api/freight-bills',{kind:'FREIGHT_IN', vendorId:c.ids.carrier, vendorInvoiceNumber:'FREIGHT', amountCents:4000,targetPoIds:[po.id]})).body;
     ok(await c.accountant.post(`/api/bills/${freight.id}/post`,{version:freight.version}));
-    await arrive(c,po,4);
+    ok((await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, poId: po.id }, [{ itemId: c.ids.widget, qty: 4 }])).submitted);
     const b = await bill(c,po,2,20000);
     expect((await testDb().inventoryLot.findMany({orderBy:{id:'asc'}})).map(l=>[l.sourceId,l.qtyIn,l.valueCents])).toEqual([[a.id,2,22000],[b.id,2,42000]]);
     expect(await testDb().purchaseOrderLine.findUniqueOrThrow({where:{id:po.lines[0].id}})).toMatchObject({inboundCents:0});

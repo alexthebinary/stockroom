@@ -1,10 +1,15 @@
+import { DomainError } from "@pi/domain";
 import { expect } from "vitest";
 import type { Clarifier } from "../src/ai/clarifier";
 import type { Reader } from "../src/ai/reader";
+import { audit } from "../src/audit";
 import { buildApp } from "../src/app";
 import { checkBooks } from "../src/books";
-import { createDb, type Db } from "../src/db";
+import { createDb, inTx, type Db, type Tx } from "../src/db";
 import { syncChart } from "../src/ledger";
+import { receive, type Arrival } from "../src/purchasing/receive";
+import { resolveUnknown, submitSession } from "../src/purchasing/scan";
+import { shipSalesOrder } from "../src/routes/sales";
 
 let db: Db | undefined;
 
@@ -42,12 +47,63 @@ export function client(profileId?: number, reader: Reader | null = null, clarifi
   };
   return {
     app,
+    profileId,
     get: (url: string) => call("GET", url),
     post: (url: string, payload?: unknown) => call("POST", url, payload ?? {}),
     put: (url: string, payload?: unknown) => call("PUT", url, payload ?? {}),
     patch: (url: string, payload?: unknown) => call("PATCH", url, payload ?? {}),
     del: (url: string) => call("DELETE", url),
   };
+}
+
+const reverseFlow = { allowReverseFlow: true };
+
+async function runLegacy(client: Client, work: (ctx: { tx: Tx; actor: string }) => Promise<unknown>) {
+  try {
+    const body = await inTx(testDb(), async (tx) => {
+      const profile = client.profileId ? await tx.profile.findUniqueOrThrow({ where: { id: client.profileId } }) : null;
+      return work({ tx, actor: profile?.name ?? "setup" });
+    });
+    return { status: 200, body: JSON.parse(JSON.stringify(body)) };
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error;
+    return { status: error.status, body: { error: error.message } };
+  }
+}
+
+/** Reproduce historical documents for accounting and concurrency regression tests. */
+export function receiveBeforeBill(ctx: Parameters<typeof receive>[0], input: Parameters<typeof receive>[1]) {
+  return receive(ctx, input, reverseFlow);
+}
+
+export function submitBeforeBill(ctx: Parameters<typeof submitSession>[0], id: number, expectedEventCount: number) {
+  return submitSession(ctx, id, expectedEventCount, reverseFlow);
+}
+
+export function legacyReceive(client: Client, poId: number, items: (Omit<Arrival, "serials"> & { serials?: string[] })[]) {
+  return runLegacy(client, async (ctx) => {
+    const po = await ctx.tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId } });
+    return receiveBeforeBill(ctx, {
+      warehouseId: po.warehouseId, vendorId: po.vendorId, poId,
+      arrivals: items.map((item) => ({ ...item, serials: item.serials ?? [] })),
+    });
+  });
+}
+
+export function legacySubmit(client: Client, id: number, expectedEventCount: number) {
+  return runLegacy(client, async (ctx) => {
+    const result = await submitBeforeBill(ctx, id, expectedEventCount);
+    await audit(ctx.tx, ctx.actor, "delivery.submitted", "ScanSession", id, result);
+    return result;
+  });
+}
+
+export function legacyResolve(client: Client, id: number, input: { code: string; itemId: number; learn?: boolean }) {
+  return runLegacy(client, (ctx) => resolveUnknown(ctx, id, { name: null, serials: [], learn: true, ...input }, reverseFlow));
+}
+
+export function legacyShip(client: Client, id: number, lines?: { lineId: number; qty: number }[]) {
+  return runLegacy(client, (ctx) => shipSalesOrder(ctx, id, lines, reverseFlow));
 }
 
 /** Assert a response status, showing the server's message when it is not what was expected. */

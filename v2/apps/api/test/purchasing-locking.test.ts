@@ -6,7 +6,7 @@ import { postVendorCredit } from "../src/purchasing/credits";
 import { postFreightBill } from "../src/purchasing/freight";
 import { receive } from "../src/purchasing/receive";
 import { voidBill } from "../src/purchasing/void";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { receiveBeforeBill, expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
 
 function gate() {
   let resolve!: () => void;
@@ -137,7 +137,7 @@ describe("purchasing locking regressions", () => {
   });
   it("#8 lands a receipt that overlaps bill posting instead of stranding held units", async () => {
     const c = await fixture();
-    const results = await race((tx, pause) => receive(ctx(pauseRead(tx, "purchaseOrderLine", "findUniqueOrThrow", pause)), {
+    const results = await race((tx, pause) => receiveBeforeBill(ctx(pauseRead(tx, "purchaseOrderLine", "findUniqueOrThrow", pause)), {
       warehouseId: c.ids.warehouse, vendorId: c.ids.supplier, poId: c.po.id,
       arrivals: [{ itemId: c.ids.widget, qty: 1, serials: [] }],
     }), () => inTx(testDb(), tx => postInventoryBill(ctx(tx), c.bill.id, c.bill.version)));
@@ -165,7 +165,7 @@ describe("purchasing locking regressions", () => {
   it("#8 receipt and void serialize their landed/held decisions", async () => {
     const c = await fixture();
     ok(await c.accountant.post(`/api/bills/${c.bill.id}/post`, { version: c.bill.version }));
-    const results = await race((tx, pause) => receive(ctx(pauseRead(tx, "purchaseOrderLine", "findUniqueOrThrow", pause)), {
+    const results = await race((tx, pause) => receiveBeforeBill(ctx(pauseRead(tx, "purchaseOrderLine", "findUniqueOrThrow", pause)), {
       warehouseId: c.ids.warehouse, vendorId: c.ids.supplier, poId: c.po.id,
       arrivals: [{ itemId: c.ids.widget, qty: 1, serials: [] }],
     }), () => inTx(testDb(), tx => voidBill(ctx(tx), c.bill.id)));
