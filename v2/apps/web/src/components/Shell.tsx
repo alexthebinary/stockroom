@@ -39,6 +39,7 @@ import {
   phoneMore,
   phoneTabLabel,
   primaryNav,
+  wideTail,
   type NavItem,
   type NavKey,
 } from "./nav/model";
@@ -75,7 +76,7 @@ function useReviewCount(job: Job) {
   return bills.data.filter((bill) => bill.status === "DRAFT").length;
 }
 
-/** About lives in the profile menu on wide screens; everything else is a folder tab. */
+/** About stays in the profile menu. Feedback is appended on the wide row, as its own group after Settings. */
 const UTILITY = new Set(["guide"]);
 type Tab = { key: string; label: string; to: string; groupStart: boolean };
 
@@ -105,11 +106,16 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const pages = section?.pages ?? [];
   const top = mode === "top";
   // Wide screens: every page but About is one continuous row of folder tabs under the glass bar.
-  const allTabs: Tab[] = sections.flatMap((item): Tab[] => {
-    if (UTILITY.has(item.id)) return [];
-    if (item.pages.length === 0) return [{ key: item.id, label: item.label, to: item.to, groupStart: item.id === "reports" }];
-    return item.pages.map((page, index) => ({ key: page.key, label: page.label, to: page.to, groupStart: index === 0 }));
-  });
+  // Feedback is its own group at the end (Home | … | Reports, Settings | Feedback). Phone and the rail
+  // keep the section's own pages, the same way they omit Settings.
+  const allTabs: Tab[] = [
+    ...sections.flatMap((item): Tab[] => {
+      if (UTILITY.has(item.id)) return [];
+      if (item.pages.length === 0) return [{ key: item.id, label: item.label, to: item.to, groupStart: item.id === "reports" }];
+      return item.pages.map((page, index) => ({ key: page.key, label: page.label, to: page.to, groupStart: index === 0 }));
+    }),
+    ...wideTail(job).map((page) => ({ key: page.key, label: page.label, to: page.to, groupStart: true })),
+  ];
   const tabs: Tab[] = top ? allTabs : pages.map((page) => ({ key: page.key, label: page.label, to: page.to, groupStart: false }));
   const showSub = tabs.length > 0;
   const pageTo = activePage(pathname, tabs as NavItem[]);
@@ -117,7 +123,26 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const reviewCount = useReviewCount(job);
   const more = phoneMore(job);
   const menu = avatarLinks(job);
-  const avatarHere = menu.some((item) => isActive(pathname, item.to));
+  const avatarPage = menu.find((item) => isActive(pathname, item.to));
+
+  useLayoutEffect(() => {
+    const nav = document.querySelector<HTMLElement>(".shell-page-nav:not([hidden])");
+    if (!nav) return;
+    const align = () => {
+      const current = nav.querySelector<HTMLElement>('.pi-folder-tab[aria-current="page"]');
+      if (!current) return;
+      const navRect = nav.getBoundingClientRect();
+      const tabRect = current.getBoundingClientRect();
+      if (tabRect.right > navRect.right - 1) nav.scrollLeft += tabRect.right - navRect.right + 8;
+      else if (tabRect.left < navRect.left + 1) nav.scrollLeft -= navRect.left - tabRect.left + 8;
+    };
+    align();
+    let cancelled = false;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
+    observer?.observe(nav);
+    document.fonts?.ready.then(() => { if (!cancelled) align(); }).catch(() => {});
+    return () => { cancelled = true; observer?.disconnect(); };
+  }, [pageTo, mode]);
 
   useLayoutEffect(() => {
     const main = document.getElementById("main");
@@ -156,7 +181,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const profileMenu = (
     <Menu position="bottom-end" width={240}>
       <Menu.Target>
-        <ActionIcon variant="subtle" size={44} aria-label="Profile menu" className={avatarHere ? "shell-avatar-here" : undefined}>
+        <ActionIcon variant="subtle" size={44} aria-label="Profile menu" className={avatarPage ? "shell-profile shell-avatar-here" : "shell-profile"} data-current={avatarPage?.key}>
           <Avatar size={32} color="ink" radius="xl">
             {profile?.name.slice(0, 1) ?? <IconUserCircle />}
           </Avatar>
@@ -249,7 +274,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
           </div>
           <div className="pi-folder">
             {showSub ? (
-              <div className="pi-folder-head">
+              <div className="pi-folder-head" data-page={pageTo === "/feedback" ? "feedback" : undefined}>
               <nav className="pi-folder-tabs shell-page-nav" aria-label={top ? "Pages" : section ? `${section.label} pages` : "Pages"} hidden={mode === undefined ? undefined : phone}>
                 {tabs.map((item, index) => {
                   const count = item.key === "bills" && reviewCount ? reviewCount : undefined;

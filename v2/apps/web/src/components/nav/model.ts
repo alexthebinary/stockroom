@@ -114,9 +114,15 @@ export function activePage(pathname: string, pages: NavItem[]): string | null {
   return hits[0]?.to ?? null;
 }
 
-/** The profile menu: About and Feedback (wide screens have no other place for About). */
+/** The profile menu: About and Feedback (wide screens have no other place for About). Feedback stays here too. */
 export function avatarLinks(job: Job): NavItem[] {
   return (["guide", "feedback"] as NavKey[]).filter((key) => RAIL[job].includes(key)).map((key) => NAV[key]);
+}
+
+/** Wide folder row only, after Settings, each as its own group. Phone and the rail do not show these:
+ *  those widths have no folder tab for Settings either. */
+export function wideTail(job: Job): NavItem[] {
+  return (["feedback"] as const).filter((key) => RAIL[job].includes(key)).map((key) => NAV[key]);
 }
 
 export function phoneMore(job: Job): NavItem[] {
