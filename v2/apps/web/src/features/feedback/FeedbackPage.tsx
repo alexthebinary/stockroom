@@ -1,4 +1,4 @@
-import { Button, Drawer, Group, Stack, Text } from "@mantine/core";
+import { ActionIcon, Button, Drawer, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconCopy, IconDownload } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
@@ -157,12 +157,16 @@ export function FeedbackPage() {
           subtitle="Notes pinned to pages."
           action={
             <Group gap="xs">
-              <Button variant="default" leftSection={<IconCopy size={18} />} onClick={copy}>
-                Copy open as Markdown
-              </Button>
-              <Button variant="subtle" leftSection={<IconDownload size={18} />} component="a" href="/api/feedback/export.md" download="feedback.md">
-                Download
-              </Button>
+              <Tooltip label="Copy open as Markdown">
+                <ActionIcon variant="default" size="lg" aria-label="Copy open as Markdown" onClick={copy}>
+                  <IconCopy size={18} />
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="Download">
+                <ActionIcon variant="subtle" size="lg" aria-label="Download" component="a" href="/api/feedback/export.md" download="feedback.md">
+                  <IconDownload size={18} />
+                </ActionIcon>
+              </Tooltip>
             </Group>
           }
         />
