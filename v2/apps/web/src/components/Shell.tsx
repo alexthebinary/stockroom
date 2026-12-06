@@ -1,5 +1,5 @@
 import { BrandLogo } from "./BrandLogo";
-import { ActionIcon, AppShell, Avatar, Box, Drawer, Menu, NavLink, Stack, Text, Tooltip, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, AppShell, Avatar, Box, Button, Drawer, Group, Menu, Modal, NavLink, Stack, Text, TextInput, Tooltip, useMantineColorScheme } from "@mantine/core";
 import {
   IconArrowBackUp,
   IconBarcode,
@@ -14,20 +14,22 @@ import {
   IconMenu2,
   IconMessageReport,
   IconMoon,
+  IconPencil,
   IconReceipt2,
   IconSettings,
   IconSun,
   IconSunMoon,
   IconUserCircle,
 } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink as RouterNavLink } from "react-router-dom";
 import { CompaniesModal } from "../features/settings/Companies";
 import { HelpPanel } from "../features/help/HelpPanel";
-import { get, type Job } from "../lib/api";
+import { get, put, type Job, type Profile } from "../lib/api";
 import { JOB_LABEL, useProfile } from "../lib/profile";
 import { GlobalSearch } from "./GlobalSearch";
+import { toastErr } from "./ui";
 import {
   NAV,
   SHELL_BAR_HEIGHT,
@@ -79,6 +81,49 @@ function useReviewCount(job: Job) {
 const UTILITY = new Set(["guide"]);
 type Tab = { key: string; label: string; to: string; groupStart: boolean };
 
+function ProfileEditor({ id, onClose }: { id: number; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const profiles = useQuery({
+    queryKey: ["profiles", "edit", id],
+    queryFn: () => get<(Profile & { email?: string | null })[]>("/profiles"),
+  });
+  const current = profiles.data?.find((person) => person.id === id);
+  const [draft, setDraft] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const email = draft ?? current?.email ?? "";
+  const canSave = current && email.trim() && email.trim() !== current.email;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !canSave) return;
+    setBusy(true);
+    try {
+      await put(`/profiles/${id}`, { email: email.trim() });
+      await queryClient.invalidateQueries({ queryKey: ["profiles"] });
+      onClose();
+    } catch (error) {
+      toastErr(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal opened onClose={onClose} title="Edit profile">
+      <form onSubmit={save}>
+        <TextInput
+          label="Email" type="email" autoComplete="email" value={email} disabled={!current || busy}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          error={profiles.isError ? "Couldn't load your profile." : undefined}
+        />
+        <Group justify="flex-end" mt="md">
+          <Button variant="subtle" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={!canSave} loading={busy}>Save</Button>
+        </Group>
+      </form>
+    </Modal>
+  );
+}
 
 export function Shell({ children, pagePath: pathname }: { children: ReactNode; pagePath: string }) {
   const { profile, choose } = useProfile();
@@ -88,6 +133,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
   const phone = mode === "phone";
   const navHidden = (kind: typeof mode) => mode === undefined ? undefined : mode !== kind;
   const [companiesOpen, setCompaniesOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [actionsHost, setActionsHost] = useState<HTMLElement | null>(null);
@@ -166,6 +212,11 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
         <Menu.Label>
           {profile?.name} · {JOB_LABEL[job]}
         </Menu.Label>
+        {profile ? (
+          <Menu.Item leftSection={<IconPencil size={16} />} onClick={() => setProfileOpen(true)}>
+            Edit profile
+          </Menu.Item>
+        ) : null}
         <Menu.Item leftSection={<IconHelp size={16} />} onClick={() => window.dispatchEvent(new Event("pi:help"))}>
         Help
       </Menu.Item>
@@ -318,6 +369,7 @@ export function Shell({ children, pagePath: pathname }: { children: ReactNode; p
       </Box>
     </AppShell>
     <CompaniesModal opened={companiesOpen} onClose={() => setCompaniesOpen(false)} />
+    {profileOpen && profile ? <ProfileEditor id={profile.id} onClose={() => setProfileOpen(false)} /> : null}
     </PageActionsProvider>
   );
 }
