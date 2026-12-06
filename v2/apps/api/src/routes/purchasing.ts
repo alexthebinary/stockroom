@@ -513,21 +513,43 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
     return [...docs.values()].map((d) => ({ ...d, date: d.date.toISOString() }));
   });
 
-  /** Sales shipments (WH-OUT against a sales order): what left the warehouse for customers, one row per document, newest first. */
+  /** Warehouse issues to customers and vendors, one row per document, newest first. */
   app.get("/api/sales-shipments", async () => {
-    const moves = await db.stockMovement.findMany({ where: { register: "WH_OUT", counterType: "SALES_ORDER", bucket: { in: ["ON_HAND", "CUSTODIAL"] }, qtyDelta: { lt: 0 } }, orderBy: { id: "desc" }, take: 1000 });
-    const orders = await db.salesOrder.findMany({
-      where: { id: { in: [...new Set(moves.map((m) => m.counterId))] } },
-      select: { id: true, number: true, customer: { select: { id: true, name: true } } },
+    const moves = await db.stockMovement.groupBy({
+      by: ["docNumber", "counterType", "counterId"],
+      where: { register: "WH_OUT", qtyDelta: { lt: 0 }, OR: [
+        { counterType: "SALES_ORDER", bucket: { in: ["ON_HAND", "CUSTODIAL"] } },
+        { counterType: "VENDOR_CREDIT", bucket: "RETURN_OUTBOUND" },
+      ] },
+      _sum: { qtyDelta: true, valueCents: true }, _max: { createdAt: true, actor: true },
+      orderBy: { _max: { id: "desc" } }, take: 1000,
     });
-    const docs = new Map<string, { number: string; date: Date; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null }>();
-    for (const m of moves) {
-      const d = docs.get(m.docNumber);
-      if (d) { d.units += -m.qtyDelta; d.valueCents += m.valueCents ?? 0; continue; }
-      const so = orders.find((o) => o.id === m.counterId);
-      docs.set(m.docNumber, { number: m.docNumber, date: m.createdAt, actor: m.actor, units: -m.qtyDelta, valueCents: m.valueCents ?? 0, order: so ? { id: so.id, number: so.number } : null, customer: so?.customer ?? null });
-    }
-    return [...docs.values()].map((d) => ({ ...d, date: d.date.toISOString() }));
+    const [orders, credits] = await Promise.all([
+      db.salesOrder.findMany({
+        where: { id: { in: moves.filter((move) => move.counterType === "SALES_ORDER").map((move) => move.counterId) } },
+        select: { id: true, number: true, customer: { select: { id: true, name: true } } },
+      }),
+      db.vendorCredit.findMany({
+        where: { id: { in: moves.filter((move) => move.counterType === "VENDOR_CREDIT").map((move) => move.counterId) } },
+        select: { id: true, vendorId: true },
+      }),
+    ]);
+    const vendors = await db.vendor.findMany({
+      where: { id: { in: credits.map((credit) => credit.vendorId) } }, select: { id: true, name: true },
+    });
+    const orderById = new Map(orders.map((order) => [order.id, order]));
+    const vendorById = new Map(vendors.map((vendor) => [vendor.id, vendor]));
+    const creditById = new Map(credits.map((credit) => [credit.id, credit]));
+    return moves.map((move) => {
+      const so = move.counterType === "SALES_ORDER" ? orderById.get(move.counterId) : undefined;
+      const credit = move.counterType === "VENDOR_CREDIT" ? creditById.get(move.counterId) : undefined;
+      return {
+        number: move.docNumber, date: move._max.createdAt, actor: move._max.actor,
+        units: -(move._sum.qtyDelta ?? 0), valueCents: move._sum.valueCents ?? 0,
+        order: so ? { id: so.id, number: so.number } : null, customer: so?.customer ?? null,
+        ...(credit ? { vendor: vendorById.get(credit.vendorId) ?? null } : {}),
+      };
+    });
   });
 
   app.get("/api/registers", async (request) => {

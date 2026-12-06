@@ -3,12 +3,12 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
 import { audit } from "../audit";
-import { inTx, type Db, type Tx } from "../db";
+import { inTx, Prisma, type Db, type Tx } from "../db";
 import { actorOf, idParam, notFound, parse } from "../http";
 import { postEntry, reverseEntry } from "../ledger";
 import { nextNumber } from "../numbering";
 import { lockOrder, refreshSalesOrder } from "../sales-state";
-import { receiveSalesReturn, voidSalesReturnStock } from "../stock";
+import { moveReturnBin, receiveSalesReturn, salesReturnCustodyValue, salesReturnPending, voidSalesReturnStock } from "../stock";
 import { transition } from "../transition";
 
 const dateOnly = (date: Date) => date.toISOString().slice(0, 10);
@@ -23,6 +23,13 @@ const returnBody = z.object({
   returnDate: z.iso.date().default(() => dateOnly(new Date())),
   reason: z.string().trim().min(1).max(2000),
   lines: z.array(returnLine).min(1),
+});
+const receiptBody = z.object({
+  lines: z.array(z.object({
+    lineId: z.number().int().positive(),
+    qty: z.number().int(),
+    serials: returnLine.shape.serials,
+  })).min(1),
 });
 
 const summary = {
@@ -207,6 +214,27 @@ async function assertWarehouse(tx: Tx, id: number) {
   if (!warehouse?.isActive) throw new DomainError("Choose an active warehouse for the return.", 400);
 }
 
+async function checkReturnSerials(tx: Tx, id: number, lines: { itemId: number; serials: string[] }[]) {
+  const serialLines = lines.filter((line) => line.serials.length);
+  if (!serialLines.length) return;
+  // Serial names must be unique across pending returns for the same item, even across invoices.
+  const itemIds = [...new Set(serialLines.map((line) => line.itemId))];
+  await tx.$queryRaw`SELECT "id" FROM "Item" WHERE "id" IN (${Prisma.join(itemIds)}) ORDER BY "id" FOR UPDATE`;
+  const seen = new Set<string>();
+  for (const { itemId, serials } of serialLines) {
+    const registered = await tx.serialUnit.count({ where: { itemId, serial: { in: serials } } });
+    const pending = await tx.salesReturnLine.count({ where: {
+      salesReturnId: { not: id }, salesReturn: { status: State.salesReturn.POSTED },
+      invoiceLine: { itemId }, serials: { hasSome: serials },
+      qtyReceived: { lt: tx.salesReturnLine.fields.qty },
+    } });
+    if (registered || pending || serials.some((serial) => seen.has(`${itemId}:${serial}`))) {
+      throw new DomainError("A returned serial is already registered for this item.", 409);
+    }
+    for (const serial of serials) seen.add(`${itemId}:${serial}`);
+  }
+}
+
 export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
   app.get("/api/sales-returns", async () =>
     db.salesReturn.findMany({ include: summary, orderBy: { id: "desc" }, take: 200 }));
@@ -267,6 +295,7 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
       await moveReturn(tx, doc, State.salesReturn.POSTED, { postedAt, postedBy: actor });
       await assertWarehouse(tx, doc.warehouseId);
       const { totals, lines } = await planReturn(tx, invoice, doc.lines);
+      await checkReturnSerials(tx, id, lines);
       const amounts: AmountLine[] = [
         { role: "salesReturns", amountCents: totals.subtotalCents },
         { role: "salesReturnsShipping", amountCents: totals.shippingCents },
@@ -274,14 +303,24 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
         { role: "receivable", amountCents: totals.totalCents, customerId: invoice.customerId },
       ];
       for (const [index, line] of lines.entries()) {
-        const receivedLotId = await receiveSalesReturn({ tx, actor }, {
-          itemId: line.itemId, warehouseId: doc.warehouseId, docNumber: doc.number, counter: { type: "SALES_RETURN", id },
-          qty: line.qty, valueCents: line.costCents, serials: line.serials,
+        const ctx = { tx, actor };
+        const movement = {
+          itemId: line.itemId, warehouseId: doc.warehouseId, docNumber: doc.number, counter: { type: "SALES_RETURN", id } as const,
+        };
+        const pending = salesReturnPending({ ...line, qtyReceived: 0 });
+        const custodyLotId = line.qtyFromCustody ? await receiveSalesReturn(ctx, {
+          ...movement, qty: line.qtyFromCustody, valueCents: salesReturnCustodyValue(line),
+          serials: line.serials.slice(0, line.qtyFromCustody),
           custody: { warehouseId: invoice.salesOrder?.warehouseId ?? doc.warehouseId, allocations: line.allocations },
-        });
+        }) : null;
+        await moveReturnBin(ctx, { ...movement, ...pending, bucket: "RETURN_INBOUND", register: "WH_IN" });
         await tx.salesReturnLine.update({
           where: { id: doc.lines[index]!.id },
-          data: { receivedLotId, costCents: line.costCents, custody: { create: line.allocations } },
+          data: {
+            qtyFromCustody: line.qtyFromCustody, costCents: line.costCents, custody: { create: line.allocations },
+            receivedLotId: pending.qty ? null : custodyLotId,
+            custodyLotId: pending.qty ? custodyLotId : null,
+          },
         });
         if (line.qtyFromCustody && line.soLineId) await tx.salesOrderLine.update({
           where: { id: line.soLineId },
@@ -301,11 +340,57 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
     });
   });
 
+  app.post("/api/sales-returns/:id/receive", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const { lines } = parse(receiptBody, request.body);
+    const actor = actorOf(request);
+    if (new Set(lines.map((line) => line.lineId)).size !== lines.length) throw new DomainError("Select each return line once.", 400);
+    return inTx(db, async (tx) => {
+      const doc = await lockReturn(tx, id);
+      if (doc.status !== State.salesReturn.POSTED) throw new DomainError("Only a posted sales return can be received.", 409);
+      const items = await loadItems(tx, doc.lines.map((line) => line.invoiceLine.itemId));
+      const requested = lines.map(({ lineId, qty, serials }) => {
+        const line = doc.lines.find((entry) => entry.id === lineId);
+        const item = items.get(line?.invoiceLine.itemId ?? 0);
+        if (!line || !item) throw new DomainError("That line is not on this sales return.", 400);
+        const pending = salesReturnPending(line);
+        if (qty < 1 || qty > pending.qty) throw new DomainError(`${item.name}: only ${pending.qty} unit(s) are waiting to be received`, 400);
+        const eligibleSerials = line.serials.slice(line.qtyFromCustody);
+        const serialQty = item.trackingMode === "SERIAL" || eligibleSerials.length ? qty : 0;
+        if (serials.length !== serialQty || new Set(serials).size !== serialQty ||
+            serials.some((serial) => !eligibleSerials.includes(serial))) {
+          throw new DomainError(`${item.name}: select the serial numbers for the units being received`, 400);
+        }
+        const qtyReceived = line.qtyReceived + qty;
+        const valueCents = pending.valueCents - salesReturnPending({ ...line, qtyReceived }).valueCents;
+        return { line, item, qty, serials, valueCents };
+      });
+      const number = await nextNumber(tx, "WH_IN");
+      for (const { line, item, qty, serials, valueCents } of requested) {
+        if (serials.length && await tx.serialUnit.count({ where: { itemId: item.id, serial: { in: serials } } })) {
+          throw new DomainError(`${item.name}: a selected serial is already registered`, 400);
+        }
+        const receivedLotId = await receiveSalesReturn({ tx, actor }, {
+          itemId: item.id, warehouseId: doc.warehouseId, docNumber: number, counter: { type: "SALES_RETURN", id },
+          qty, valueCents, serials,
+        });
+        await tx.salesReturnLine.update({
+          where: { id: line.id }, data: { qtyReceived: { increment: qty }, receivedLotId: line.receivedLotId ?? receivedLotId },
+        });
+      }
+      await audit(tx, actor, "salesReturn.received", "SalesReturn", id, { number });
+      return { number, return: await presentReturn(tx, id) };
+    });
+  });
+
   app.post("/api/sales-returns/:id/void", async (request) => {
     const { id } = parse(idParam, request.params);
     const actor = actorOf(request);
     return inTx(db, async (tx) => {
       const doc = await lockReturn(tx, id);
+      if (doc.status === State.salesReturn.POSTED && doc.lines.some((line) => line.qtyReceived > 0)) {
+        throw new DomainError("Units from this return were already received. It can't be voided.", 409);
+      }
       await moveReturn(tx, doc, State.salesReturn.VOID, { voidedAt: new Date(), voidedBy: actor });
       if (doc.status === State.salesReturn.POSTED) {
         const invoice = await loadInvoice(tx, doc.invoiceId);
@@ -316,12 +401,22 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
         if (dependent) throw new DomainError(`${dependent.number} depends on this return. Void it first.`, 409);
         for (const line of doc.lines) {
           const { itemId, salesOrderLineId } = line.invoiceLine;
-          if (itemId == null || line.receivedLotId == null) throw new DomainError("This return is missing its received stock lot.", 409);
-          await voidSalesReturnStock({ tx, actor }, {
-            itemId, warehouseId: doc.warehouseId, docNumber: doc.number, counter: { type: "SALES_RETURN", id },
-            qty: line.qty, valueCents: line.costCents, lotId: line.receivedLotId, serials: line.serials,
-            custody: { warehouseId: invoice.salesOrder?.warehouseId ?? doc.warehouseId, allocations: line.custody },
-          });
+          if (itemId == null) throw new DomainError("This return is missing its stock item.", 409);
+          const ctx = { tx, actor };
+          const movement = {
+            itemId, warehouseId: doc.warehouseId, docNumber: doc.number, counter: { type: "SALES_RETURN", id } as const,
+          };
+          if (line.qtyFromCustody) {
+            const lotId = line.custodyLotId ?? line.receivedLotId;
+            if (lotId == null) throw new DomainError("This return is missing its received stock lot.", 409);
+            await voidSalesReturnStock(ctx, {
+              ...movement, qty: line.qtyFromCustody, valueCents: salesReturnCustodyValue(line),
+              lotId, serials: line.serials.slice(0, line.qtyFromCustody),
+              custody: { warehouseId: invoice.salesOrder?.warehouseId ?? doc.warehouseId, allocations: line.custody },
+            });
+          }
+          const pending = salesReturnPending(line);
+          await moveReturnBin(ctx, { ...movement, ...pending, qty: -pending.qty, bucket: "RETURN_INBOUND", register: "WH_OUT" });
           if (line.qtyFromCustody && salesOrderLineId) await tx.salesOrderLine.update({
             where: { id: salesOrderLineId },
             data: { qtyInvoiced: { increment: line.qtyFromCustody }, qtyReturnedFromCustody: { decrement: line.qtyFromCustody } },

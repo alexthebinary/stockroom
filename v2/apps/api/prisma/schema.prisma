@@ -294,7 +294,7 @@ model StockBalance {
   @@unique([itemId, warehouseId])
 }
 
-/// System locations: Customer Custodial, Vendor-Held, and owned transfers in transit.
+/// kind: CUSTODIAL | VENDOR_HELD | TRANSFER_IN_TRANSIT | RETURN_INBOUND | RETURN_OUTBOUND
 model SystemStockBalance {
   id          Int    @id @default(autoincrement())
   itemId      Int
@@ -343,7 +343,8 @@ model InventoryLot {
   customerCustody CustomerInvoiceStock[]
   transferAllocations InventoryTransferLot[]
 
-  salesReturnLine SalesReturnLine?
+  salesReturnLine SalesReturnLine? @relation("SalesReturnReceiptLot")
+  salesReturnCustodyLine SalesReturnLine? @relation("SalesReturnCustodyLot")
 
   @@index([itemId, qtyRemaining])
   @@index([poLineId])
@@ -351,7 +352,7 @@ model InventoryLot {
 }
 
 /// The unit registers of the WMS doc (WH-IN, WH-OUT, ADJ), append-only.
-/// bucket: ON_HAND | HELD | CUSTODIAL. counterType names the document that justifies the
+/// bucket: ON_HAND | HELD | CUSTODIAL | RETURN_INBOUND | RETURN_OUTBOUND. counterType names the document that justifies the
 /// movement: BILL for landed stock, PO for held stock, VENDOR_CREDIT, OPENING, TRANSFER.
 model StockMovement {
   id          Int      @id @default(autoincrement())
@@ -669,6 +670,8 @@ model VendorCreditLine {
   poLineId    Int
   itemId      Int
   qty         Int @default(0)
+  /// Units shipped back on warehouse issues.
+  qtyIssued   Int @default(0)
   amountCents Int
   costCents   Int @default(0)
 
@@ -1018,14 +1021,19 @@ model SalesReturnLine {
   invoiceLineId  Int
   qty            Int
   qtyFromCustody Int
+  /// Shipped units put away on warehouse receipts.
+  qtyReceived    Int      @default(0)
   serials        String[] @default([])
   amountCents    Int
   costCents      Int
   receivedLotId  Int?     @unique
+  /// Immediate custody landing on a mixed line, separate from the first receipt lot.
+  custodyLotId   Int?     @unique
 
   salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
   invoiceLine CustomerInvoiceLine @relation(fields: [invoiceLineId], references: [id])
-  receivedLot InventoryLot? @relation(fields: [receivedLotId], references: [id])
+  receivedLot InventoryLot? @relation("SalesReturnReceiptLot", fields: [receivedLotId], references: [id])
+  custodyLot InventoryLot? @relation("SalesReturnCustodyLot", fields: [custodyLotId], references: [id])
   custody SalesReturnCustody[]
 
   @@unique([salesReturnId, invoiceLineId])

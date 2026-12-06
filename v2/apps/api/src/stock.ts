@@ -16,7 +16,8 @@ import { transition } from "./transition";
 export type StockCtx = { tx: Tx; actor: string };
 
 type Register = "WH_IN" | "WH_OUT" | "ADJ";
-type Bucket = "ON_HAND" | "HELD" | "CUSTODIAL";
+type ReturnBucket = "RETURN_INBOUND" | "RETURN_OUTBOUND";
+type Bucket = "ON_HAND" | "HELD" | "CUSTODIAL" | ReturnBucket;
 export type Counter = { type: "BILL" | "PO" | "VENDOR_CREDIT" | "OPENING" | "ADJUSTMENT" | "RECLASS" | "SALES_ORDER" | "CUSTOMER_INVOICE" | "SALES_RETURN" | "TRANSFER"; id: number };
 
 async function ensureRows(tx: Tx, itemId: number, warehouseId: number) {
@@ -182,7 +183,7 @@ export async function issueUnits(ctx: StockCtx, input: PhysicalIssue): Promise<n
 
 /** Changes a virtual location without making those units available to physical stock operations. */
 export async function changeSystemStock(tx: Tx, input: {
-  itemId: number; warehouseId: number; kind: "CUSTODIAL" | "VENDOR_HELD" | "TRANSFER_IN_TRANSIT"; qty: number; uncostedQty?: number;
+  itemId: number; warehouseId: number; kind: "CUSTODIAL" | "VENDOR_HELD" | "TRANSFER_IN_TRANSIT" | ReturnBucket; qty: number; uncostedQty?: number;
 }) {
   const { itemId, warehouseId, kind, qty, uncostedQty = 0 } = input;
   if (qty === 0 && uncostedQty === 0) return;
@@ -285,6 +286,14 @@ export async function receiveTransferLine(ctx: StockCtx, doc: TransferDoc, line:
 
 type CustodyMovement = Pick<PhysicalIssue, "itemId" | "warehouseId" | "docNumber" | "counter">;
 
+export async function moveReturnBin(ctx: StockCtx, input: CustodyMovement & {
+  bucket: ReturnBucket; register: Register; qty: number; valueCents: number;
+}) {
+  if (!input.qty) return;
+  await changeSystemStock(ctx.tx, { ...input, kind: input.bucket });
+  await record(ctx, { ...input, qtyDelta: input.qty });
+}
+
 async function changeCustody(ctx: StockCtx, input: CustodyMovement, qty: number, uncostedQty = 0) {
   await changeSystemStock(ctx.tx, { ...input, kind: "CUSTODIAL", qty, uncostedQty });
   if (qty) await record(ctx, { ...input, register: qty < 0 ? "WH_OUT" : "WH_IN", bucket: "CUSTODIAL", qtyDelta: qty, valueCents: 0 });
@@ -329,9 +338,23 @@ export async function releaseCustodialShipment(ctx: StockCtx, input: CustodyMove
 }
 
 type ReturnCustody = { warehouseId: number; allocations: { invoiceStockId: number; qty: number }[] };
-type ReturnStock = CustodyMovement & { qty: number; valueCents: number; serials: string[]; custody: ReturnCustody };
+type ReturnStock = CustodyMovement & { qty: number; valueCents: number; serials: string[] };
+type ReturnCost = { qty: number; qtyFromCustody: number; costCents: number };
 
-async function moveReturnCustody(ctx: StockCtx, input: ReturnStock, direction: 1 | -1) {
+export function salesReturnCustodyValue(line: ReturnCost) {
+  return Math.round(line.costCents * (line.qtyFromCustody / line.qty));
+}
+
+export function salesReturnPending(line: ReturnCost & { qtyReceived: number }) {
+  const shipped = line.qty - line.qtyFromCustody;
+  const qty = shipped - line.qtyReceived;
+  const shippedValue = line.costCents - salesReturnCustodyValue(line);
+  // Cumulative rounding leaves any final cent for the last receipt.
+  const valueCents = shipped ? shippedValue - Math.round(shippedValue * (line.qtyReceived / shipped)) : 0;
+  return { qty, valueCents };
+}
+
+async function moveReturnCustody(ctx: StockCtx, input: CustodyMovement & { custody: ReturnCustody }, direction: 1 | -1) {
   let qty = 0;
   for (const allocation of input.custody.allocations) {
     await ctx.tx.customerInvoiceStock.update({
@@ -343,7 +366,7 @@ async function moveReturnCustody(ctx: StockCtx, input: ReturnStock, direction: 1
   await changeCustody(ctx, { ...input, warehouseId: input.custody.warehouseId }, direction * qty);
 }
 
-export async function receiveSalesReturn(ctx: StockCtx, input: ReturnStock) {
+export async function receiveSalesReturn(ctx: StockCtx, input: ReturnStock & { custody?: ReturnCustody }) {
   const { tx } = ctx;
   const lot = await landUnits(ctx, { ...input, fromHeld: false });
   if (input.serials.length) {
@@ -355,11 +378,12 @@ export async function receiveSalesReturn(ctx: StockCtx, input: ReturnStock) {
     });
     if (created.count !== input.serials.length) throw new DomainError("A returned serial is already registered for this item.", 409);
   }
-  await moveReturnCustody(ctx, input, -1);
+  if (input.custody) await moveReturnCustody(ctx, { ...input, custody: input.custody }, -1);
+  else await moveReturnBin(ctx, { ...input, bucket: "RETURN_INBOUND", register: "WH_IN", qty: -input.qty });
   return lot.id;
 }
 
-export async function voidSalesReturnStock(ctx: StockCtx, input: ReturnStock & { lotId: number }) {
+export async function voidSalesReturnStock(ctx: StockCtx, input: ReturnStock & { lotId: number; custody: ReturnCustody }) {
   const { tx } = ctx;
   const pool = await lockPool(tx, input.itemId);
   const lot = await tx.inventoryLot.findUniqueOrThrow({ where: { id: input.lotId } });

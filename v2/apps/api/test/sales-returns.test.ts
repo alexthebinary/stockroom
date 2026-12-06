@@ -87,6 +87,7 @@ describe("Sales Returns", () => {
     const saved = ok(await draft(1, { warehouseId: warehouse.id })).body;
     const returned = ok(await post(saved.id)).body;
     expect(returned).toMatchObject({ status: "POSTED", totalCents: 1375, shippingCents: 50, taxCents: 125, lines: [{ qtyFromCustody: 0, costCents: 500 }] });
+    const receipt = ok(await admin.post(`/api/sales-returns/${saved.id}/receive`, { lines: [{ lineId: returned.lines[0].id, qty: 1 }] })).body;
     expect(await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: { ...stock, warehouseId: warehouse.id } } })).toMatchObject({ onHand: 1 });
     expect(await db.costPool.findUniqueOrThrow({ where: { itemId: item.id } })).toMatchObject({ qty: 3, valueCents: 2300 });
     expect(ok(await admin.get(route)).body.openCents).toBe(-1375);
@@ -96,7 +97,7 @@ describe("Sales Returns", () => {
     expect((await admin.post(`${route}/payments`, { amountCents: 1 })).status).toBe(409);
     const day = new Date().toISOString().slice(0, 10);
     const movements = ok(await admin.get(`/api/reports/inventory-movement?from=${day}&to=${day}`)).body;
-    expect(movements.rows).toEqual(expect.arrayContaining([expect.objectContaining({ transaction: saved.number, type: "Sales return", transactionUrl: `/sales/returns/${saved.id}` })]));
+    expect(movements.rows).toEqual(expect.arrayContaining([expect.objectContaining({ transaction: receipt.number, type: "Sales return", transactionUrl: `/sales/returns/${saved.id}` })]));
     await expectBooksSound();
 
     ok(await admin.post("/api/adjustments", { itemId: item.id, warehouseId: warehouse.id, qty: -1, reason: "Used returned stock" }));
@@ -130,6 +131,8 @@ describe("Sales Returns", () => {
     expect((await voidReturn(first.id)).status).toBe(409);
     expect(ok(await admin.get(route)).body.openCents).toBe(0);
     expect(ok(await admin.get(`/api/sales-orders/${order.id}`)).body.paymentStatus).toBe("PAID");
+    ok(await admin.post(`/api/sales-returns/${first.id}/receive`, { lines: [{ lineId: first.lines[0].id, qty: 1 }] }));
+    ok(await admin.post(`/api/sales-returns/${last.id}/receive`, { lines: [{ lineId: last.lines[0].id, qty: 2 }] }));
     expect(await db.costPool.findUniqueOrThrow({ where: { itemId: stock.itemId } })).toMatchObject({ qty: 3, valueCents: 1500 });
     await expectBooksSound();
   });
@@ -195,7 +198,7 @@ describe("Sales Returns", () => {
   });
 
   it("requires serials on historical serial-tracked invoice lines and refuses bundles", async () => {
-    const { db, item, stock, draft, post, voidReturn } = await sale({ ship: true });
+    const { admin, db, item, stock, draft, post, voidReturn } = await sale({ ship: true });
     await db.item.update({ where: { id: item.id }, data: { isBundle: true } });
     const bundled = await draft(1);
     expect(bundled.status).toBe(400);
@@ -205,14 +208,17 @@ describe("Sales Returns", () => {
     expect((await draft(1)).status).toBe(400);
     expect((await draft(2, { serials: ["S-1", "S-1"] })).status).toBe(400);
     const saved = ok(await draft(1, { serials: ["S-1"] })).body;
-    const posted = ok(await post(saved.id)).body;
+    const waiting = ok(await post(saved.id)).body;
+    const posted = ok(await admin.post(`/api/sales-returns/${saved.id}/receive`, {
+      lines: [{ lineId: waiting.lines[0].id, qty: 1, serials: ["S-1"] }],
+    })).body.return;
     const unit = await db.serialUnit.findUniqueOrThrow({ where: { itemId_serial: { itemId: item.id, serial: "S-1" } } });
     expect(unit).toMatchObject({ warehouseId: stock.warehouseId, lotId: posted.lines[0].receivedLotId, state: "IN_STOCK" });
     const duplicate = ok(await draft(1, { serials: ["S-1"] })).body;
     expect((await post(duplicate.id)).status).toBe(409);
     await expectBooksSound();
-    ok(await voidReturn(saved.id));
-    expect(await db.serialUnit.count({ where: { itemId: item.id } })).toBe(0);
+    expect((await voidReturn(saved.id)).status).toBe(409);
+    expect(await db.serialUnit.count({ where: { itemId: item.id, serial: "S-1", state: "IN_STOCK" } })).toBe(1);
     await expectBooksSound();
   });
 });
