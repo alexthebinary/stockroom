@@ -220,6 +220,19 @@ It asks you to type `RESTORE`. Then it stops the app, replaces the database,
 starts the app, and prints the books check. On a new machine, do sections 1
 and 2 first (with the same `.env`), then restore from R2.
 
+## Cloudflare email sending
+
+Enable Email Sending for `profit.doctor` in Cloudflare and complete sender domain verification. The Worker sends from `mail@profit.doctor` through its `EMAIL` binding. [Cloudflare setup instructions](https://developers.cloudflare.com/email-service/get-started/send-emails/)
+
+From `v2/deploy/cloudflare`, set `MAIL_SECRET` to a random shared secret with
+`npx wrangler secret put MAIL_SECRET` and set `MAIL_URL` to
+`https://profit.doctor/internal/mail` with `npx wrangler secret put MAIL_URL`.
+The Worker passes both settings to the app container.
+
+Send a test with `POST /api/mail/test`, a JSON body `{"to":"your-address@example.com"}`,
+and the `x-auto-token` header set to the configured `AUTO_TOKEN`. A successful
+response includes a `messageId`. Local installs can leave `MAIL_URL` unset.
+
 ## Backups (Neon)
 
 The live database is Neon (Postgres 18). From the repository root:
