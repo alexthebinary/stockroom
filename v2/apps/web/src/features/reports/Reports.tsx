@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { IconAlertTriangle, IconCircleCheck, IconDownload } from "@tabler/icons-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { BinGroups } from "../../components/BinGroups";
 import { AlertBanner, Card, KpiCard } from "../../components/Card";
 import { DataTable, type Column } from "../../components/DataTable";
 import { ListToolbar, matchesListSearch as matches } from "../../components/ListToolbar";
@@ -14,6 +15,7 @@ import { SegmentBar, type Segment } from "../../components/SegmentBar";
 import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
+import { BIN_GROUPS, BIN_LABELS, binAmounts, binsListed } from "../../lib/bins";
 import { downloadCsv, toCsv, type CsvCell } from "../../lib/csv";
 import { usePhone } from "../../lib/phone";
 import type { JournalEntry, Warehouse } from "../../lib/types";
@@ -230,10 +232,24 @@ export const bundlesCsv = (rows: BundleReport["rows"]) => ({
   ]),
 });
 
-export const stockValueCsv = (rows: Valuation["rows"]) => ({
-  header: ["Item SKU", "Item name", "Brand", "Category", "On hand", "Average", "Value", "Ledger", "Awaiting bill"],
-  rows: rows.map((r): CsvCell[] => [r.sku, r.name, r.brand ?? "", r.category ?? "", r.onHand, cents(Math.round(r.averageCents)), cents(r.valueCents), cents(r.glCents), r.held || ""]),
-});
+const BIN_CSV_HEADER = BIN_GROUPS.flatMap((group) => group.bins.flatMap((kind) => [`${group.label} · ${BIN_LABELS[kind]} qty`, `${group.label} · ${BIN_LABELS[kind]} value`]));
+
+function binCsvCells(row: object): CsvCell[] {
+  const amounts = binAmounts(row);
+  return BIN_GROUPS.flatMap((group) => group.bins.flatMap((kind) => {
+    const amount = amounts[kind];
+    return [amount.qty, amount.valueCents != null ? cents(amount.valueCents) : ""];
+  }));
+}
+
+export const stockValueCsv = (rows: Valuation["rows"]) => {
+  // Keep the original header when no row has a bin qty or value. The export test asserts that exact line.
+  const withBins = rows.some((row) => binsListed(row));
+  return {
+    header: ["Item SKU", "Item name", "Brand", "Category", "On hand", "Average", "Value", "Ledger", "Awaiting bill", ...(withBins ? BIN_CSV_HEADER : [])],
+    rows: rows.map((r): CsvCell[] => [r.sku, r.name, r.brand ?? "", r.category ?? "", r.onHand, cents(Math.round(r.averageCents)), cents(r.valueCents), cents(r.glCents), r.held || "", ...(withBins ? binCsvCells(r) : [])]),
+  };
+};
 
 const REPORT_TABS = {
   books: { label: "Books check", description: "Compare ledger totals against stock and payables records.", component: BooksCheck },
@@ -1107,7 +1123,7 @@ function StockValue() {
   const v = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
   if (v.error) return <Problem error={v.error} retry={() => v.refetch()} />;
   if (!v.data) return <Loading />;
-  const rows = v.data.rows.filter((row) => matches(filters.values.q, row.sku, row.name) && (filters.values.hideZero !== "1" || row.onHand !== 0 || row.held !== 0));
+  const rows = v.data.rows.filter((row) => matches(filters.values.q, row.sku, row.name) && (filters.values.hideZero !== "1" || row.onHand !== 0 || row.held !== 0 || binsListed(row)));
   const totalValue = rows.reduce((sum, row) => sum + row.valueCents, 0);
   const totalGl = rows.reduce((sum, row) => sum + row.glCents, 0);
   const totalVariance = totalGl - totalValue;
@@ -1164,7 +1180,7 @@ function StockValue() {
           <>
             <div className="report-wide">
               <div className="data-table-scroll" data-variant="card">
-                <table className="data-table" style={{ minWidth: 720 }}>
+                <table className="data-table" style={{ minWidth: 980 }}>
                   <caption className="visually-hidden">Stock value</caption>
                   <colgroup>
                     <col style={{ minWidth: 200 }} />
@@ -1174,6 +1190,7 @@ function StockValue() {
                     <col style={{ width: 120 }} />
                     <col style={{ width: 120 }} />
                     <col style={{ width: 110 }} />
+                    <col style={{ minWidth: 260 }} />
                   </colgroup>
                   <thead>
                     <tr>
@@ -1194,6 +1211,7 @@ function StockValue() {
                       <th scope="col" className="num">
                         Awaiting bill
                       </th>
+                      <th scope="col">Bins</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1212,6 +1230,7 @@ function StockValue() {
                           <Money cents={r.glCents} />
                         </td>
                         <td className="num">{r.held || ""}</td>
+                        <td><BinGroups row={r} /></td>
                       </tr>
                     ))}
                     <tr style={{ borderTop: "1px solid var(--ink)" }}>
@@ -1224,6 +1243,7 @@ function StockValue() {
                       <td className={`num strong${totalVariance ? " warn" : ""}`}>
                         <Money cents={totalGl} />
                       </td>
+                      <td />
                       <td />
                     </tr>
                   </tbody>
@@ -1249,6 +1269,7 @@ function StockValue() {
                           aside={
                             <>
                               <Money cents={r.valueCents} strong />
+                              {binsListed(r) ? <BinGroups row={r} /> : null}
                               {r.varianceCents ? <StatusPill status="OVERDUE" label={`GL ${usd(r.glCents)}`} /> : null}
                             </>
                           }

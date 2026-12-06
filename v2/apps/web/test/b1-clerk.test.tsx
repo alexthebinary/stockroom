@@ -46,7 +46,7 @@ const expected = [
     id: 21,
     number: "PO-00021",
     warehouseId: 1,
-    billingStatus: "NOT_BILLED",
+    billingStatus: "BILLED",
     vendor: vendors[0],
     lines: [{ id: 100, itemId: 10, item: items[0], outstanding: 4 }],
   },

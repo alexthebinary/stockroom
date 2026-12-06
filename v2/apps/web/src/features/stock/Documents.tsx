@@ -2,15 +2,17 @@ import { Stack, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { KpiCard } from "../../components/Card";
+import { SourceLink } from "../../components/BinGroups";
 import { DataTable } from "../../components/DataTable";
 import { StatusPill } from "../../components/StatusPill";
 import { get } from "../../lib/api";
+import { documentSource, documentTypeLabel, sourceHref, type LooseDocument } from "../../lib/bins";
 import { formatDate, Loading, Money, PageHeader, Problem, plural, usd } from "../../components/ui";
 
 type Named = { id: number; sku: string; name: string } | null;
-type Receipt = {
+type Receipt = LooseDocument & {
   id: number; number: string; state: string; receivedAt: string; receivedBy: string; notes: string | null;
-  po: { id: number; number: string };
+  po: { id: number; number: string } | null;
   vendor: { id: number; name: string } | null;
   warehouse: { id: number; name: string; code: string } | null;
   lines: { id: number; qty: number; landedQty: number; valueCents: number; item: Named }[];
@@ -32,17 +34,19 @@ export function ReceiptDetail() {
   if (!q.data) return <Loading />;
   const r = q.data;
   const units = r.lines.reduce((n, l) => n + l.qty, 0);
+  const source = documentSource(r);
+  const typeLabel = documentTypeLabel(r, "PO_RECEIPT");
   return (
     <div className="pi-pilot">
       <Stack gap="md">
         <PageHeader
           back={{ to: "/items?tab=receipts", label: "Stock" }}
           title={r.number}
-          subtitle={`${r.vendor?.name ?? "Vendor not set"} · Received ${formatDate(r.receivedAt)} by ${r.receivedBy}`}
+          subtitle={<>{typeLabel} · {r.vendor?.name ?? "Vendor not set"} · Received {formatDate(r.receivedAt)} by {r.receivedBy}{source ? <> · <SourceLink source={source} /></> : null}</>}
           action={receiptPill(r.state)}
         />
         <div className="pi-kpis">
-          <KpiCard label="Order" value={r.po.number} to={`/orders/${r.po.id}`} />
+          <KpiCard label={source?.kind === "PO" || r.po ? "Order" : "Source"} value={source?.number ?? r.po?.number ?? "—"} to={source ? sourceHref(source) : r.po ? `/orders/${r.po.id}` : undefined} />
           <KpiCard label="Warehouse" value={r.warehouse ? `${r.warehouse.name} (${r.warehouse.code})` : "—"} />
           <KpiCard label="Units" value={plural(units, "unit")} />
         </div>
@@ -78,6 +82,41 @@ export function ReceiptDetail() {
         </Stack>
       </Stack>
     </div>
+  );
+}
+
+type IssueRow = LooseDocument & {
+  number: string;
+  date: string;
+  actor: string;
+  units: number;
+  order: { id: number; number: string } | null;
+  customer: { id: number; name: string } | null;
+  vendor?: { id: number; name: string } | null;
+};
+
+/** One warehouse issue from the shipment register: its type and the document it came from. */
+export function IssueDetail({ number }: { number: string }) {
+  const q = useQuery({ queryKey: ["sales-shipments"], queryFn: () => get<IssueRow[]>("/sales-shipments") });
+  if (q.error) return <Problem error={q.error} retry={() => q.refetch()} />;
+  if (!q.data) return <Loading />;
+  const row = q.data.find((issue) => issue.number === number);
+  if (!row) return <Problem error={new Error(`${number} is not on the warehouse issue list.`)} retry={() => q.refetch()} />;
+  const source = documentSource(row);
+  const party = row.customer?.name ?? row.vendor?.name ?? "—";
+  return (
+    <Stack gap="md">
+      <PageHeader
+        back={{ to: "/items?tab=shipments", label: "Warehouse Issues" }}
+        title={row.number}
+        subtitle={<>{documentTypeLabel(row, "SALES_SHIPMENT")} · {party} · Shipped {formatDate(row.date)} by {row.actor}{source ? <> · <SourceLink source={source} /></> : null}</>}
+      />
+      <div className="pi-kpis">
+        <KpiCard label="Type" value={documentTypeLabel(row, "SALES_SHIPMENT")} />
+        <KpiCard label="Source" value={source?.number ?? "—"} to={source ? sourceHref(source) : undefined} />
+        <KpiCard label="Units" value={plural(row.units, "unit")} />
+      </div>
+    </Stack>
   );
 }
 
