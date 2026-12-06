@@ -35,6 +35,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
 
   // The person doing setup is the first on the team, and becomes "you" on this device.
   await page.getByLabel("Your name").fill("Ada Admin");
+  await page.getByLabel("Email").fill("ada@example.com");
   await expect(page.getByRole("radio", { name: "Admin" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Cal Clerk");

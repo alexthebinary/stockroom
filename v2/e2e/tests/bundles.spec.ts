@@ -12,6 +12,7 @@ test("create a bundle from components and ship it", async ({ browser }) => {
   await page.getByLabel("State").fill("PA");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByLabel("Your name").fill("Ada Admin");
+  await page.getByLabel("Email").fill("ada@example.com");
   await expect(page.getByRole("radio", { name: "Admin" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Skip for now" }).click();
