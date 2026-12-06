@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectBooksSound, ok, sampleCompany, testDb, type Client } from "./helpers";
+import { legacyShip, expectBooksSound, ok, sampleCompany, testDb, type Client } from "./helpers";
 
 async function stocked(qty = 10, unitCostCents = 500) {
   const company = await sampleCompany();
@@ -60,7 +60,7 @@ describe("feedback #62: bill-and-hold sales", () => {
     const current = ok(await admin.get(`/api/sales-orders/${order.id}`)).body;
     expect((await admin.put(`/api/sales-orders/${order.id}`, { version: current.version, customerId: anotherCustomer.id })).status).toBe(409);
     const other = ok(await admin.post("/api/sales-orders", { ...orderInput, customerId: anotherCustomer.id })).body;
-    expect((await admin.post(`/api/sales-orders/${other.id}/ship`)).status).toBe(400);
+    expect((await admin.post(`/api/sales-orders/${other.id}/ship`)).status).toBe(409);
     expect((await admin.post(`/api/sales-orders/${other.id}/invoice`)).status).toBe(400);
     const before = await db.journalEntry.count();
 
@@ -82,7 +82,7 @@ describe("feedback #62: bill-and-hold sales", () => {
     })).body;
     const db = testDb();
     const before = await db.journalEntry.count();
-    ok(await admin.post(`/api/sales-orders/${order.id}/ship`));
+    ok(await legacyShip(admin, order.id));
     expect(await db.journalEntry.count()).toBe(before);
     const location = { itemId_warehouseId_kind: { itemId: item.id, warehouseId: ids.warehouse, kind: "CUSTODIAL" } };
     expect(await db.systemStockBalance.findUniqueOrThrow({ where: location })).toMatchObject({ qty: 3, uncostedQty: 3 });
@@ -133,7 +133,7 @@ describe("feedback #62: bill-and-hold sales", () => {
     const custody = await db.customerInvoiceStock.findMany({ orderBy: { id: "asc" }, select: { qtyRemaining: true, invoiceLine: { select: { invoiceId: true } } } });
     expect(custody.map((row) => [row.invoiceLine?.invoiceId, row.qtyRemaining])).toEqual([[first.id, 0], [second.id, 1]]);
     const before = await db.journalEntry.count();
-    const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`, units(2))).body;
+    const shipped = ok(await legacyShip(admin, order.id, units(2).lines)).body;
     expect(ok(await admin.get("/api/sales-shipments")).body.find((doc: { number: string }) => doc.number === shipped.docNumber)).toMatchObject({ units: 2, valueCents: 0 });
     expect(await db.journalEntry.count()).toBe(before);
     expect(await db.systemStockBalance.findFirstOrThrow({ where: { kind: "CUSTODIAL", itemId: item.id } })).toMatchObject({ qty: 1, uncostedQty: 1 });
@@ -149,8 +149,8 @@ describe("feedback #62: bill-and-hold sales", () => {
       customerId: customer.id, warehouseId: ids.warehouse, shippingCents: 1500, taxRatePct: 8.25,
       lines: [{ itemId: item.id, qtyOrdered: 3, unitPriceCents: 1000 }],
     })).body;
-    ok(await admin.post(`/api/sales-orders/${taxed.id}/ship`));
     const invoice = ok(await admin.post(`/api/sales-orders/${taxed.id}/invoice`)).body;
+    ok(await admin.post(`/api/sales-orders/${taxed.id}/ship`));
     expect(invoice).toMatchObject({ subtotalCents: 3000, shippingCents: 1500, taxCents: 371, totalCents: 4871 });
     const lines = (await entry("INVOICE_POSTED")).lines as JournalLine[];
     expect(sumRole(lines, "receivable", "DEBIT")).toBe(4871);
@@ -165,8 +165,8 @@ describe("feedback #62: bill-and-hold sales", () => {
       lines: [{ itemId: item.id, qtyOrdered: 1, unitPriceCents: 800 }],
     })).body;
     ok(await admin.post("/api/adjustments", { itemId: item.id, warehouseId: ids.warehouse, qty: 1, unitCostCents: 100, reason: "one more" }));
-    ok(await admin.post(`/api/sales-orders/${plain.id}/ship`));
     const bare = ok(await admin.post(`/api/sales-orders/${plain.id}/invoice`)).body;
+    ok(await admin.post(`/api/sales-orders/${plain.id}/ship`));
     expect(bare.totalCents).toBe(800);
     const bareLines = (await entry("INVOICE_POSTED")).lines as JournalLine[];
     expect(bareLines.some((l) => l.role === "shippingRevenue" || l.role === "salesTaxPayable")).toBe(false);

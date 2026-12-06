@@ -77,6 +77,9 @@ describe("Returns wait in bins until WR / WI (#68)", () => {
     const before = await entries();
     const first = ok(await receive(posted.id, [{ lineId: line.id, qty: 2 }])).body;
     expect(first.number).toMatch(/^WH-IN-\d+$/);
+    const receipt = { number: first.number, units: 2, type: "CUSTOMER_RETURN_RECEIPT", source: { kind: "SALES_RETURN", id: posted.id, number: posted.number } };
+    expect(ok(await admin.get("/api/returns/receipts")).body).toContainEqual(expect.objectContaining(receipt));
+    expect(ok(await admin.get(`/api/returns/receipts/${first.number}`)).body).toMatchObject(receipt);
     expect(await entries()).toBe(before);
     expect(await onHand(item.id, wh)).toBe(2);
     expect(await bin(item.id, wh, "RETURN_INBOUND")).toBe(1);
@@ -173,7 +176,12 @@ describe("Returns wait in bins until WR / WI (#68)", () => {
 
     const vendor = await testDb().vendor.findUniqueOrThrow({ where: { id: c.ids.supplier } });
     const shipments = ok(await c.admin.get("/api/sales-shipments")).body as { number: string; units: number; customer: unknown; vendor: { name: string } | null }[];
-    expect(shipments.find((s) => s.number === issued.number)).toMatchObject({ units: 2, customer: null, vendor: { name: vendor.name } });
+    const issue = {
+      number: issued.number, units: 2, customer: null, vendor: { name: vendor.name },
+      type: "VENDOR_RETURN_ISSUE", source: { kind: "VENDOR_CREDIT", id: credit.id, number: credit.number },
+    };
+    expect(shipments.find((s) => s.number === issued.number)).toMatchObject(issue);
+    expect(ok(await c.admin.get(`/api/sales-shipments/${issued.number}`)).body).toMatchObject(issue);
   });
 
   it("6. a vendor return of units that never arrived is unchanged and cuts what is left to receive", async () => {

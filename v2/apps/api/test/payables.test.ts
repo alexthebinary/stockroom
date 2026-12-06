@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
-import { deliver } from "./scan";
+import { legacyShip, expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { deliver, deliverLegacy } from "./scan";
 
 const WIDGET = "012345678905";
 type Company = Awaited<ReturnType<typeof sampleCompany>>;
@@ -70,7 +70,7 @@ describe("Vendor Bill – Freight-In from a third-party carrier (GAAP guide §II
       customerId: customer.id, warehouseId: c.ids.warehouse,
       lines: [{ itemId: c.ids.widget, qtyOrdered: 2, unitPriceCents: 90000 }],
     })).body;
-    ok(await c.admin.post(`/api/sales-orders/${order.id}/ship`));
+    ok(await legacyShip(c.admin, order.id));
 
     const freight = await freightBill(c, [po.id], 10000);
     expect(freight.allocations[0]).toMatchObject({ onHandCents: 10000, soldCents: 0 });
@@ -273,7 +273,7 @@ describe("Payments (GAAP guide §II.1 #5)", () => {
 describe("Voiding an inventory bill", () => {
   it("sends its landed units back to awaiting a bill, with a fresh draft", async () => {
     const c = await sampleCompany();
-    await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET, qty: 2 }]);
+    await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET, qty: 2 }]);
     const draft = await testDb().vendorBill.findFirstOrThrow();
     const edited = ok(await c.accountant.patch(`/api/bills/${draft.id}`, { version: draft.version, vendorInvoiceNumber: "WRONG-PRICE", freightCents: 10000 })).body;
     ok(await c.accountant.post(`/api/bills/${draft.id}/post`, { version: edited.version }));
@@ -310,7 +310,7 @@ describe("Reports", () => {
     const c = await sampleCompany();
     const { po } = await billedPo(c, 2, 10000);
     await deliver(c.clerk, { warehouseId: c.ids.warehouse, poId: po.id }, [{ code: WIDGET, qty: 2 }]);
-    await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET }]);
+    await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET }]);
     const tb = ok(await c.accountant.get("/api/reports/trial-balance")).body;
     expect(tb.totalDebitCents).toBe(tb.totalCreditCents);
     expect(tb.rows.find((r: { code: string }) => r.code === "1200").debitCents, "header rolls up").toBe(110000);
@@ -406,7 +406,7 @@ describe("review findings on money, dates, and waiting units", () => {
 
   it("#7 a dock draft stores the bill date and due date as UTC midnights", async () => {
     const c = await sampleCompany();
-    await deliver(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET }]);
+    await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, vendorId: c.ids.supplier }, [{ code: WIDGET }]);
     const bill = await testDb().vendorBill.findFirstOrThrow();
     expect(bill.billDate.toISOString()).toMatch(/T00:00:00\.000Z$/);
     expect(bill.dueDate.toISOString()).toMatch(/T00:00:00\.000Z$/);
@@ -422,7 +422,7 @@ describe("review findings on money, dates, and waiting units", () => {
         { itemId: c.ids.openBox, qtyOrdered: 3, unitCostCents: 1000 },
       ],
     })).body;
-    await deliver(c.clerk, { warehouseId: c.ids.warehouse, poId: po.id }, [{ code: WIDGET, qty: 2 }, { code: "SAMPLE-WIDGET-OB", qty: 3 }]);
+    await deliverLegacy(c.clerk, { warehouseId: c.ids.warehouse, poId: po.id }, [{ code: WIDGET, qty: 2 }, { code: "SAMPLE-WIDGET-OB", qty: 3 }]);
     const [draft] = ok(await c.accountant.get("/api/bills")).body;
     expect(draft.heldUnits).toBe(5);
     const openBox = draft.lines.find((line: { itemId: number }) => line.itemId === c.ids.openBox);

@@ -14,6 +14,10 @@ import { receive } from "../purchasing/receive";
 import { movementType } from "./reports";
 import { appendEvents, resolveUnknown, submitSession, tally } from "../purchasing/scan";
 
+const poReceipt = <T extends { po: { id: number; number: string } }>(receipt: T) => ({
+  ...receipt, type: "PO_RECEIPT" as const, source: { kind: "PO" as const, id: receipt.po.id, number: receipt.po.number },
+});
+
 const poLine = z.object({ itemId: z.number().int().positive(), qtyOrdered: z.number().int().positive(), unitCostCents: z.number().int().min(0) });
 const eventBody = z.object({
   clientId: z.string().min(8).max(64),
@@ -192,11 +196,17 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
     });
   });
 
-  /** What the dock is expecting: open orders with units still to arrive. */
+  /** What the dock can receive: open orders with billed units still to arrive. */
   app.get("/api/receiving/expected", async (request) => {
     const { warehouseId, vendorId } = parse(z.object({ warehouseId: z.coerce.number().int().optional(), vendorId: z.coerce.number().int().optional() }), request.query);
     const orders = await db.purchaseOrder.findMany({
-      where: { lifecycle: State.poLifecycle.OPEN, receivingStatus: { not: Axis.receiving.RECEIVED }, ...(warehouseId ? { warehouseId } : {}), ...(vendorId ? { vendorId } : {}) },
+      where: {
+        lifecycle: State.poLifecycle.OPEN,
+        vendorId: vendorId ?? { not: null },
+        bills: { some: { kind: "INVENTORY", status: State.bill.POSTED } },
+        lines: { some: { qtyBilled: { gt: db.purchaseOrderLine.fields.qtyReceived } } },
+        ...(warehouseId ? { warehouseId } : {}),
+      },
       include: { lines: true },
       orderBy: { id: "asc" },
     });
@@ -209,8 +219,8 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
       billingStatus: o.billingStatus,
       vendor: vendors.find((v) => v.id === o.vendorId) ?? null,
       lines: o.lines
-        .filter((l) => l.qtyOrdered > l.qtyReceived)
-        .map((l) => ({ id: l.id, itemId: l.itemId, item: items.find((i) => i.id === l.itemId), outstanding: l.qtyOrdered - l.qtyReceived })),
+        .filter((l) => l.qtyBilled > l.qtyReceived)
+        .map((l) => ({ id: l.id, itemId: l.itemId, item: items.find((i) => i.id === l.itemId), outstanding: l.qtyBilled - l.qtyReceived, billedNotReceived: l.qtyBilled - l.qtyReceived })),
     }));
   });
 
@@ -466,7 +476,7 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
   app.get("/api/receipts", async (request) => {
     const { state } = parse(z.object({ state: z.enum(RECEIPT_STATES).optional() }), request.query);
     const receipts = await db.warehouseReceipt.findMany({ where: state ? { state } : {}, include: { lines: true, po: true }, orderBy: { id: "desc" }, take: 200 });
-    return receipts;
+    return receipts.map(poReceipt);
   });
 
   /** One warehouse receipt, with the order it answers, the vendor, the warehouse and the items counted. */
@@ -479,7 +489,7 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
       db.warehouse.findUnique({ where: { id: receipt.warehouseId }, select: { id: true, name: true, code: true } }),
       db.item.findMany({ where: { id: { in: receipt.lines.map((l) => l.itemId) } }, select: { id: true, sku: true, name: true } }),
     ]);
-    return { ...receipt, vendor, warehouse, lines: receipt.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId) ?? null })) };
+    return { ...poReceipt(receipt), vendor, warehouse, lines: receipt.lines.map((l) => ({ ...l, item: items.find((i) => i.id === l.itemId) ?? null })) };
   });
 
   /** One numbered stock adjustment (ADJ-00001, …): its type, who posted it and every item line. */
@@ -513,14 +523,17 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
     return [...docs.values()].map((d) => ({ ...d, date: d.date.toISOString() }));
   });
 
-  /** Warehouse issues to customers and vendors, one row per document, newest first. */
-  app.get("/api/sales-shipments", async () => {
+  const issueMovements = {
+    register: "WH_OUT", qtyDelta: { lt: 0 }, OR: [
+      { counterType: "SALES_ORDER", bucket: { in: ["ON_HAND", "CUSTODIAL"] } },
+      { counterType: "VENDOR_CREDIT", bucket: "RETURN_OUTBOUND", docNumber: { startsWith: "WH-OUT-" } },
+    ],
+  } satisfies Prisma.StockMovementWhereInput;
+
+  async function warehouseIssues(number?: string) {
     const moves = await db.stockMovement.groupBy({
       by: ["docNumber", "counterType", "counterId"],
-      where: { register: "WH_OUT", qtyDelta: { lt: 0 }, OR: [
-        { counterType: "SALES_ORDER", bucket: { in: ["ON_HAND", "CUSTODIAL"] } },
-        { counterType: "VENDOR_CREDIT", bucket: "RETURN_OUTBOUND" },
-      ] },
+      where: { ...issueMovements, docNumber: number },
       _sum: { qtyDelta: true, valueCents: true }, _max: { createdAt: true, actor: true },
       orderBy: { _max: { id: "desc" } }, take: 1000,
     });
@@ -531,7 +544,7 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
       }),
       db.vendorCredit.findMany({
         where: { id: { in: moves.filter((move) => move.counterType === "VENDOR_CREDIT").map((move) => move.counterId) } },
-        select: { id: true, vendorId: true },
+        select: { id: true, number: true, vendorId: true },
       }),
     ]);
     const vendors = await db.vendor.findMany({
@@ -543,13 +556,29 @@ export function registerPurchasing(app: FastifyInstance, { db }: Deps) {
     return moves.map((move) => {
       const so = move.counterType === "SALES_ORDER" ? orderById.get(move.counterId) : undefined;
       const credit = move.counterType === "VENDOR_CREDIT" ? creditById.get(move.counterId) : undefined;
+      const source = so ? { kind: "SO" as const, id: so.id, number: so.number }
+        : credit ? { kind: "VENDOR_CREDIT" as const, id: credit.id, number: credit.number } : null;
       return {
-        number: move.docNumber, date: move._max.createdAt, actor: move._max.actor,
+        type: move.counterType === "VENDOR_CREDIT" ? "VENDOR_RETURN_ISSUE" as const : "SALES_SHIPMENT" as const,
+        source, number: move.docNumber, date: move._max.createdAt, actor: move._max.actor,
         units: -(move._sum.qtyDelta ?? 0), valueCents: move._sum.valueCents ?? 0,
         order: so ? { id: so.id, number: so.number } : null, customer: so?.customer ?? null,
         ...(credit ? { vendor: vendorById.get(credit.vendorId) ?? null } : {}),
       };
     });
+  }
+
+  app.get("/api/sales-shipments", async () => warehouseIssues());
+
+  app.get("/api/sales-shipments/:number", async (request) => {
+    const { number } = parse(z.object({ number: z.string().regex(/^WH-OUT-\d+$/) }), request.params);
+    const [issues, moves] = await Promise.all([
+      warehouseIssues(number),
+      db.stockMovement.findMany({ where: { ...issueMovements, docNumber: number }, orderBy: { id: "asc" } }),
+    ]);
+    const issue = issues[0];
+    if (!issue) throw notFound("Warehouse issue");
+    return { ...issue, lines: moves.map(({ id, itemId, warehouseId, qtyDelta, valueCents }) => ({ id, itemId, warehouseId, qty: -qtyDelta, valueCents })) };
   });
 
   app.get("/api/registers", async (request) => {

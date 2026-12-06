@@ -48,13 +48,16 @@ describe("feedback #52: Sales shipments on the Stock page", () => {
       customerId: customer.id, warehouseId: ids.warehouse,
       lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
     })).body;
+    ok(await admin.post(`/api/sales-orders/${order.id}/invoice`));
     const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
     const list = ok(await admin.get("/api/sales-shipments")).body;
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({
       number: shipped.docNumber, units: 4, valueCents: 0,
+      type: "SALES_SHIPMENT", source: { kind: "SO", id: order.id, number: order.number },
       order: { id: order.id, number: order.number }, customer: { name: "Northwind" },
     });
+    expect(ok(await admin.get(`/api/sales-shipments/${shipped.docNumber}`)).body).toMatchObject(list[0]);
   });
 
   it("shows a Sales shipments tab directly after Warehouse receipts", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { legacyShip, expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
 
 async function stocked() {
   const company = await sampleCompany();
@@ -38,6 +38,7 @@ describe("sales", () => {
       customerId: customer.id, warehouseId: ids.warehouse,
       lines: [{ itemId: item.id, qtyOrdered: 4, unitPriceCents: 1200 }],
     })).body;
+    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
     const shipped = ok(await admin.post(`/api/sales-orders/${order.id}/ship`)).body;
     expect(shipped.valueCents).toBe(0);
     const db = testDb();
@@ -45,7 +46,6 @@ describe("sales", () => {
 
     expect(await db.journalEntry.count({ where: { sourceType: "SALES_SHIP", sourceId: order.id } })).toBe(0);
 
-    const invoice = ok(await admin.post(`/api/sales-orders/${order.id}/invoice`)).body;
     expect(invoice.number).toBe("INV-00001");
     expect(invoice.status).toBe("POSTED");
     expect(invoice.totalCents).toBe(4800);
@@ -83,7 +83,7 @@ describe("sales", () => {
       lines: [{ itemId: item.id, qtyOrdered: 11, unitPriceCents: 100 }],
     })).body;
     const before = await testDb().journalEntry.count();
-    const res = await admin.post(`/api/sales-orders/${order.id}/ship`);
+    const res = await legacyShip(admin, order.id);
     expect(res.status).toBe(400);
     expect(res.body.error).toContain("Sale item");
     expect(await testDb().journalEntry.count()).toBe(before);

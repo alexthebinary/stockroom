@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ok, sampleCompany, testDb } from "./helpers";
-import { deliver } from "./scan";
+import { deliverLegacy } from "./scan";
 
 /** Contract C4, API part: `awaitingBill` on GET /api/reports/reorder and `quantities` on POST. */
 
@@ -26,7 +26,7 @@ describe("reorder workbench: awaitingBill", () => {
     const order = await po(co, it1.id, 10);
     expect((await rowFor(co, "AWAIT-1"))!.awaitingBill).toBe(0);
 
-    const received = await deliver(co.clerk, { warehouseId: co.ids.warehouse, poId: order.id }, [{ itemId: it1.id, qty: 6 }]);
+    const received = await deliverLegacy(co.clerk, { warehouseId: co.ids.warehouse, poId: order.id }, [{ itemId: it1.id, qty: 6 }]);
     expect(received.submitted.status, JSON.stringify(received.submitted.body)).toBe(200);
     expect((await rowFor(co, "AWAIT-1"))!.awaitingBill).toBe(6);
 
@@ -44,8 +44,8 @@ describe("reorder workbench: awaitingBill", () => {
     const it1 = await item(co, "AWAIT-2");
     const a = await po(co, it1.id, 3);
     const b = await po(co, it1.id, 4);
-    ok((await deliver(co.clerk, { warehouseId: co.ids.warehouse, poId: a.id }, [{ itemId: it1.id, qty: 3 }])).submitted);
-    ok((await deliver(co.clerk, { warehouseId: co.ids.warehouse, poId: b.id }, [{ itemId: it1.id, qty: 2 }])).submitted);
+    ok((await deliverLegacy(co.clerk, { warehouseId: co.ids.warehouse, poId: a.id }, [{ itemId: it1.id, qty: 3 }])).submitted);
+    ok((await deliverLegacy(co.clerk, { warehouseId: co.ids.warehouse, poId: b.id }, [{ itemId: it1.id, qty: 2 }])).submitted);
     expect((await rowFor(co, "AWAIT-2"))!.awaitingBill).toBe(5);
   });
 
@@ -53,7 +53,7 @@ describe("reorder workbench: awaitingBill", () => {
     const co = await sampleCompany();
     const it1 = await item(co, "AWAIT-3");
     const order = await po(co, it1.id, 10);
-    ok((await deliver(co.clerk, { warehouseId: co.ids.warehouse, poId: order.id }, [{ itemId: it1.id, qty: 6 }])).submitted);
+    ok((await deliverLegacy(co.clerk, { warehouseId: co.ids.warehouse, poId: order.id }, [{ itemId: it1.id, qty: 6 }])).submitted);
     expect(await rowFor(co, "AWAIT-3")).toMatchObject({ onOrder: 4, suggestedQty: expect.any(Number), awaitingBill: 6 });
   });
 });

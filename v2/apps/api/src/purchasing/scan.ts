@@ -4,7 +4,7 @@ import { Prisma } from "../db";
 import { addBarcode, lookupCode } from "../catalog";
 import type { StockCtx } from "../stock";
 import { transition } from "../transition";
-import { type Arrival, receive } from "./receive";
+import { type Arrival, type ReceiveOptions, receive } from "./receive";
 
 export type IncomingEvent = {
   clientId: string;
@@ -110,7 +110,7 @@ export function tally(events: { itemId: number | null; qty: number; serial: stri
  * has fewer, some are still in the phone's outbox and it must flush first.
  * Claimed OPEN → SUBMITTED atomically, so a double tap receives once.
  */
-export async function submitSession(ctx: StockCtx, sessionId: number, expectedEventCount: number) {
+export async function submitSession(ctx: StockCtx, sessionId: number, expectedEventCount: number, options?: ReceiveOptions) {
   const { tx } = ctx;
   // Append, submit, resolution and abandon all serialize on the session row.
   // Abandon uses a guarded UPDATE, which takes this same row lock.
@@ -151,7 +151,7 @@ export async function submitSession(ctx: StockCtx, sessionId: number, expectedEv
   }));
   const result =
     arrivals.length > 0
-      ? await receive(ctx, { warehouseId: session.warehouseId, vendorId: session.vendorId, poId: session.poId, arrivals, scanSessionId: session.id })
+      ? await receive(ctx, { warehouseId: session.warehouseId, vendorId: session.vendorId, poId: session.poId, arrivals, scanSessionId: session.id }, options)
       : { poIds: [], receiptIds: [], receiptNumbers: [], draftBillIds: [], landedUnits: 0, heldUnits: 0 };
   const summary = { ...result, expectedEventCount, unknown: counted.unknown.map(({ photo: _photo, ...u }) => u) };
   await tx.scanSession.update({ where: { id: sessionId }, data: { result: summary as unknown as Prisma.InputJsonValue } });
@@ -160,10 +160,10 @@ export async function submitSession(ctx: StockCtx, sessionId: number, expectedEv
 
 /**
  * Map an unknown code from a finished delivery to an item: the barcode is
- * learned for good, and the units are received onto the delivery's order (or
- * a new one) exactly as if they had scanned cleanly.
+ * learned when requested, and the units are received against the delivery's
+ * billed order as if they had scanned cleanly.
  */
-export async function resolveUnknown(ctx: StockCtx, sessionId: number, input: { code: string | null; name: string | null; itemId: number; serials: string[]; learn: boolean }) {
+export async function resolveUnknown(ctx: StockCtx, sessionId: number, input: { code: string | null; name: string | null; itemId: number; serials: string[]; learn: boolean }, options?: ReceiveOptions) {
   const { tx } = ctx;
   await tx.$queryRaw`SELECT "id" FROM "ScanSession" WHERE "id" = ${sessionId} FOR UPDATE`;
   const session = await tx.scanSession.findUniqueOrThrow({ where: { id: sessionId } });
@@ -179,7 +179,7 @@ export async function resolveUnknown(ctx: StockCtx, sessionId: number, input: { 
     poId: summary.poIds[0] ?? session.poId,
     arrivals: [{ itemId: input.itemId, qty: unknown.qty, serials: input.serials }],
     scanSessionId: session.id,
-  });
+  }, options);
   summary.unknown.splice(index, 1);
   await tx.scanSession.update({ where: { id: sessionId }, data: { result: summary as unknown as Prisma.InputJsonValue } });
   return received;

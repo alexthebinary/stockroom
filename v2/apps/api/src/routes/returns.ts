@@ -90,10 +90,12 @@ export function registerReturns(app: FastifyInstance, { db }: Deps) {
     return { customerReturns, vendorReturns };
   }, { isolationLevel: "RepeatableRead" }));
 
-  app.get("/api/returns/receipts", async () => {
+  const returnReceiptMovements = { register: "WH_IN", counterType: "SALES_RETURN", bucket: "ON_HAND" };
+
+  async function returnReceipts(number?: string) {
     const moves = await db.stockMovement.groupBy({
       by: ["docNumber", "counterId"],
-      where: { register: "WH_IN", counterType: "SALES_RETURN", bucket: "ON_HAND", docNumber: { startsWith: "WH-IN-" } },
+      where: { ...returnReceiptMovements, docNumber: number ?? { startsWith: "WH-IN-" } },
       _sum: { qtyDelta: true }, _min: { createdAt: true, actor: true }, orderBy: { _max: { id: "desc" } },
     });
     const docs = await db.salesReturn.findMany({
@@ -104,10 +106,25 @@ export function registerReturns(app: FastifyInstance, { db }: Deps) {
     return moves.flatMap((move) => {
       const doc = byId.get(move.counterId);
       return doc ? [{
+        type: "CUSTOMER_RETURN_RECEIPT" as const,
+        source: { kind: "SALES_RETURN" as const, id: doc.id, number: doc.number },
         number: move.docNumber, date: move._min.createdAt, actor: move._min.actor, units: move._sum.qtyDelta,
         return: { id: doc.id, number: doc.number }, customer: doc.invoice.customer,
       }] : [];
     });
+  }
+
+  app.get("/api/returns/receipts", async () => returnReceipts());
+
+  app.get("/api/returns/receipts/:number", async (request) => {
+    const { number } = parse(z.object({ number: z.string().regex(/^WH-IN-\d+$/) }), request.params);
+    const [receipts, moves] = await Promise.all([
+      returnReceipts(number),
+      db.stockMovement.findMany({ where: { ...returnReceiptMovements, docNumber: number }, orderBy: { id: "asc" } }),
+    ]);
+    const receipt = receipts[0];
+    if (!receipt) throw notFound("Warehouse receipt");
+    return { ...receipt, lines: moves.map(({ id, itemId, warehouseId, qtyDelta, valueCents }) => ({ id, itemId, warehouseId, qty: qtyDelta, valueCents })) };
   });
 
   app.post("/api/vendor-credits/:id/issue", async (request) => {

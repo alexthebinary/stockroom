@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
-import { deliver } from "./scan";
+import { legacyResolve, legacySubmit, expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { deliver, deliverLegacy } from "./scan";
 
 const WIDGET = "012345678905"; // the sample widget's UPC-A
 const ROBOT = "012345678912";
@@ -22,7 +22,7 @@ async function stock(itemId: number) {
 describe("scan first, bill after (the clerk's surprise delivery)", () => {
   it("opens a PO, a draft bill and a pending receipt; units are held, nothing is valued or posted", async () => {
     const { clerk, ids } = await sampleCompany();
-    const { submitted } = await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }, { code: WIDGET }]);
+    const { submitted } = await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }, { code: WIDGET }]);
     ok(submitted);
     expect(submitted.body).toMatchObject({ landedUnits: 0, heldUnits: 2 });
     const db = testDb();
@@ -39,7 +39,7 @@ describe("scan first, bill after (the clerk's surprise delivery)", () => {
 
   it("posting the bill with $100 freight lands them at $550 each (GAAP guide §I.4)", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET, qty: 2 }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET, qty: 2 }]);
     const bill = (await testDb().vendorBill.findFirstOrThrow());
     const edited = ok(await accountant.patch(`/api/bills/${bill.id}`, { version: bill.version, vendorInvoiceNumber: "SS-INV-1001", freightCents: 10000 })).body;
     const preview = ok(await accountant.get(`/api/bills/${bill.id}/preview`)).body;
@@ -67,7 +67,7 @@ describe("scan first, bill after (the clerk's surprise delivery)", () => {
 
   it("a bill for 1 of 2 held units lands 1 and keeps 1 held", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET, qty: 2 }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET, qty: 2 }]);
     const bill = await testDb().vendorBill.findFirstOrThrow({ include: { lines: true } });
     const edited = ok(
       await accountant.patch(`/api/bills/${bill.id}`, { version: bill.version, vendorInvoiceNumber: "A-1", lines: [{ id: bill.lines[0]!.id, qty: 1, unitCostCents: 50000 }] }),
@@ -83,7 +83,7 @@ describe("scan first, bill after (the clerk's surprise delivery)", () => {
 
   it("a delivery from an unknown vendor waits for accounting to name the vendor before the bill posts", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    await deliver(clerk, { warehouseId: ids.warehouse }, [{ code: WIDGET }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse }, [{ code: WIDGET }]);
     const bill = await testDb().vendorBill.findFirstOrThrow();
     expect(bill.vendorId).toBeNull();
     const refused = await accountant.post(`/api/bills/${bill.id}/post`, { version: bill.version });
@@ -177,7 +177,7 @@ describe("bill first, goods after (the WMS doc's order: PO → Bill → Receipt)
     const draft = ok(await accountant.post("/api/bills", { poId: po.id })).body;
     const edited = ok(await accountant.patch(`/api/bills/${draft.id}`, { version: draft.version, vendorInvoiceNumber: "INV-2" })).body;
     ok(await accountant.post(`/api/bills/${draft.id}/post`, { version: edited.version }));
-    const { submitted } = await deliver(clerk, { warehouseId: ids.warehouse, poId: po.id }, [
+    const { submitted } = await deliverLegacy(clerk, { warehouseId: ids.warehouse, poId: po.id }, [
       { code: WIDGET, qty: 3 },
       { code: `(01)00${ROBOT}(21)SN-0001` },
     ]);
@@ -197,7 +197,7 @@ describe("bill first, goods after (the WMS doc's order: PO → Bill → Receipt)
   it("extras on a PO that is not billed yet simply grow the order", async () => {
     const { admin, clerk, ids } = await sampleCompany();
     const po = ok(await admin.post("/api/purchase-orders", { vendorId: ids.supplier, warehouseId: ids.warehouse, lines: [{ itemId: ids.widget, qtyOrdered: 1, unitCostCents: 50000 }] })).body;
-    await deliver(clerk, { warehouseId: ids.warehouse, poId: po.id }, [{ code: WIDGET, qty: 2 }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse, poId: po.id }, [{ code: WIDGET, qty: 2 }]);
     const line = await testDb().purchaseOrderLine.findFirstOrThrow({ where: { poId: po.id } });
     expect(line).toMatchObject({ qtyOrdered: 2, qtyReceived: 2, qtyHeld: 2 });
     expect(await testDb().purchaseOrder.count()).toBe(1);
@@ -215,7 +215,7 @@ describe("scanning is safe to repeat", () => {
     expect(await testDb().scanEvent.count()).toBe(2);
     const tooFew = await clerk.post(`/api/scan-sessions/${session.id}/submit`, { expectedEventCount: 3 });
     expect(tooFew.status).toBe(409);
-    const first = ok(await clerk.post(`/api/scan-sessions/${session.id}/submit`, { expectedEventCount: 2 })).body;
+    const first = ok(await legacySubmit(clerk, session.id, 2)).body;
     // A retry after a lost response gets the saved result back (review #21), not a second receipt.
     expect(ok(await clerk.post(`/api/scan-sessions/${session.id}/submit`, { expectedEventCount: 2 })).body).toEqual(first);
     const late = await clerk.post(`/api/scan-sessions/${session.id}/events`, { events: [{ ...events[0], clientId: randomUUID() }] });
@@ -233,7 +233,7 @@ describe("scanning is safe to repeat", () => {
 
   it("a correction is a negative scan", async () => {
     const { clerk, ids } = await sampleCompany();
-    const { submitted } = await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET, qty: 3 }, { code: WIDGET, qty: -1 }]);
+    const { submitted } = await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET, qty: 3 }, { code: WIDGET, qty: -1 }]);
     expect(ok(submitted).body.heldUnits).toBe(2);
   });
 });
@@ -241,12 +241,12 @@ describe("scanning is safe to repeat", () => {
 describe("serial-tracked items", () => {
   it("need a serial per unit, refuse a serial twice, and go in stock when the bill posts", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    const missing = await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: ROBOT }]);
+    const missing = await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: ROBOT }]);
     expect(missing.submitted.status).toBe(400);
     expect(missing.submitted.body.error).toMatch(/serial/);
 
-    ok((await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: ROBOT, serial: "SN-0001" }, { code: `(01)00${ROBOT}(21)SN-0002` }])).submitted);
-    const again = await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: ROBOT, serial: "SN-0001" }]);
+    ok((await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: ROBOT, serial: "SN-0001" }, { code: `(01)00${ROBOT}(21)SN-0002` }])).submitted);
+    const again = await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: ROBOT, serial: "SN-0001" }]);
     expect(again.submitted.status).toBe(409);
 
     const bill = await testDb().vendorBill.findFirstOrThrow({ where: { status: "DRAFT" } });
@@ -264,7 +264,7 @@ describe("serial-tracked items", () => {
 describe("unknown barcodes never block the clerk", () => {
   it("are kept aside with no stock, then mapped by accounting, which learns the barcode and receives them", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    const { session, submitted } = await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [
+    const { session, submitted } = await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [
       { code: WIDGET },
       { code: "NEW-THING-77", unknownName: "Blue box, no label", qty: 2 },
     ]);
@@ -272,7 +272,7 @@ describe("unknown barcodes never block the clerk", () => {
     expect((await stock(ids.widget)).held).toBe(1);
     const queue = ok(await accountant.get("/api/receiving/unknown")).body;
     expect(queue).toHaveLength(1);
-    ok(await accountant.post(`/api/scan-sessions/${session.id}/resolve`, { code: "NEW-THING-77", itemId: ids.openBox }));
+    ok(await legacyResolve(accountant, session.id, { code: "NEW-THING-77", itemId: ids.openBox }));
     expect((await stock(ids.openBox)).held).toBe(2);
     expect(ok(await accountant.get("/api/receiving/unknown")).body).toHaveLength(0);
     const lookup = ok(await clerk.get("/api/lookup?code=NEW-THING-77")).body;
@@ -284,13 +284,13 @@ describe("unknown barcodes never block the clerk", () => {
 describe("bill desk rules", () => {
   it("refuses a stale edit and a vendor invoice number already booked", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }]);
     let bill = await testDb().vendorBill.findFirstOrThrow();
     const first = ok(await accountant.patch(`/api/bills/${bill.id}`, { version: bill.version, vendorInvoiceNumber: "DUP-1" })).body;
     expect((await accountant.patch(`/api/bills/${bill.id}`, { version: bill.version, notes: "stale" })).status).toBe(409);
     ok(await accountant.post(`/api/bills/${bill.id}/post`, { version: first.version }));
 
-    await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }]);
     bill = await testDb().vendorBill.findFirstOrThrow({ where: { status: "DRAFT" } });
     const second = ok(await accountant.patch(`/api/bills/${bill.id}`, { version: bill.version, vendorInvoiceNumber: "dup-1" })).body;
     const refused = await accountant.post(`/api/bills/${bill.id}/post`, { version: second.version });
@@ -300,7 +300,7 @@ describe("bill desk rules", () => {
 
   it("sets the due date from the bill date and terms", async () => {
     const { clerk, accountant, ids } = await sampleCompany();
-    await deliver(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }]);
+    await deliverLegacy(clerk, { warehouseId: ids.warehouse, vendorId: ids.supplier }, [{ code: WIDGET }]);
     const bill = await testDb().vendorBill.findFirstOrThrow();
     const edited = ok(await accountant.patch(`/api/bills/${bill.id}`, { version: bill.version, billDate: "2026-10-01", termsDays: 15 })).body;
     expect(new Date(edited.dueDate).toISOString().slice(0, 10)).toBe("2026-10-16");
