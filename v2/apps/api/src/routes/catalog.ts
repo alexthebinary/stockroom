@@ -12,7 +12,22 @@ import { withBundleInfo } from "./bundles";
 
 const JOBS = ["CLERK", "ACCOUNTING", "ADMIN"] as const;
 
-const profileBody = z.object({ name: z.string().trim().min(1).max(60), job: z.enum(JOBS) });
+const profileBody = z.object({
+  name: z.string().trim().min(1).max(60),
+  job: z.enum(JOBS),
+  email: z.string().trim().email().toLowerCase().optional(),
+});
+const profileUpdate = profileBody.partial().extend({ isActive: z.boolean().optional() });
+
+function parseProfile<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
+  const result = z.safeParse(schema, body);
+  if (result.success) return result.data;
+  if (result.error.issues.some((issue) => issue.path[0] === "email")) {
+    throw new DomainError("Enter a valid email address", 400);
+  }
+  return parse(schema, body);
+}
+
 const warehouseBody = z.object({ code: z.string().trim().min(1).max(12).toUpperCase(), name: z.string().trim().min(1) });
 const vendorBody = z.object({
   name: z.string().trim().min(1),
@@ -69,14 +84,18 @@ const itemUpdate = itemBody
 
 export function registerCatalog(app: FastifyInstance, { db }: Deps) {
   // ── Profiles ("who's working") ──
-  app.get("/api/profiles", async () => db.profile.findMany({ where: { isActive: true }, orderBy: { id: "asc" } }));
+  app.get("/api/profiles", async ({ profile }) => {
+    const people = await db.profile.findMany({ where: { isActive: true }, orderBy: { id: "asc" }, omit: { email: true } });
+    // The picker needs names and roles. The editor only needs the selected person's email.
+    return people.map((person) => person.id === profile?.id ? { ...person, email: profile.email } : person);
+  });
   app.post("/api/profiles", async (request) => {
-    const body = parse(profileBody, request.body);
+    const body = parseProfile(profileBody, request.body);
     return db.profile.create({ data: body });
   });
   app.put("/api/profiles/:id", async (request) => {
     const { id } = parse(idParam, request.params);
-    const body = parse(profileBody.partial().extend({ isActive: z.boolean().optional() }), request.body);
+    const body = parseProfile(profileUpdate, request.body);
     return db.profile.update({ where: { id }, data: body });
   });
 

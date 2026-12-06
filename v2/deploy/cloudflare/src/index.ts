@@ -8,6 +8,7 @@ const IDLE_MS = 15 * 60 * 1000;
 
 interface Env {
   APP: DurableObjectNamespace<App>;
+  EMAIL: SendEmail;
   DATABASE_URL: string;
   APP_VERSION?: string;
   CLARIFY_URL?: string;
@@ -16,9 +17,47 @@ interface Env {
   AUTO_TOKEN?: string;
   NOTIFY_URL?: string;
   ANTHROPIC_API_KEY?: string;
+  MAIL_SECRET?: string;
+  MAIL_URL?: string;
 }
 
-const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", "TYPESAFE_API_KEY", "AUTO_TOKEN", "NOTIFY_URL", "ANTHROPIC_API_KEY"] as const;
+const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", "TYPESAFE_API_KEY", "AUTO_TOKEN", "NOTIFY_URL", "ANTHROPIC_API_KEY", "MAIL_SECRET", "MAIL_URL"] as const;
+
+async function sendMail(request: Request, env: Env): Promise<Response> {
+  const supplied = request.headers.get("x-mail-secret");
+  if (!supplied || !env.MAIL_SECRET) return new Response(null, { status: 404 });
+  const encoder = new TextEncoder();
+  // Compare fixed-length digests so inputs of different lengths use the same comparison.
+  const [actual, expected] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(supplied)),
+    crypto.subtle.digest("SHA-256", encoder.encode(env.MAIL_SECRET)),
+  ]);
+  if (!crypto.subtle.timingSafeEqual(actual, expected)) return new Response(null, { status: 404 });
+
+  const body = await request.json<{
+    to?: unknown;
+    subject?: unknown;
+    text?: unknown;
+    replyTo?: unknown;
+  }>().catch(() => null);
+  if (!body || typeof body.to !== "string" || typeof body.subject !== "string" || typeof body.text !== "string"
+      || (body.replyTo !== undefined && typeof body.replyTo !== "string")) {
+    return Response.json({ ok: false, error: "Invalid mail request" }, { status: 400 });
+  }
+
+  try {
+    const { messageId } = await env.EMAIL.send({
+      to: body.to,
+      from: { email: "mail@profit.doctor", name: "Profit.Doctor" },
+      subject: body.subject,
+      text: body.text,
+      replyTo: body.replyTo,
+    });
+    return Response.json({ ok: true, messageId });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Email sending failed" }, { status: 502 });
+  }
+}
 
 export class App extends DurableObject<Env> {
   private starting: Promise<void> | undefined;
@@ -87,6 +126,9 @@ export class App extends DurableObject<Env> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === "POST" && new URL(request.url).pathname === "/internal/mail") {
+      return sendMail(request, env);
+    }
     return env.APP.getByName("main").fetch(request);
   },
 } satisfies ExportedHandler<Env>;

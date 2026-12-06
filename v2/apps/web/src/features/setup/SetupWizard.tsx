@@ -16,6 +16,7 @@ import {
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card } from "../../components/Card";
+import { useBlurErrors } from "../../components/form";
 import { Avatar, Choice, Chips, OnboardingFrame, StepTitle } from "../../components/onboarding/Onboarding";
 import { plural, toastErr, toastOk, usd } from "../../components/ui";
 import { get, type Job, post, type Profile, put } from "../../lib/api";
@@ -241,14 +242,18 @@ function YouStep({ frame, next }: Nav) {
   const { choose } = useProfile();
   const { list, me, loaded } = usePeople();
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [job, setJob] = useState<Job>("ADMIN");
   const [busy, setBusy] = useState(false);
+  const form = useBlurErrors();
+  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (me) return next();
+    if (busy || !form.submit(Boolean(name.trim()) && validEmail)) return;
     setBusy(true);
     try {
-      choose(await post<Profile>("/profiles", { name: name.trim(), job }));
+      choose(await post<Profile>("/profiles", { name: name.trim(), email: email.trim(), job }));
       next();
     } catch (error) {
       toastErr(error);
@@ -309,8 +314,13 @@ function YouStep({ frame, next }: Nav) {
       ) : (
         <>
           <StepTitle title="And you are?" lede="You're the first person on the team. Your name goes on everything you do." />
-          <form id="you-form" className="ob-fields" onSubmit={save}>
+          <form id="you-form" className="ob-fields" noValidate onSubmit={save}>
             <TextInput label="Your name" size="lg" placeholder="Ada Lovelace" value={name} onChange={(e) => setName(e.currentTarget.value)} autoFocus />
+            <TextInput
+              label="Email" type="email" autoComplete="email" required size="lg" value={email}
+              onChange={(e) => setEmail(e.currentTarget.value)} onBlur={form.blur("email")}
+              error={form.show("email", !validEmail && "Enter your email address")}
+            />
             <div>
               <div className="ob-section-label">Your role</div>
               <Chips label="Your role" value={job} onChange={setJob} options={ROLE_OPTIONS} />
