@@ -1,5 +1,6 @@
 import { DERIVED, DomainError, MACHINES } from "@pi/domain";
 import Fastify, { type FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { Clarifier } from "./ai/clarifier";
 import type { HelpModel } from "./ai/help";
 import type { JevHelp } from "./ai/jev";
@@ -7,14 +8,15 @@ import type { Reader } from "./ai/reader";
 import { type Companies, scopedDb } from "./companies";
 import type { Db } from "./db";
 import type { Profile } from "./generated/prisma/client";
-import { sendError } from "./http";
+import { parse, sendError } from "./http";
+import { sendMail } from "./mail";
 import { registerAccounting } from "./routes/accounting";
 import { registerAdjustments } from "./routes/adjustments";
 import { registerAi } from "./routes/ai";
 import { registerBundles } from "./routes/bundles";
 import { registerCompanies } from "./routes/companies";
 import { registerCatalog } from "./routes/catalog";
-import { registerFeedback } from "./routes/feedback";
+import { registerFeedback, requireAutoToken } from "./routes/feedback";
 import { registerQuestions } from "./routes/questions";
 import { registerHelp } from "./routes/help";
 import { registerItemsBatch } from "./routes/itemsBatch";
@@ -43,6 +45,8 @@ declare module "fastify" {
 export type Deps = { db: Db; reader: Reader | null; clarifier?: Clarifier | null; helpModel?: HelpModel | null; jevHelp?: JevHelp | null; companies?: Companies | null; typesafeApiKey?: string | null; judgeFetch?: typeof fetch };
 
 const OPEN_WITHOUT_PROFILE = ["/api/companies", "/api/setup", "/api/profiles", "/api/health", "/api/feedback", "/api/questions"];
+const MAIL_TEST_PATH = "/api/mail/test";
+const mailTestBody = z.object({ to: z.string().trim().email() });
 
 /**
  * Sent with every response. The app is reachable from the open internet with
@@ -103,6 +107,7 @@ export function buildApp(input: Deps): FastifyInstance {
    * booked to nobody.
    */
   app.addHook("preHandler", async (request) => {
+    if (request.routeOptions.url === MAIL_TEST_PATH) return;
     const raw = request.headers["x-profile"];
     if (raw) {
       const id = Number(raw);
@@ -146,6 +151,11 @@ export function buildApp(input: Deps): FastifyInstance {
     } catch {
       return reply.status(503).send({ ok: false, build });
     }
+  });
+
+  app.post(MAIL_TEST_PATH, { onRequest: async (request) => requireAutoToken(request) }, async (request) => {
+    const { to } = parse(mailTestBody, request.body);
+    return sendMail({ to, subject: "Profit.Doctor test email", text: "This is a test email from Profit.Doctor." });
   });
 
   registerSetup(app, deps);
