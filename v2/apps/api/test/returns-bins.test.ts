@@ -60,7 +60,7 @@ describe("Returns wait in bins until WR / WI (#68)", () => {
     const { c, admin, item, wh, post, receive } = await sale();
     expect(await onHand(item.id, wh)).toBe(0);
     const posted = await post(3);
-    const line = posted.lines[0];
+    const line = posted.lines[0]!;
     expect(await onHand(item.id, wh)).toBe(0);
     expect(await bin(item.id, wh, "RETURN_INBOUND")).toBe(3);
     const je = ok(await admin.get(`/api/journal?sourceType=SALES_RETURN&sourceId=${posted.id}`)).body;
@@ -81,7 +81,7 @@ describe("Returns wait in bins until WR / WI (#68)", () => {
     expect(await onHand(item.id, wh)).toBe(2);
     expect(await bin(item.id, wh, "RETURN_INBOUND")).toBe(1);
     await expectBooksSound();
-    expect((await pending(c)).customerReturns.find((r) => r.returnId === posted.id)!.lines[0].pending).toBe(1);
+    expect((await pending(c)).customerReturns.find((r) => r.returnId === posted.id)!.lines[0]!.pending).toBe(1);
 
     const over = await receive(posted.id, [{ lineId: line.id, qty: 2 }]);
     expect(over.status).toBe(400);
@@ -115,7 +115,7 @@ describe("Returns wait in bins until WR / WI (#68)", () => {
     expect(await onHand(item.id, wh)).toBe(2);
     expect(await bin(item.id, wh, "RETURN_INBOUND")).toBe(2);
     const entry = (await pending(c)).customerReturns.find((r) => r.returnId === posted.id);
-    expect(entry!.lines[0].pending).toBe(2);
+    expect(entry!.lines[0]!.pending).toBe(2);
     await expectBooksSound();
     ok(await receive(posted.id, [{ lineId: posted.lines[0].id, qty: 2 }]));
     expect(await onHand(item.id, wh)).toBe(4);
@@ -181,7 +181,7 @@ describe("Returns wait in bins until WR / WI (#68)", () => {
     const { po, bill } = await landedBill(c, 3, 1);
     const outstanding = async () => {
       const expected = ok(await c.clerk.get("/api/receiving/expected")).body as { id: number; lines: { outstanding: number }[] }[];
-      return expected.find((o) => o.id === po.id)?.lines[0].outstanding ?? 0;
+      return expected.find((o) => o.id === po.id)?.lines[0]!.outstanding ?? 0;
     };
     expect(await outstanding()).toBe(2);
     const credit = ok(await c.accountant.post(`/api/bills/${bill.id}/credits`, { kind: "RETURN", lines: [{ billLineId: bill.lines[0].id, qty: 1, received: false }] })).body;
