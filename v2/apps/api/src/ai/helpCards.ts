@@ -61,7 +61,7 @@ export const HELP_CARDS: HelpCard[] = [
   { id: "abandon_delivery", when: "How to cancel or abandon a delivery that is being scanned.",
     answer: "While you are scanning, tap Abandon delivery. Nothing is submitted. Offline scans wait on the phone and send when you are back online, so wait for pending scans to send before finishing.", screen: "receive" },
   { id: "warehouse_receipt", when: "What a warehouse receipt (WH-IN) is and what it does to the books.",
-    answer: "A WH-IN receipt records boxes arriving without a journal entry. When the bill is already posted, the receipt moves Vendor-Held units into the warehouse. Otherwise the units stay awaiting bill until accounting posts it.", screen: "guide" },
+    answer: "A WH-IN receipt records boxes arriving without a journal entry. When the bill is already posted, the receipt moves units from Inbound Inventory into the warehouse. Otherwise the units stay awaiting bill until accounting posts it.", screen: "guide" },
   { id: "bill_before_receipt", when: "What happens if the bill is posted before or after the goods arrive; in transit versus awaiting bill.",
     answer: "If goods arrive first they wait as awaiting bill, unvalued and unsellable. Posting the draft bill then lands them automatically. If the bill is posted first, the stock sits in transit until the delivery is received.", screen: "bills" },
   { id: "review_post_bill", when: "How accounting reviews and posts a draft vendor bill.",

@@ -116,13 +116,13 @@ export function CustomerReturnsWaiting() {
   }
   if (!rows.length) return null;
   return (
-    <section aria-label="Customer returns waiting">
+    <div>
       <Card title="Customer returns waiting" subtitle="Shipped units coming back. Receiving writes a warehouse receipt and posts no journal entry.">
         <Stack gap="lg">
           {rows.map((doc) => <CustomerReturnCard key={`${doc.returnId}:${doc.lines.map((line) => line.pending).join(",")}`} doc={doc} />)}
         </Stack>
       </Card>
-    </section>
+    </div>
   );
 }
 
@@ -188,12 +188,12 @@ export function VendorReturnsWaiting({ enabled = true }: { enabled?: boolean }) 
   }
   if (!rows.length) return null;
   return (
-    <section aria-label="Vendor returns waiting">
+    <div>
       <Card title="Vendor returns waiting" subtitle="Received goods going back to the vendor. Shipping writes a warehouse issue and posts no journal entry.">
         <Stack gap="lg">
           {rows.map((doc) => <VendorReturnCard key={`${doc.creditId}:${doc.lines.map((line) => line.pending).join(",")}`} doc={doc} />)}
         </Stack>
       </Card>
-    </section>
+    </div>
   );
 }
