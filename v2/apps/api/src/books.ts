@@ -1,5 +1,6 @@
 import { DEFAULT_ROLE_ACCOUNTS, INVENTORY_ROLES, isInventoryRole, State, type InventoryRole } from "@pi/domain";
 import type { Db, Tx } from "./db";
+import { salesReturnPending } from "./stock";
 
 /**
  * Is everything consistent? Run after every test scenario, on demand from the
@@ -44,7 +45,7 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   const creditsCents = lines.filter((l) => l.side === "CREDIT").reduce((s, l) => s + l.amountCents, 0);
   if (debitsCents !== creditsCents) problems.push(`Trial balance is off: debits ${debitsCents} ≠ credits ${creditsCents}`);
 
-  // 2. Inventory on hand equals the average-cost pools, item by item.
+  // 2. The on-hand inventory account covers the cost pools and owned returns waiting at the dock.
   const glByItem = new Map<number, number>();
   for (const l of lines.filter((l) => l.role === "inventoryOnHand")) {
     if (l.itemId == null) problems.push("An inventory on-hand line has no item");
@@ -64,11 +65,22 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   const balances = await db.stockBalance.findMany();
   const custody = await db.systemStockBalance.findMany({ where: { kind: "CUSTODIAL" } });
   const transferTransit = await db.systemStockBalance.groupBy({ by: ["itemId"], where: { kind: "TRANSFER_IN_TRANSIT" }, _sum: { qty: true } });
-  const itemIds = new Set([...glByItem.keys(), ...pools.map((p) => p.itemId)]);
+  const inboundReturns = await db.$queryRaw<{
+    itemId: number; warehouseId: number; qty: number; qtyFromCustody: number; qtyReceived: number; costCents: number;
+  }[]>`
+    SELECT invoice."itemId", doc."warehouseId", line."qty", line."qtyFromCustody", line."qtyReceived", line."costCents"
+    FROM "SalesReturnLine" line
+    JOIN "SalesReturn" doc ON doc."id" = line."salesReturnId"
+    JOIN "CustomerInvoiceLine" invoice ON invoice."id" = line."invoiceLineId"
+    WHERE doc."status" = ${State.salesReturn.POSTED} AND line."qty" > line."qtyFromCustody" + line."qtyReceived"`;
+  const stockByItem = new Map(pools.map((pool) => [pool.itemId, pool.valueCents]));
+  for (const line of inboundReturns) addCents(stockByItem, line.itemId, salesReturnPending(line).valueCents);
+  const itemIds = new Set([...glByItem.keys(), ...stockByItem.keys()]);
   for (const itemId of itemIds) {
     const gl = glByItem.get(itemId) ?? 0;
     const pool = pools.find((p) => p.itemId === itemId);
-    if (gl !== (pool?.valueCents ?? 0)) problems.push(`Item ${itemId}: inventory on hand is ${gl} but its stock is valued at ${pool?.valueCents ?? 0}`);
+    const stockCents = stockByItem.get(itemId) ?? 0;
+    if (gl !== stockCents) problems.push(`Item ${itemId}: inventory on hand is ${gl} but its stock is valued at ${stockCents}`);
     const onHand = balances.filter((b) => b.itemId === itemId).reduce((s, b) => s + b.onHand, 0);
     const awaitingInvoice = custody.filter((balance) => balance.itemId === itemId).reduce((sum, balance) => sum + balance.uncostedQty, 0);
     const inTransfer = transferTransit.find((balance) => balance.itemId === itemId)?._sum.qty ?? 0;
@@ -120,7 +132,7 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
   // Vendor-held value is included in inbound. Customer custodial units are
   // quantity-only, with pre-invoice cost still in the pool.
   const stockByRole: Record<InventoryRole, Map<number, number>> = {
-    inventoryOnHand: new Map(pools.map((pool) => [pool.itemId, pool.valueCents])),
+    inventoryOnHand: new Map(stockByItem),
     inventoryInbound: new Map(poLines.map((line) => [line.id, line.inboundCents])),
     inventoryOutbound: new Map(soLines.map((line) => [line.id, outboundOf(line)])),
   };
@@ -194,6 +206,33 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
     }
   }
 
+  const returnBins = await db.systemStockBalance.findMany({ where: { kind: { in: ["RETURN_INBOUND", "RETURN_OUTBOUND"] } } });
+  const outboundReturns = await db.$queryRaw<{ itemId: number; warehouseId: number; qty: number }[]>`
+    SELECT line."itemId", po."warehouseId", SUM(line."qty" - line."qtyIssued")::float8 AS qty
+    FROM "VendorCreditLine" line
+    JOIN "VendorCredit" doc ON doc."id" = line."creditId"
+    JOIN "PurchaseOrderLine" po_line ON po_line."id" = line."poLineId"
+    JOIN "PurchaseOrder" po ON po."id" = po_line."poId"
+    WHERE doc."kind" = 'RETURN' AND line."received" AND line."qty" > line."qtyIssued"
+    GROUP BY line."itemId", po."warehouseId"`;
+  const expectedReturns = {
+    RETURN_INBOUND: inboundReturns.map((line) => ({ ...line, qty: salesReturnPending(line).qty })),
+    RETURN_OUTBOUND: outboundReturns,
+  };
+  for (const [kind, expectedLines] of Object.entries(expectedReturns)) {
+    const expected = new Map<string, number>();
+    for (const { itemId, warehouseId, qty } of expectedLines) {
+      const key = custodyKey(itemId, warehouseId);
+      expected.set(key, (expected.get(key) ?? 0) + qty);
+    }
+    const actual = new Map(returnBins.filter((bin) => bin.kind === kind).map((bin) => [custodyKey(bin.itemId, bin.warehouseId), bin.qty]));
+    for (const key of new Set([...expected.keys(), ...actual.keys()])) {
+      const pending = expected.get(key) ?? 0;
+      const qty = actual.get(key) ?? 0;
+      if (pending !== qty) problems.push(`Item/warehouse ${key}: ${kind} is ${qty} but ${pending} units are pending on returns`);
+    }
+  }
+
   // 5. Accounts Payable equals open bills, vendor by vendor.
   const glByVendor = new Map<number, number>();
   for (const l of lines.filter((l) => l.role === "payable")) {
@@ -217,7 +256,7 @@ async function checkSnapshot(db: Tx): Promise<BooksReport> {
       debitsCents,
       creditsCents,
       onHandGlCents: sum(glByItem),
-      onHandPoolCents: pools.reduce((s, p) => s + p.valueCents, 0),
+      onHandPoolCents: sum(stockByItem),
       inboundGlCents: sum(glByPoLine),
       inboundOpenCents: poLines.reduce((s, l) => s + l.inboundCents, 0),
       outboundGlCents: sum(glBySoLine),

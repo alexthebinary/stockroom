@@ -117,6 +117,16 @@ stateDiagram-v2
 
 Receiving against an order that is not OPEN is refused with `{number} is {lifecycle}; receive against an open order`.
 
+## Returns and warehouse documents
+
+A sales return moves from DRAFT to POSTED when it credits the customer and restores inventory value in the ledger. Units in customer custody go straight back to On Hand. Shipped units wait in the return warehouse's RETURN_INBOUND bin with their original cost.
+
+`POST /api/sales-returns/:id/receive` creates a Warehouse Receipt for all or part of the waiting quantity. It puts away the units, moves their cost into the average-cost pool, and registers serials for tracked items. Each line's `qtyReceived` tracks its shipped units put away. A posted return can move to VOID while no Warehouse Receipt has put away any of its units. Voiding reverses the return entry and clears its inbound units or restores them to customer custody as applicable.
+
+A received-goods vendor return posts the credit and removes the units from owned inventory. They wait in RETURN_OUTBOUND at zero value until `POST /api/vendor-credits/:id/issue` creates a Warehouse Issue. Each line's `qtyIssued` tracks the units shipped back. A credit for units that never arrived reduces the quantity expected on the purchase order at posting.
+
+Return Warehouse Receipts and Warehouse Issues write stock movements without journal entries. The books check reconciles both bins against pending return quantities and includes RETURN_INBOUND cost in the inventory asset.
+
 ## Serial unit
 
 States: HELD (initial, and the state written when units are received before a bill), IN_STOCK, RETURNED, IN_TRANSIT. RETURNED is final. A receipt can also insert IN_STOCK directly when the units are already billed. That is a create, not a move from HELD.

@@ -2,7 +2,7 @@ import { DomainError, State } from "@pi/domain";
 import { transition } from "../transition";
 import { postEntry } from "../ledger";
 import { nextNumber } from "../numbering";
-import { changeSystemStock, issueUnits, revaluePool, type StockCtx } from "../stock";
+import { changeSystemStock, issueUnits, moveReturnBin, revaluePool, type StockCtx } from "../stock";
 import { applyLineAdjustment, billLineStock } from "./adjust";
 import { refreshPoStatus } from "./po";
 import { lockBill } from "./locks";
@@ -23,7 +23,8 @@ export type CreditLineInput = {
  * A vendor credit against one posted inventory bill (GAAP guide §II.1 #3, #4,
  * #6, #7, #8). Every line names its item.
  *
- * RETURN of received units: they leave at AVERAGE cost (WH-OUT); AP is debited
+ * RETURN of received units: they leave owned stock at AVERAGE cost and wait
+ * in RETURN_OUTBOUND until a warehouse issue. AP is debited
  * by what the vendor credits. The remaining pool absorbs the difference so
  * the entry is Dr AP / Cr Inventory for the credit amount. Only a difference
  * the pool cannot absorb goes to return variance (Vendor Return Variance, 6950, by default).
@@ -109,6 +110,10 @@ export async function postVendorCredit(
       // revaluePool returns the signed value change it could not apply.
       // Negate it back to the credit-side sign used by the return entry.
       varianceCents = -(await revaluePool(tx, item.id, -(amount - costCents)));
+      await moveReturnBin(ctx, {
+        itemId: item.id, warehouseId, qty: req.qty, valueCents: 0, docNumber: number,
+        counter: { type: "VENDOR_CREDIT", id: credit.id }, bucket: "RETURN_OUTBOUND", register: "WH_OUT",
+      });
       entryLines.push({ role: "inventoryOnHand" as const, amountCents: amount - varianceCents, itemId: item.id, poLineId: poLine.id });
       await tx.purchaseOrderLine.update({
         where: { id: poLine.id },
