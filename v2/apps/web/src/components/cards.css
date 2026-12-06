@@ -384,8 +384,16 @@ a.pi-kpi:hover { border-color: color-mix(in srgb, var(--ink) 40%, var(--surface-
 .pi-folder-head > #shell-page-actions { flex: none; margin-left: auto; max-width: 100%; }
 .pi-folder-head > #shell-page-actions .mantine-Group-root { flex-wrap: nowrap; }
 .pi-folder-head > .pi-folder-tabs { flex: 0 1 auto; max-width: 100%; }
+/* Feedback's two actions are wider than the gap beside the full strip. Keep them on the tab row and let the strip scroll. */
+.pi-folder-head[data-page="feedback"] { flex-wrap: nowrap; }
+.pi-folder-head[data-page="feedback"] > .pi-folder-tabs { min-width: 0; }
 .shell-tools { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: 1 1 0; min-width: 0; }
 .shell-avatar-here { box-shadow: 0 0 0 2px var(--ink); }
+/* Wide screens: Feedback is a folder tab, so the avatar drops the permanent ink ring. Keyboard focus uses the signal ring. */
+@media (min-width: 1100px) {
+  .shell-avatar-here[data-current="feedback"] { box-shadow: none; }
+}
+.shell-profile:focus-visible { outline: none; box-shadow: var(--shadow-focus-signal); }
 .pi-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); min-width: 0; }
 .pi-title-row:not(:has(.page-header)):not(:has(#shell-page-actions:not(:empty))) { display: none; }
 #shell-title-slot { min-width: 0; flex: 1 1 auto; }
