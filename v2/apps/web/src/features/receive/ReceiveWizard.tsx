@@ -7,6 +7,7 @@ import {
   Loader,
   Modal,
   Progress,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
@@ -16,8 +17,8 @@ import {
 } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveQuery } from "dexie-react-hooks";
-import { IconAlertTriangle, IconArrowRight, IconBarcode, IconCheck, IconCloudOff, IconFileText, IconMinus, IconPlus, IconQuestionMark } from "@tabler/icons-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { IconAlertTriangle, IconArrowRight, IconBarcode, IconCheck, IconCloudOff, IconFileText, IconMinus, IconPlus } from "@tabler/icons-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card } from "../../components/Card";
 import { type PrinterStage, ReceiptPrinter } from "../../components/kitchen/ReceiptPrinter";
@@ -30,11 +31,14 @@ import type { Setup } from "../../lib/types";
 import { PageHeader, plural, Problem, toastErr } from "../../components/ui";
 import { ApiError, get, patch, post } from "../../lib/api";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
+import { defaultReceiptType, offerablePurchaseOrders, RECEIPT_TYPE_LABEL, type ReceiptType } from "../../lib/bins";
 import { type ScanFeedback, Scanner } from "../scan/Scanner";
 import { enqueue, eventsFor, flush, forget, receiptLines, recalled, remember, type QueuedEvent } from "./outbox";
-import { CustomerReturnsWaiting } from "./ReturnWaiting";
+import { CustomerReturnsWaiting, usePendingReturns } from "./ReturnWaiting";
 
-type Expected = { id: number; number: string; warehouseId: number | null; billingStatus: string; vendor: Vendor | null; lines: { id: number; itemId: number; item: Item; outstanding: number }[] }[];
+type ExpectedLine = { id: number; itemId: number; item: Item; outstanding: number; qtyBilled?: number; qtyReceived?: number; qtyOrdered?: number; billedNotReceived?: number };
+type ExpectedOrder = { id: number; number: string; warehouseId: number | null; billingStatus?: string; vendor: Vendor | null; lines: ExpectedLine[] };
+type Expected = ExpectedOrder[];
 type Session = { id: number; clientId: string; warehouseId: number; vendorId: number | null; poId: number | null; status: string };
 type Result = { poIds: number[]; receiptIds: number[]; receiptNumbers: string[]; draftBillIds: number[]; landedUnits: number; heldUnits: number; unknown: { code: string | null; name: string | null; qty: number }[] };
 type SlipRead = {
@@ -71,8 +75,19 @@ export function ReceiveWizard() {
   const [sessionId, setSessionId] = useState<number | null>(resume?.sessionId ?? null);
   const [warehouseId, setWarehouseId] = useState<number | null>(lastWarehouse());
   const [result, setResult] = useState<{ result: Result; lines: Line[] } | null>(null);
+  const [pickedType, setPickedType] = useState<ReceiptType | null>(null);
   const session = useQuery({ queryKey: ["session", sessionId], queryFn: () => get<Session>(`/scan-sessions/${sessionId}`), enabled: sessionId != null });
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
+  const expectedAll = useQuery({
+    queryKey: ["expected", "offerable", warehouseId ?? "all"],
+    queryFn: () => get<Expected>(warehouseId ? `/receiving/expected?warehouseId=${warehouseId}` : "/receiving/expected"),
+    enabled: step < 2,
+  });
+  const pendingReturns = usePendingReturns(step < 2);
+  const typesReady = expectedAll.isFetched && pendingReturns.isFetched;
+  const poPending = offerablePurchaseOrders(expectedAll.data ?? []).length > 0;
+  const returnPending = (pendingReturns.data?.customerReturns.length ?? 0) > 0;
+  const receiptType = pickedType ?? (typesReady ? defaultReceiptType(poPending, returnPending) : "PO_RECEIPT");
 
   useEffect(() => {
     if (sessionId) remember({ sessionId, step });
@@ -123,8 +138,18 @@ export function ReceiveWizard() {
       <Stack gap="md" style={{ maxWidth: 720, marginInline: "auto" }}>
         {warehouses.error ? <Problem error={warehouses.error} retry={() => warehouses.refetch()} /> : null}
         <Progress aria-label={`Step ${Math.min(step + 1, 5)} of 5`} value={(Math.min(step + 1, 5) / 5) * 100} color="lime.4" size="md" />
-        {step < 2 ? <CustomerReturnsWaiting /> : null}
-        {step === 0 && warehouses.data && onlyWarehouse == null && (
+        {step < 2 ? (
+          <SegmentedControl
+            fullWidth
+            aria-label="Receipt type"
+            value={receiptType}
+            onChange={(value) => setPickedType(value as ReceiptType)}
+            data={(Object.keys(RECEIPT_TYPE_LABEL) as ReceiptType[]).map((value) => ({ value, label: RECEIPT_TYPE_LABEL[value] }))}
+            style={{ minHeight: 48 }}
+          />
+        ) : null}
+        {step < 2 && receiptType === "CUSTOMER_RETURN_RECEIPT" ? <CustomerReturnsWaiting showEmpty /> : null}
+        {step === 0 && receiptType === "PO_RECEIPT" && warehouses.data && onlyWarehouse == null && (
           <WhereStep
             warehouses={warehouses.data ?? []}
             value={warehouseId}
@@ -139,7 +164,7 @@ export function ReceiveWizard() {
             }}
           />
         )}
-        {step === 1 && warehouseId && <WhoStep warehouseId={warehouseId} wantedPo={wantedPo} onStart={start} onBack={onlyWarehouse == null ? () => setStep(0) : undefined} />}
+        {step === 1 && receiptType === "PO_RECEIPT" && warehouseId && <WhoStep warehouseId={warehouseId} wantedPo={wantedPo} onStart={start} onBack={onlyWarehouse == null ? () => setStep(0) : undefined} />}
         {step >= 2 && step <= 3 && session.data && (
           <ScanAndCheck
             session={session.data}
@@ -166,7 +191,7 @@ export function ReceiveWizard() {
 function WhereStep({ warehouses, value, onPick }: { warehouses: Warehouse[]; value: number | null; onPick: (id: number) => void }) {
   const phone = usePhone();
   const expected = useQuery({ queryKey: ["expected", "all"], queryFn: () => get<Expected>("/receiving/expected") });
-  const ordersAt = (id: number) => expected.data?.filter((po) => po.warehouseId === id).length;
+  const ordersAt = (id: number) => (expected.data ? offerablePurchaseOrders(expected.data.filter((po) => po.warehouseId === id)).length : undefined);
   const metaText = (w: Warehouse) => {
     const count = ordersAt(w.id);
     return `${w.code}${count != null ? ` · ${count ? `${plural(count, "order")} expected` : "no orders expected"}` : ""}`;
@@ -229,21 +254,18 @@ function WhereStep({ warehouses, value, onPick }: { warehouses: Warehouse[]; val
 
 function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: number; wantedPo: number | null; onStart: (who: { vendorId?: number | null; poId?: number | null }) => void; onBack?: () => void }) {
   const expected = useQuery({ queryKey: ["expected", warehouseId], queryFn: () => get<Expected>(`/receiving/expected?warehouseId=${warehouseId}`) });
-  const vendors = useQuery({ queryKey: ["vendors", "SUPPLIER"], queryFn: () => get<Vendor[]>("/vendors?kind=SUPPLIER") });
   const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<{ available: boolean }>("/ai/status") });
-  const [vendorId, setVendorId] = useState<string | null>(null);
-  const startReasonId = useId();
-  const orders = [...(expected.data ?? [])].sort((a, b) => Number(b.id === wantedPo) - Number(a.id === wantedPo));
-  const missingWanted = wantedPo != null && expected.data != null && !expected.data.some((po) => po.id === wantedPo);
+  const orders = offerablePurchaseOrders(expected.data ?? []).sort((a, b) => Number(b.id === wantedPo) - Number(a.id === wantedPo));
+  const missingWanted = wantedPo != null && expected.data != null && !orders.some((po) => po.id === wantedPo);
   return (
     <Stack gap="md">
       {expected.error ? <Problem error={expected.error} retry={() => expected.refetch()} /> : null}
       {missingWanted ? (
         <AlertBanner tone="warn" action={onBack ? <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={onBack}>Change warehouse</Button> : null}>
-          That order isn't expected at this warehouse. It may be fully received already, or going to another warehouse.
+          That order has no units billed and waiting to be received at this warehouse. Post the vendor bill first, or it may already be fully received.
         </AlertBanner>
       ) : null}
-      <Card title="Who is it from?" subtitle="Expected at this warehouse">
+      <Card title="Who is it from?" subtitle="Posted bills with units still to receive">
         {orders.length > 0 ? (
           <Ruled label="Expected orders">
             {orders.map((po) => (
@@ -270,38 +292,11 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
           </Ruled>
         ) : expected.data ? (
           <AlertBanner tone="warn" action={null}>
-            No open orders expected here. Pick the supplier below, or tap "Not sure", and accounting will match it to the paperwork.
+            No purchase orders have units billed and waiting to be received here. Post the vendor bill first.
           </AlertBanner>
         ) : (
           <Loader size="sm" />
         )}
-      </Card>
-      <Card title="Other supplier" subtitle="For an unscheduled delivery or a different order">
-        <Stack gap="sm">
-          <Select
-            label="Or pick the supplier"
-            data={(vendors.data ?? []).map((v) => ({ value: String(v.id), label: v.name }))}
-            value={vendorId}
-            onChange={setVendorId}
-            searchable
-            size="md"
-            styles={{ input: { minHeight: 48 } }}
-          />
-          <Button
-            size="lg"
-            style={{ minHeight: 48 }}
-            disabled={!vendorId}
-            aria-describedby={!vendorId ? startReasonId : undefined}
-            onClick={() => onStart({ vendorId: Number(vendorId) })}
-          >
-            Start scanning
-          </Button>
-          {!vendorId ? (
-            <Text id={startReasonId} size="sm" c="dimmed">
-              Pick a supplier above first to start scanning.
-            </Text>
-          ) : null}
-        </Stack>
       </Card>
       {ai.data?.available ? (
         <Group gap="xs" wrap="nowrap">
@@ -311,16 +306,13 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
           </Text>
         </Group>
       ) : null}
-      <Group justify={onBack ? "space-between" : "flex-end"}>
-        {onBack ? (
+      {onBack ? (
+        <Group>
           <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={onBack}>
             Back
           </Button>
-        ) : null}
-        <Button variant="default" size="md" style={{ minHeight: 48 }} leftSection={<IconQuestionMark size={18} aria-hidden="true" />} onClick={() => onStart({})}>
-          Not sure
-        </Button>
-      </Group>
+        </Group>
+      ) : null}
     </Stack>
   );
 }
@@ -339,6 +331,7 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
   const [slip, setSlip] = useState<SlipRead | null>(null);
   const [reading, setReading] = useState(false);
   const [naming, setNaming] = useState<Line | null>(null);
+  const [refuse, setRefuse] = useState<string | null>(null);
 
   // Keep trying to send: on every scan, on reconnect, and every 10 seconds.
   useEffect(() => {
@@ -452,7 +445,8 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
       await forget(session.id);
       onDone(result, counted);
     } catch (error) {
-      toastErr(error);
+      if (error instanceof ApiError && error.status === 409) setRefuse(error.message);
+      else toastErr(error);
       setFinishing(false);
     }
   };
@@ -546,8 +540,9 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
               {unknown.length} unknown item(s) will be set aside for accounting to match. They don't stop you finishing.
             </AlertBanner>
           ) : null}
+          {refuse ? <AlertBanner tone="error" action={null}>{refuse}</AlertBanner> : null}
           <Group justify="space-between" mt="xs">
-            <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={() => onStep(2)}>
+            <Button variant="subtle" size="md" style={{ minHeight: 48 }} onClick={() => { setRefuse(null); onStep(2); }}>
               Back to scanning
             </Button>
             <TactileButton tone="signal" disabled={finishing || missingSerials.length > 0} onClick={finish}>

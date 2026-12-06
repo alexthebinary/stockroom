@@ -107,14 +107,21 @@ function CustomerReturnCard({ doc }: { doc: PendingCustomerReturn }) {
   );
 }
 
-/** Posted customer returns whose shipped units still need a warehouse receipt. Hidden when none are waiting. */
-export function CustomerReturnsWaiting() {
+/** Posted customer returns whose shipped units still need a warehouse receipt. Hidden when none are waiting, unless the receipt type is selected. */
+export function CustomerReturnsWaiting({ showEmpty = false }: { showEmpty?: boolean }) {
   const pending = usePendingReturns();
   const rows = pending.data?.customerReturns ?? [];
   if (pending.error) {
     return <AlertBanner tone="error" action={null}>Customer returns waiting could not be loaded. {pending.error instanceof Error ? pending.error.message : String(pending.error)}</AlertBanner>;
   }
-  if (!rows.length) return null;
+  if (!rows.length) {
+    if (!showEmpty) return null;
+    return (
+      <Card title="Customer Return Receipt" subtitle="No customer returns are waiting for a receipt.">
+        <Text size="sm">Post a return of units the customer already received. They wait here until this receipt puts them on hand.</Text>
+      </Card>
+    );
+  }
   return (
     <div>
       <Card title="Customer returns waiting" subtitle="Shipped units coming back. Receiving writes a warehouse receipt and posts no journal entry.">
@@ -178,15 +185,22 @@ function VendorReturnCard({ doc }: { doc: PendingVendorReturn }) {
   );
 }
 
-/** Posted vendor returns of received goods that still need a warehouse issue. Hidden when none are waiting. */
-export function VendorReturnsWaiting({ enabled = true }: { enabled?: boolean }) {
+/** Posted vendor returns of received goods that still need a warehouse issue. Hidden when none are waiting, unless the issue type is selected. */
+export function VendorReturnsWaiting({ enabled = true, showEmpty = false }: { enabled?: boolean; showEmpty?: boolean }) {
   const pending = usePendingReturns(enabled);
   const rows = pending.data?.vendorReturns ?? [];
   if (!enabled) return null;
   if (pending.error) {
     return <AlertBanner tone="error" action={null}>Vendor returns waiting could not be loaded. {pending.error instanceof Error ? pending.error.message : String(pending.error)}</AlertBanner>;
   }
-  if (!rows.length) return null;
+  if (!rows.length) {
+    if (!showEmpty) return null;
+    return (
+      <Card title="Vendor Return Issue" subtitle="No vendor returns are waiting to ship.">
+        <Text size="sm">Post a vendor credit for units already received. They wait here until this issue ships them back.</Text>
+      </Card>
+    );
+  }
   return (
     <div>
       <Card title="Vendor returns waiting" subtitle="Received goods going back to the vendor. Shipping writes a warehouse issue and posts no journal entry.">

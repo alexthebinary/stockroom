@@ -1,4 +1,4 @@
-import { ActionIcon, Autocomplete, Button, Group, Input, Menu, Modal, NumberInput, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Anchor, Autocomplete, Button, Group, Input, Menu, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import type { CSSProperties } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconClipboard, IconDownload, IconTrash, IconUpload } from "@tabler/icons-react";
@@ -12,13 +12,16 @@ import { PullToRefresh } from "../../components/PhoneList";
 import { PageTabPanel, PageTabs } from "../../components/PageTabs";
 import { StatusPill } from "../../components/StatusPill";
 import { Loading, PageHeader, Problem, plural, toastErr, toastOk, usd } from "../../components/ui";
+import { BinGroups, SourceLink } from "../../components/BinGroups";
 import { DataTable } from "../../components/DataTable";
 import { ListToolbar } from "../../components/ListToolbar";
 import { usePhone } from "../../lib/phone";
 import { get, patch, post, put } from "../../lib/api";
+import { binsListed, defaultIssueType, documentSource, documentType, documentTypeLabel, ISSUE_TYPE_LABEL, sourceHref, type IssueType } from "../../lib/bins";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
-import { VendorReturnsWaiting } from "../receive/ReturnWaiting";
+import { usePendingReturns, VendorReturnsWaiting } from "../receive/ReturnWaiting";
+import { IssueDetail } from "../stock/Documents";
 import { TransferList, TransferWarehouseNotice } from "../stock/Transfers";
 import { BulkEdit } from "./BulkEdit";
 import { CatalogImport, downloadCatalog } from "./CatalogImport";
@@ -40,8 +43,20 @@ function SaveAlert({ title, detail }: { title: string; detail: string }) {
 }
 
 type Valuation = { rows: { itemId: number; onHand: number; held: number; transferInTransit?: number; valueCents: number; averageCents: number }[] };
-type ReceiptRow = { id: number; number: string; state: string; receivedAt: string; receivedBy: string; po: { number: string }; lines: { qty: number }[] };
-type ShipmentRow = { number: string; date: string; actor: string; units: number; valueCents: number; order: { id: number; number: string } | null; customer: { id: number; name: string } | null; vendor?: { id: number; name: string } | null };
+type ReceiptRow = {
+  id?: number; number: string; state?: string; receivedAt?: string; date?: string; receivedBy?: string; actor?: string;
+  po?: { id: number; number: string } | null; lines?: { qty: number }[]; units?: number;
+  type?: string; source?: { kind: "PO" | "SALES_RETURN" | "SO" | "VENDOR_CREDIT"; id: number; number: string; billId?: number } | null;
+  return?: { id: number; number: string } | null;
+};
+type ShipmentRow = {
+  number: string; date: string; actor: string; units: number; valueCents: number;
+  order: { id: number; number: string } | null; customer: { id: number; name: string } | null; vendor?: { id: number; name: string } | null;
+  type?: string; source?: ReceiptRow["source"]; credit?: { id: number; number: string; billId?: number } | null;
+};
+const receiptUnits = (row: ReceiptRow) => row.lines?.reduce((sum, line) => sum + line.qty, 0) ?? row.units ?? 0;
+const receiptWhen = (row: ReceiptRow) => row.receivedAt ?? row.date ?? "";
+const receiptBy = (row: ReceiptRow) => row.receivedBy ?? row.actor ?? "—";
 const shipmentParty = (row: ShipmentRow) => row.customer?.name ?? row.vendor?.name ?? null;
 type OtherTx = { number: string; type: string; date: string; qty: number; lines: number; actor: string };
 type Facets = { brands: string[]; categories: string[] };
@@ -91,6 +106,7 @@ export function Items() {
   const [bundleForm, setBundleForm] = useState<Item | "new" | null>(null);
   const [bundleSeed, setBundleSeed] = useState<Row[] | null>(null);
   const [shipping, setShipping] = useState<Item | null>(null);
+  const [pickedIssue, setPickedIssue] = useState<IssueType | null>(null);
   const [debounced] = useDebouncedValue(search, 250);
   const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors"), enabled: phone && tab === "inventory" });
   const facets = useQuery({ queryKey: ["item-facets"], queryFn: () => get<Facets>("/items/facets") });
@@ -129,7 +145,25 @@ export function Items() {
   const totalItems = catalogCount != null && catalogCount < 200 ? catalogCount : undefined;
   const valuation = useQuery({ queryKey: ["valuation"], queryFn: () => get<Valuation>("/reports/valuation") });
   const receipts = useQuery({ queryKey: ["receipts"], queryFn: () => get<ReceiptRow[]>("/receipts") });
+  const returnReceipts = useQuery({ queryKey: ["return-receipts"], queryFn: () => get<ReceiptRow[]>("/returns/receipts"), enabled: tab === "receipts" });
   const shipments = useQuery({ queryKey: ["sales-shipments"], queryFn: () => get<ShipmentRow[]>("/sales-shipments") });
+  const pendingReturns = usePendingReturns(tab === "shipments");
+  const openSales = useQuery({
+    queryKey: ["sales-orders", "ship-pending"],
+    queryFn: () => get<{ invoicingStatus: string; shippingStatus: string }[]>("/sales-orders?lifecycle=OPEN"),
+    enabled: tab === "shipments",
+  });
+  const salesPending = (openSales.data ?? []).some((order) => order.invoicingStatus !== "NOT_INVOICED" && order.shippingStatus !== "SHIPPED");
+  const vendorPending = (pendingReturns.data?.vendorReturns.length ?? 0) > 0;
+  const issueReady = tab === "shipments" && pendingReturns.isFetched && openSales.isFetched;
+  const issueType = pickedIssue ?? (issueReady ? defaultIssueType(salesPending, vendorPending) : "SALES_SHIPMENT");
+  const receiptList = (() => {
+    const primary = receipts.data ?? [];
+    const seen = new Set(primary.map((row) => row.number));
+    return [...primary, ...(returnReceipts.data ?? []).filter((row) => !seen.has(row.number))];
+  })();
+  const shipmentList = (shipments.data ?? []).filter((row) => documentType(row, "SALES_SHIPMENT") === issueType);
+  const openIssue = searchParams.get("issue");
   const otherTx = useQuery({ queryKey: ["other-transactions"], queryFn: () => get<OtherTx[]>("/other-transactions") });
   const refreshItems = async () => {
     await Promise.all([
@@ -278,6 +312,7 @@ export function Items() {
             const stock = figuresFor(i);
             return !i.isBundle && stock.held ? <span className="warn" title="Counted at the dock, awaiting a bill">{stock.held}</span> : "—";
           } },
+          { key: "bins", label: "Bins", minWidth: 260, render: (i) => <BinGroups row={i.isBundle ? null : stockRows.find((row) => row.itemId === i.id)} /> },
           { key: "price", label: "Price", width: 80, align: "right", render: (i) => (i.priceCents != null ? `$${(i.priceCents / 100).toFixed(2)}` : "—") },
           { key: "act", label: "Actions", width: 76, action: true, srOnly: true, align: "right", render: (i) => (i.isBundle ? <Button size="compact-sm" variant="light" onClick={() => setShipping(i)} aria-label={`Ship ${i.name}`}>Ship</Button> : null) },
         ]}
@@ -316,6 +351,7 @@ export function Items() {
                 <span className="fig-unit">{i.isBundle ? "available" : "on hand"}{i.priceCents != null ? ` · $${(i.priceCents / 100).toFixed(2)}` : ""}</span>
                 {!i.isBundle && stock.held ? <span className="fig-unit fig-warn">{stock.held} awaiting bill</span> : null}
                 {!i.isBundle && stock.transferInTransit ? <span className="fig-unit">{stock.transferInTransit} in transfer</span> : null}
+                {!i.isBundle && binsListed(stockRows.find((row) => row.itemId === i.id)) ? <BinGroups row={stockRows.find((row) => row.itemId === i.id)} /> : null}
                 {i.isBundle ? <Button className="row-action" size="sm" variant="light" onClick={(e) => { e.stopPropagation(); setShipping(i); }} aria-label={`Ship ${i.name}`}>Ship</Button> : null}
                 {!phone ? <Button className="row-action" size="sm" variant="subtle" component={Link} to={`/labels?items=${i.id}`} aria-label={`Print label for ${i.name}`}>Print label</Button> : null}
               </>
@@ -333,25 +369,31 @@ export function Items() {
           phoneInset
           prefetch={(r) => void queryClient.prefetchQuery({ queryKey: ["receipt", String(r.id)], queryFn: () => get(`/receipts/${r.id}`), staleTime: 30_000 })}
           label="Warehouse receipts"
-          rows={receipts.data ?? []}
-          rowKey={(r) => r.id}
-          to={(r) => `/receipts/${r.id}`}
-          selectable={{ filename: "receipts-selected.csv", csv: (r) => ({ Receipt: r.number, Order: r.po.number, Received: new Date(r.receivedAt).toLocaleDateString(), By: r.receivedBy, Status: r.state, Units: r.lines.reduce((n, l) => n + l.qty, 0) }) }}
+          rows={receipts.data ? receiptList : []}
+          rowKey={(r) => r.id ?? r.number}
+          to={(r) => {
+            if (r.id != null) return `/receipts/${r.id}`;
+            const source = documentSource(r);
+            return source ? sourceHref(source) : "/items?tab=receipts";
+          }}
+          selectable={{ filename: "receipts-selected.csv", csv: (r) => ({ Receipt: r.number, Type: documentTypeLabel(r, "PO_RECEIPT"), Source: documentSource(r)?.number ?? r.po?.number ?? "", Received: receiptWhen(r) ? new Date(receiptWhen(r)).toLocaleDateString() : "", By: receiptBy(r), Status: r.state ?? "", Units: receiptUnits(r) }) }}
           empty={receipts.data ? "No warehouse receipts yet." : <Loading />}
           columns={[
             { key: "number", label: "Receipt", primary: true, strong: true, render: (r) => r.number },
-            { key: "po", label: "Order", width: 130, render: (r) => r.po.number },
-            { key: "date", label: "Received", width: 130, render: (r) => new Date(r.receivedAt).toLocaleDateString() },
-            { key: "by", label: "By", width: 140, render: (r) => r.receivedBy },
-            { key: "status", label: "Status", width: 150, render: (r) => <StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part posted" : undefined} /> },
-            { key: "units", label: "Units", width: 90, align: "right", strong: true, render: (r) => r.lines.reduce((n, l) => n + l.qty, 0) },
+            { key: "type", label: "Type", minWidth: 180, render: (r) => documentTypeLabel(r, "PO_RECEIPT") },
+            { key: "source", label: "Source", width: 140, action: true, render: (r) => <SourceLink source={documentSource(r)} /> },
+            { key: "date", label: "Received", width: 130, render: (r) => (receiptWhen(r) ? new Date(receiptWhen(r)).toLocaleDateString() : "—") },
+            { key: "by", label: "By", width: 140, render: (r) => receiptBy(r) },
+            { key: "status", label: "Status", width: 150, render: (r) => (r.state ? <StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part posted" : undefined} /> : "—") },
+            { key: "units", label: "Units", width: 90, align: "right", strong: true, render: (r) => receiptUnits(r) },
           ]}
           phone={(r) => {
-            const units = r.lines.reduce((n, l) => n + l.qty, 0);
+            const units = receiptUnits(r);
+            const source = documentSource(r);
             return {
               title: r.number,
-              meta: `${r.po.number} · ${new Date(r.receivedAt).toLocaleDateString()} · ${r.receivedBy}`,
-              aside: <><span className="fig">{units}</span><span className="fig-unit">{units === 1 ? "unit" : "units"}</span><StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part posted" : undefined} /></>,
+              meta: `${documentTypeLabel(r, "PO_RECEIPT")} · ${source?.number ?? "—"} · ${receiptWhen(r) ? new Date(receiptWhen(r)).toLocaleDateString() : "—"} · ${receiptBy(r)}`,
+              aside: <><span className="fig">{units}</span><span className="fig-unit">{units === 1 ? "unit" : "units"}</span>{r.state ? <StatusPill status={r.state} label={r.state === "PARTIAL" ? "Part posted" : undefined} /> : null}</>,
             };
           }}
         />
@@ -360,20 +402,34 @@ export function Items() {
       </PageTabPanel>
       <PageTabPanel value="shipments" className="tab-fade">
       <section aria-label="Warehouse Issues">
-        <VendorReturnsWaiting enabled={tab === "shipments"} />
+        <SegmentedControl
+          fullWidth
+          aria-label="Issue type"
+          value={issueType}
+          onChange={(value) => setPickedIssue(value as IssueType)}
+          data={(Object.keys(ISSUE_TYPE_LABEL) as IssueType[]).map((value) => ({ value, label: ISSUE_TYPE_LABEL[value] }))}
+          style={{ minHeight: 48 }}
+        />
+        {openIssue ? <IssueDetail number={openIssue} /> : null}
+        {issueType === "SALES_SHIPMENT" ? (
+          <Text size="sm">Ship invoiced units from the <Anchor component={Link} to="/sales/orders">sales order</Anchor>. This list is the warehouse issues already written.</Text>
+        ) : (
+          <VendorReturnsWaiting enabled={tab === "shipments"} showEmpty />
+        )}
         {shipments.error ? <Problem error={shipments.error} retry={() => shipments.refetch()} /> : (
         <DataTable
           variant="card"
           id="stock-shipments"
           label="Warehouse Issues"
-          rows={shipments.data ?? []}
+          rows={shipments.data ? shipmentList : []}
           rowKey={(s) => s.number}
-          to={(s) => `/sales/orders/${s.order?.id ?? ""}`}
-          selectable={{ filename: "shipments-selected.csv", csv: (s) => ({ Shipment: s.number, Order: s.order?.number ?? "", Customer: shipmentParty(s) ?? "", Shipped: new Date(s.date).toLocaleDateString(), By: s.actor, Units: s.units }) }}
+          to={(s) => `/items?tab=shipments&issue=${encodeURIComponent(s.number)}`}
+          selectable={{ filename: "shipments-selected.csv", csv: (s) => ({ Shipment: s.number, Type: documentTypeLabel(s, "SALES_SHIPMENT"), Source: documentSource(s)?.number ?? s.order?.number ?? "", Customer: shipmentParty(s) ?? "", Shipped: new Date(s.date).toLocaleDateString(), By: s.actor, Units: s.units }) }}
           empty={shipments.data ? "No warehouse issues yet." : <Loading />}
           columns={[
             { key: "number", label: "Shipment", primary: true, strong: true, render: (s) => s.number },
-            { key: "order", label: "Order", width: 130, render: (s) => s.order?.number ?? "—" },
+            { key: "type", label: "Type", minWidth: 170, render: (s) => documentTypeLabel(s, "SALES_SHIPMENT") },
+            { key: "source", label: "Source", width: 140, action: true, render: (s) => <SourceLink source={documentSource(s)} /> },
             { key: "customer", label: "Customer", width: 180, render: (s) => shipmentParty(s) ?? "—" },
             { key: "date", label: "Shipped", width: 130, render: (s) => new Date(s.date).toLocaleDateString() },
             { key: "by", label: "By", width: 140, render: (s) => s.actor },
@@ -382,7 +438,7 @@ export function Items() {
           phoneGroup={(s) => ({ key: s.customer?.id ?? (s.vendor ? `vendor-${s.vendor.id}` : "unassigned"), label: shipmentParty(s) ?? "No customer" })}
           phone={(s, grouped) => ({
             title: s.number,
-            meta: `${s.order?.number ?? "—"} · ${grouped ? "" : `${shipmentParty(s) ?? "No customer"} · `}${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
+            meta: `${documentTypeLabel(s, "SALES_SHIPMENT")} · ${documentSource(s)?.number ?? "—"} · ${grouped ? "" : `${shipmentParty(s) ?? "No customer"} · `}${new Date(s.date).toLocaleDateString()} · ${s.actor}`,
             aside: <><span className="fig">{s.units}</span><span className="fig-unit">{s.units === 1 ? "unit" : "units"}</span></>,
           })}
         />

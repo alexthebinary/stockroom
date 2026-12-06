@@ -312,35 +312,39 @@ test("Reports use CSS breakpoint containers on first paint and drop Filters card
   expect(container.querySelectorAll(".pi-card-icon[data-tone='ok']").length).toBe(4);
 });
 
-test("ReceiveWizard shows inline reason for disabled Start scanning and keeps >= 48px targets", async () => {
+test("ReceiveWizard offers billed purchase orders only and keeps >= 48px targets", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/warehouses") return Response.json([{ id: 1, code: "MAIN", name: "Main Warehouse" }]);
-      if (url.startsWith("/api/receiving/expected")) return Response.json([]);
-      if (url.startsWith("/api/vendors")) return Response.json([{ id: 5, name: "Summit Components", kind: "SUPPLIER" }]);
+      if (url.startsWith("/api/receiving/expected")) {
+        return Response.json([
+          { id: 21, number: "PO-00021", warehouseId: 1, billingStatus: "NOT_BILLED", vendor: { id: 5, name: "Summit Components" }, lines: [{ id: 100, itemId: 10, item: { id: 10, name: "Hidden Widget" }, outstanding: 4 }] },
+          { id: 22, number: "PO-00022", warehouseId: 1, billingStatus: "BILLED", vendor: { id: 6, name: "Billed Vendor" }, lines: [{ id: 101, itemId: 11, item: { id: 11, name: "Billed Widget" }, outstanding: 2 }] },
+        ]);
+      }
       if (url === "/api/ai/status") return Response.json({ available: false });
       return Response.json([]);
     }),
   );
 
   mount(<ReceiveWizard />);
-  const startButton = await screen.findByRole("button", { name: "Start scanning" });
-  expect(startButton.hasAttribute("disabled")).toBe(true);
-  expect(startButton.style.minHeight).toBe("48px");
+  const receiptType = await screen.findByRole("radiogroup", { name: "Receipt type" });
+  expect(receiptType.style.minHeight).toBe("48px");
+  expect(screen.getByRole("radio", { name: "Purchase Order Receipt" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Customer Return Receipt" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Not sure" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start scanning" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Or pick the supplier" })).toBeNull();
 
-  // Inline reason explains why Start scanning is disabled and is linked via aria-describedby
-  const describedBy = startButton.getAttribute("aria-describedby");
-  expect(describedBy).toBeTruthy();
-  expect(document.getElementById(describedBy!)?.textContent).toContain("Pick a supplier above first");
+  const order = await screen.findByRole("button", { name: /Billed Vendor/ });
+  expect(order.style.minHeight).toBe("64px");
+  expect(screen.getByText("PO-00022 · 2 × Billed Widget")).toBeTruthy();
+  expect(screen.queryByText("PO-00021")).toBeNull();
+  expect(screen.queryByText("Hidden Widget")).toBeNull();
 
-  // Not sure button also has >= 48px target height
-  expect(screen.getByRole("button", { name: "Not sure" }).style.minHeight).toBe("48px");
-
-  // Selecting a supplier enables Start scanning and removes the inline reason
-  fireEvent.click(screen.getByRole("combobox", { name: "Or pick the supplier" }));
-  fireEvent.click(await screen.findByRole("option", { name: "Summit Components" }));
-  expect(startButton.hasAttribute("disabled")).toBe(false);
-  expect(screen.queryByText(/Pick a supplier above first/)).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Customer Return Receipt" }));
+  expect(await screen.findByRole("region", { name: "Customer Return Receipt" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Customer returns waiting" })).toBeNull();
 });
