@@ -108,9 +108,9 @@ function CustomerReturnCard({ doc }: { doc: PendingCustomerReturn }) {
 }
 
 /** Posted customer returns whose shipped units still need a warehouse receipt. Hidden when none are waiting, unless the receipt type is selected. */
-export function CustomerReturnsWaiting({ showEmpty = false }: { showEmpty?: boolean }) {
+export function CustomerReturnsWaiting({ showEmpty = false, returnId }: { showEmpty?: boolean; returnId?: number }) {
   const pending = usePendingReturns();
-  const rows = pending.data?.customerReturns ?? [];
+  const rows = (pending.data?.customerReturns ?? []).filter((doc) => returnId == null || doc.returnId === returnId);
   if (pending.error) {
     return <AlertBanner tone="error" action={null}>Customer returns waiting could not be loaded. {pending.error instanceof Error ? pending.error.message : String(pending.error)}</AlertBanner>;
   }
@@ -124,7 +124,7 @@ export function CustomerReturnsWaiting({ showEmpty = false }: { showEmpty?: bool
   }
   return (
     <div>
-      <Card title="Customer returns waiting" subtitle="Shipped units coming back. Receiving writes a warehouse receipt and posts no journal entry.">
+      <Card title={returnId == null ? "Customer returns waiting" : "Receive into the warehouse"} subtitle="Shipped units coming back. Receiving writes a warehouse receipt (WH-IN) and posts no journal entry.">
         <Stack gap="lg">
           {rows.map((doc) => <CustomerReturnCard key={`${doc.returnId}:${doc.lines.map((line) => line.pending).join(",")}`} doc={doc} />)}
         </Stack>

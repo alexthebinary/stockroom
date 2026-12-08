@@ -17,10 +17,10 @@ import { DataTable } from "../../components/DataTable";
 import { ListToolbar } from "../../components/ListToolbar";
 import { usePhone } from "../../lib/phone";
 import { get, patch, post, put } from "../../lib/api";
-import { binsListed, defaultIssueType, documentSource, documentType, documentTypeLabel, ISSUE_TYPE_LABEL, sourceHref, type IssueType } from "../../lib/bins";
+import { binsListed, defaultIssueType, documentSource, documentType, documentTypeLabel, ISSUE_TYPE_LABEL, sourceHref, type IssueType, type ReceiptType } from "../../lib/bins";
 import type { Item, Vendor, Warehouse } from "../../lib/types";
 import { cmToIn, formatMeasurements, inToCm, kgToLb, lbToKg } from "../../lib/units";
-import { usePendingReturns, VendorReturnsWaiting } from "../receive/ReturnWaiting";
+import { CustomerReturnsWaiting, usePendingReturns, VendorReturnsWaiting } from "../receive/ReturnWaiting";
 import { IssueDetail } from "../stock/Documents";
 import { TransferList, TransferWarehouseNotice } from "../stock/Transfers";
 import { BulkEdit } from "./BulkEdit";
@@ -107,6 +107,7 @@ export function Items() {
   const [bundleSeed, setBundleSeed] = useState<Row[] | null>(null);
   const [shipping, setShipping] = useState<Item | null>(null);
   const [pickedIssue, setPickedIssue] = useState<IssueType | null>(null);
+  const [receiptType, setReceiptType] = useState<ReceiptType>(() => (searchParams.get("receipt") === "CUSTOMER_RETURN_RECEIPT" ? "CUSTOMER_RETURN_RECEIPT" : "PO_RECEIPT"));
   const [debounced] = useDebouncedValue(search, 250);
   const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors"), enabled: phone && tab === "inventory" });
   const facets = useQuery({ queryKey: ["item-facets"], queryFn: () => get<Facets>("/items/facets") });
@@ -160,7 +161,8 @@ export function Items() {
   const receiptList = (() => {
     const primary = receipts.data ?? [];
     const seen = new Set(primary.map((row) => row.number));
-    return [...primary, ...(returnReceipts.data ?? []).filter((row) => !seen.has(row.number))];
+    return [...primary, ...(returnReceipts.data ?? []).filter((row) => !seen.has(row.number))]
+      .filter((row) => documentType(row, "PO_RECEIPT") === receiptType);
   })();
   const shipmentList = (shipments.data ?? []).filter((row) => documentType(row, "SALES_SHIPMENT") === issueType);
   const openIssue = searchParams.get("issue");
@@ -362,6 +364,19 @@ export function Items() {
       )}
       <PageTabPanel value="receipts" className="tab-fade">
       <section aria-label="Warehouse receipts">
+        <SegmentedControl
+          fullWidth
+          aria-label="Receipt type"
+          value={receiptType}
+          onChange={(value) => setReceiptType(value as ReceiptType)}
+          data={[{ value: "PO_RECEIPT", label: "Purchase Receipts" }, { value: "CUSTOMER_RETURN_RECEIPT", label: "Sales Returns" }]}
+          style={{ minHeight: 48 }}
+        />
+        {receiptType === "PO_RECEIPT" ? (
+          <Text size="sm">Receive billed units from <Anchor component={Link} to="/receive">Receive</Anchor>. This list is the purchase receipts already written.</Text>
+        ) : (
+          <CustomerReturnsWaiting showEmpty />
+        )}
         {receipts.error ? <Problem error={receipts.error} retry={() => receipts.refetch()} /> : (
         <DataTable
           variant="card"
@@ -377,7 +392,7 @@ export function Items() {
             return source ? sourceHref(source) : "/items?tab=receipts";
           }}
           selectable={{ filename: "receipts-selected.csv", csv: (r) => ({ Receipt: r.number, Type: documentTypeLabel(r, "PO_RECEIPT"), Source: documentSource(r)?.number ?? r.po?.number ?? "", Received: receiptWhen(r) ? new Date(receiptWhen(r)).toLocaleDateString() : "", By: receiptBy(r), Status: r.state ?? "", Units: receiptUnits(r) }) }}
-          empty={receipts.data ? "No warehouse receipts yet." : <Loading />}
+          empty={receipts.data ? (receiptType === "PO_RECEIPT" ? "No purchase receipts yet." : "No sales return receipts yet.") : <Loading />}
           columns={[
             { key: "number", label: "Receipt", primary: true, strong: true, render: (r) => r.number },
             { key: "type", label: "Type", minWidth: 180, render: (r) => documentTypeLabel(r, "PO_RECEIPT") },

@@ -1000,6 +1000,8 @@ model SalesReturn {
   refundCharges       Boolean  @default(false)
   subtotalCents       Int
   shippingCents       Int      @default(0)
+  /// True when a person typed the shipping & handling credit instead of taking the prorated share.
+  shippingOverride    Boolean  @default(false)
   taxCents            Int      @default(0)
   totalCents          Int
   createdBy           String

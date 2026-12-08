@@ -11,7 +11,8 @@ import { useBlurErrors } from "../../components/form";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
 import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, plural, Problem, toastOk, usd } from "../../components/ui";
-import { get, post } from "../../lib/api";
+import { get, patch, post } from "../../lib/api";
+import { CustomerReturnsWaiting } from "../receive/ReturnWaiting";
 import type { Warehouse } from "../../lib/types";
 
 type ReturnItem = { sku: string; name: string; trackingMode: string };
@@ -28,6 +29,7 @@ type ReturnDetail = ReturnSummary & {
   reason: string;
   subtotalCents: number;
   shippingCents: number;
+  shippingOverride?: boolean;
   taxCents: number;
   lines: { id: number; item?: ReturnItem; qty: number; qtyFromCustody: number; qtyReceived?: number; serials: string[]; amountCents: number; costCents: number }[];
 };
@@ -273,6 +275,7 @@ export function SalesReturnDetail() {
         action={<StatusPill status={doc.status} />} />
       <Text size="sm" c="dimmed">{doc.invoice.customer.name} · {doc.warehouse.name}</Text>
       {waiting ? <Text size="sm">Waiting for warehouse receipt</Text> : null}
+      {waiting ? <CustomerReturnsWaiting returnId={doc.id} /> : null}
       <div className="pi-kpis">
         <KpiCard label="Total credit" value={usd(doc.totalCents)} />
       </div>
@@ -282,7 +285,9 @@ export function SalesReturnDetail() {
       <Card title="Credit">
         <Stack gap="sm">
           <Group justify="space-between"><Text size="sm">Subtotal</Text><Money cents={doc.subtotalCents} /></Group>
-          <Group justify="space-between"><Text size="sm">Shipping &amp; handling credit</Text><Money cents={doc.shippingCents} /></Group>
+          {doc.status === "DRAFT" ? <ShippingCredit doc={doc} /> : (
+            <Group justify="space-between"><Text size="sm">Shipping &amp; handling credit</Text><Money cents={doc.shippingCents} /></Group>
+          )}
           <Group justify="space-between"><Text size="sm">Sales tax credit</Text><Money cents={doc.taxCents} /></Group>
           {error ? <AlertBanner tone="error" action={null}>Return was not changed. {error}</AlertBanner> : null}
           {doc.status !== "VOID" ? (
@@ -335,5 +340,49 @@ export function SalesReturnDetail() {
       </Card>
     </Stack>
     </div>
+  );
+}
+
+/** Draft only: the prorated share is the default; a person may type another amount when the refund terms differ. */
+function ShippingCredit({ doc }: { doc: ReturnDetail }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState<number | string>(doc.shippingCents / 100);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const cents = typeof value === "number" ? Math.round(value * 100) : Number.NaN;
+  const changed = Number.isFinite(cents) && cents !== doc.shippingCents;
+  const save = async (shippingCents: number | null) => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const saved = await patch<ReturnDetail>(`/sales-returns/${doc.id}/shipping`, { shippingCents });
+      queryClient.setQueryData(["sales-return", String(doc.id)], saved);
+      setValue(saved.shippingCents / 100);
+      toastOk("Shipping credit saved");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Stack gap={4}>
+      <Group justify="space-between" align="flex-end" wrap="nowrap">
+        <NumberInput
+          label="Shipping & handling credit"
+          description={doc.shippingOverride ? "Typed amount. Sales tax credit follows it." : "Prorated share of the invoice's shipping. Type another amount if the refund differs."}
+          prefix="$" decimalScale={2} fixedDecimalScale min={0} allowNegative={false} hideControls
+          value={value} onChange={setValue} disabled={busy}
+          onKeyDown={(event) => { if (event.key === "Enter" && changed) void save(cents); }}
+          error={error}
+          style={{ flex: 1, maxWidth: 360 }}
+        />
+        <Group gap="xs">
+          <Button variant="light" disabled={!changed} loading={busy} onClick={() => void save(cents)}>Save</Button>
+          {doc.shippingOverride ? <Button variant="subtle" disabled={busy} onClick={() => void save(null)}>Use prorated</Button> : null}
+        </Group>
+      </Group>
+    </Stack>
   );
 }

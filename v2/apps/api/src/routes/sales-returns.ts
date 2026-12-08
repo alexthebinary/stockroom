@@ -23,7 +23,10 @@ const returnBody = z.object({
   returnDate: z.iso.date().default(() => dateOnly(new Date())),
   reason: z.string().trim().min(1).max(2000),
   lines: z.array(returnLine).min(1),
+  /** Shipping & handling credit typed by a person. Left out, the return takes its prorated share. */
+  shippingCents: z.number().int().min(0).max(100_000_000).optional(),
 });
+const shippingBody = z.object({ shippingCents: z.number().int().min(0).max(100_000_000).nullable() });
 const receiptBody = z.object({
   lines: z.array(z.object({
     lineId: z.number().int().positive(),
@@ -129,6 +132,7 @@ async function planReturn(
   tx: Tx,
   invoice: Awaited<ReturnType<typeof loadInvoice>>,
   requested: { invoiceLineId: number; qty: number; qtyFromCustody?: number; serials: string[] }[],
+  shippingOverride?: number | null,
 ) {
   if (new Set(requested.map((line) => line.invoiceLineId)).size !== requested.length) {
     throw new DomainError("Select each invoice line once.", 400);
@@ -175,10 +179,24 @@ async function planReturn(
   // out of the cumulative charge calculation.
   const credited = invoice.salesReturns.filter((doc) => doc.refundCharges);
   const eligibleSubtotal = credited.reduce((sum, doc) => sum + doc.subtotalCents, subtotalCents);
-  const shippingCents = prorate(invoice.shippingCents, eligibleSubtotal, invoice.subtotalCents) -
-    credited.reduce((sum, doc) => sum + doc.shippingCents, 0);
-  const taxCents = prorate(invoice.taxCents, eligibleSubtotal, invoice.subtotalCents) -
-    credited.reduce((sum, doc) => sum + doc.taxCents, 0);
+  const shippingLeft = Math.max(0, invoice.shippingCents - credited.reduce((sum, doc) => sum + doc.shippingCents, 0));
+  const taxLeft = Math.max(0, invoice.taxCents - credited.reduce((sum, doc) => sum + doc.taxCents, 0));
+  const clamp = (cents: number, max: number) => Math.min(max, Math.max(0, cents));
+  let shippingCents: number;
+  let taxCents: number;
+  if (shippingOverride == null) {
+    shippingCents = clamp(prorate(invoice.shippingCents, eligibleSubtotal, invoice.subtotalCents) -
+      credited.reduce((sum, doc) => sum + doc.shippingCents, 0), shippingLeft);
+    taxCents = clamp(prorate(invoice.taxCents, eligibleSubtotal, invoice.subtotalCents) -
+      credited.reduce((sum, doc) => sum + doc.taxCents, 0), taxLeft);
+  } else {
+    if (shippingOverride > shippingLeft) {
+      throw new DomainError(`Shipping & handling credit can be at most $${(shippingLeft / 100).toFixed(2)} on this invoice.`, 409);
+    }
+    shippingCents = shippingOverride;
+    // Invoice tax is charged on goods plus shipping, so the credit follows the typed shipping.
+    taxCents = clamp(Math.round(((subtotalCents + shippingCents) * invoice.taxRateBps) / 10000), taxLeft);
+  }
   return { lines, totals: { subtotalCents, shippingCents, taxCents, totalCents: subtotalCents + shippingCents + taxCents } };
 }
 
@@ -270,18 +288,33 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
       if (body.returnDate < dateOnly(invoice.invoiceDate) || body.returnDate > dateOnly(new Date())) {
         throw new DomainError("Choose a return date between the invoice date and today.", 400);
       }
-      const { totals, lines } = await planReturn(tx, invoice, body.lines);
+      const { totals, lines } = await planReturn(tx, invoice, body.lines, body.shippingCents);
       const number = await nextNumber(tx, "RMA");
       const doc = await tx.salesReturn.create({
         data: {
           number, invoiceId: id, reason: body.reason, returnDate: new Date(body.returnDate), warehouseId: body.warehouseId,
-          refundCharges: true, createdBy: actor, ...totals,
+          refundCharges: true, shippingOverride: body.shippingCents != null, createdBy: actor, ...totals,
           lines: { create: lines.map(({ invoiceLineId, qty, qtyFromCustody, serials, amountCents, costCents }) =>
             ({ invoiceLineId, qty, qtyFromCustody, serials, amountCents, costCents })) },
         },
       });
       await audit(tx, actor, "salesReturn.created", "SalesReturn", doc.id, { number, invoiceId: id });
       return presentReturn(tx, doc.id);
+    });
+  });
+
+  app.patch("/api/sales-returns/:id/shipping", async (request) => {
+    const { id } = parse(idParam, request.params);
+    const { shippingCents } = parse(shippingBody, request.body);
+    const actor = actorOf(request);
+    return inTx(db, async (tx) => {
+      const doc = await lockReturn(tx, id);
+      if (doc.status !== State.salesReturn.DRAFT) throw new DomainError("Only a draft return can change its shipping credit.", 409);
+      const invoice = await loadInvoice(tx, doc.invoiceId);
+      const { totals } = await planReturn(tx, invoice, doc.lines, shippingCents);
+      await tx.salesReturn.update({ where: { id }, data: { ...totals, shippingOverride: shippingCents != null } });
+      await audit(tx, actor, "salesReturn.shippingChanged", "SalesReturn", id, { shippingCents });
+      return presentReturn(tx, id);
     });
   });
 
@@ -294,7 +327,7 @@ export function registerSalesReturns(app: FastifyInstance, { db }: Deps) {
       const postedAt = new Date(Math.max(Date.now(), ...invoice.salesReturns.map((prior) => (prior.postedAt?.getTime() ?? 0) + 1)));
       await moveReturn(tx, doc, State.salesReturn.POSTED, { postedAt, postedBy: actor });
       await assertWarehouse(tx, doc.warehouseId);
-      const { totals, lines } = await planReturn(tx, invoice, doc.lines);
+      const { totals, lines } = await planReturn(tx, invoice, doc.lines, doc.shippingOverride ? doc.shippingCents : null);
       await checkReturnSerials(tx, id, lines);
       const amounts: AmountLine[] = [
         { role: "salesReturns", amountCents: totals.subtotalCents },

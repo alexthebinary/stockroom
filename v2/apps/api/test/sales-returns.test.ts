@@ -79,6 +79,27 @@ describe("Sales Returns", () => {
     await expectBooksSound();
   });
 
+  it("lets a person type the shipping & handling credit on a draft and keeps later returns within what is left", async () => {
+    const { admin, draft, post } = await sale();
+    const shipping = (id: number, shippingCents: number | null) => admin.patch(`/api/sales-returns/${id}/shipping`, { shippingCents });
+    const saved = ok(await draft(2)).body;
+    expect(saved).toMatchObject({ shippingCents: 100, taxCents: 250, shippingOverride: false });
+    expect(ok(await shipping(saved.id, 0)).body).toMatchObject({ shippingCents: 0, taxCents: 240, totalCents: 2640, shippingOverride: true });
+    expect((await shipping(saved.id, 201)).status).toBe(409);
+    expect(ok(await shipping(saved.id, null)).body).toMatchObject({ shippingCents: 100, taxCents: 250, shippingOverride: false });
+    ok(await shipping(saved.id, 150));
+    const posted = ok(await post(saved.id)).body;
+    expect(posted).toMatchObject({ status: "POSTED", shippingCents: 150, taxCents: 255, totalCents: 2805 });
+    expect((await shipping(saved.id, 0)).status).toBe(409);
+    const journal = ok(await admin.get(`/api/journal?sourceType=SALES_RETURN&sourceId=${saved.id}`)).body;
+    expect(journal[0].lines.map((l: { account: { code: string }; side: string; amountCents: number }) => [l.account.code, l.side, l.amountCents])).toEqual(expect.arrayContaining([
+      ["4510", "DEBIT", 150], ["2100", "DEBIT", 255], ["1100", "CREDIT", 2805],
+    ]));
+    const rest = ok(await post(ok(await draft(2)).body.id)).body;
+    expect(rest).toMatchObject({ shippingCents: 50, taxCents: 245, totalCents: 2695 });
+    await expectBooksSound();
+  });
+
   it("receives a shipped return into the chosen warehouse and shows the overpayment as credit", async () => {
     const { admin, db, stock, item, customer, invoice, route, draft, post, voidReturn } = await sale({ ship: true });
     const warehouse = ok(await admin.post("/api/warehouses", { code: "RMA", name: "Returns dock" })).body;
