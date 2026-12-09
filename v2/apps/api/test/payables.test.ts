@@ -341,6 +341,9 @@ describe("the general journal", () => {
       ["CREDIT", "2000", "payable", 100000],
     ]);
     expect(ok(await c.accountant.get("/api/journal?take=1&skip=1")).body[0].event).toBe("BILL_POSTED");
+    // #72: every entry names the document page it came from.
+    const urls = (ok(await c.accountant.get("/api/journal")).body as { sourceId: number; sourceUrl: string | null }[]).map((e) => e.sourceUrl);
+    expect(urls).toEqual([expect.stringMatching(/^\/bills\/\d+$/), `/bills/${bill.id}`]);
   });
 });
 

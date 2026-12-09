@@ -40,24 +40,44 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     ], { isolationLevel: "RepeatableRead" });
     const items = await db.item.findMany({ where: { id: { in: [...new Set(movements.map((m) => m.itemId))] } } });
     const byId = new Map(items.map((item) => [item.id, item]));
-    // Source documents that have a page: receipts open their order, vendor credits open their bill.
+    // Every movement links to the document behind it (#72): receipts open their receipt page,
+    // vendor credits their bill, issues the warehouse issue, adjustments their ADJ page.
     const docNumbers = [...new Set(movements.map((m) => m.docNumber))];
+    const creditIds = [...new Set(movements.filter((m) => m.counterType === "VENDOR_CREDIT").map((m) => m.counterId))];
     const [receipts, credits] = await Promise.all([
-      db.warehouseReceipt.findMany({ where: { number: { in: docNumbers } }, select: { number: true, poId: true } }),
-      db.vendorCredit.findMany({ where: { number: { in: docNumbers } }, select: { number: true, billId: true } }),
+      db.warehouseReceipt.findMany({ where: { number: { in: docNumbers } }, select: { id: true, number: true } }),
+      db.vendorCredit.findMany({ where: { OR: [{ number: { in: docNumbers } }, { id: { in: creditIds } }] }, select: { id: true, number: true, billId: true } }),
     ]);
-    const urls = new Map<string, string>([
-      ...receipts.map((r): [string, string] => [r.number, `/orders/${r.poId}`]),
-      ...credits.map((c): [string, string] => [c.number, `/bills/${c.billId}`]),
-    ]);
+    const receiptUrls = new Map(receipts.map((r) => [r.number, `/receipts/${r.id}`]));
+    const creditBills = new Map(credits.map((c) => [c.id, c.billId]));
+    const creditBillsByNumber = new Map(credits.map((c) => [c.number, c.billId]));
+    const issueUrl = (number: string) => `/items?tab=shipments&issue=${encodeURIComponent(number)}`;
+    const urlOf = (m: (typeof movements)[number]): string | null => {
+      const receipt = receiptUrls.get(m.docNumber);
+      if (receipt) return receipt;
+      switch (m.counterType) {
+        case "TRANSFER": return `/transfers/${m.counterId}`;
+        case "SALES_RETURN": return `/sales/returns/${m.counterId}`;
+        case "CUSTOMER_INVOICE": return `/sales/invoices/${m.counterId}`;
+        case "SALES_ORDER": return issueUrl(m.docNumber);
+        case "VENDOR_CREDIT":
+          if (m.docNumber.startsWith("WH-OUT-")) return issueUrl(m.docNumber);
+          {
+            const billId = creditBillsByNumber.get(m.docNumber) ?? creditBills.get(m.counterId);
+            return billId != null ? `/bills/${billId}` : null;
+          }
+        case "BILL": return `/bills/${m.counterId}`;
+        case "PO": return `/orders/${m.counterId}`;
+      }
+      if (m.register === "ADJ") return `/adjustments/${encodeURIComponent(m.docNumber)}`;
+      return null;
+    };
     const balances = new Map(opening.map((row) => [row.itemId, row._sum?.qtyDelta ?? 0]));
     const rows = movements.map((movement) => {
       const item = byId.get(movement.itemId);
       const endingBalance = (balances.get(movement.itemId) ?? 0) + movement.qtyDelta;
       balances.set(movement.itemId, endingBalance);
-      let transactionUrl = urls.get(movement.docNumber) ?? null;
-      if (movement.counterType === "TRANSFER") transactionUrl = `/transfers/${movement.counterId}`;
-      if (movement.counterType === "SALES_RETURN") transactionUrl = `/sales/returns/${movement.counterId}`;
+      const transactionUrl = urlOf(movement);
       return {
         id: movement.id,
         itemId: movement.itemId,

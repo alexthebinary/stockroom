@@ -515,29 +515,8 @@ function Journal() {
     enabled: validRange,
   });
   const entries = journal.data?.pages.flat() ?? [];
-  const receipts = useQuery({
-    queryKey: ["journal-receipts"],
-    queryFn: () => get<{ id: number; poId: number }[]>("/receipts"),
-    enabled: entries.some((entry) => entry.sourceType === "RECEIPT"),
-  });
-  const poByReceipt = new Map((receipts.data ?? []).map((receipt) => [receipt.id, receipt.poId]));
-  const sourceUrl = (entry: JournalEntry) => {
-    switch (entry.sourceType) {
-      case "BILL":
-      case "BILL_VOID":
-        return `/bills/${entry.sourceId}`;
-      case "SALES_RETURN":
-        return `/sales/returns/${entry.sourceId}`;
-      case "PAYMENT":
-        return entry.billId ? `/bills/${entry.billId}` : null;
-      case "RECEIPT": {
-        const poId = poByReceipt.get(entry.sourceId);
-        return poId ? `/orders/${poId}` : null;
-      }
-      default:
-        return null;
-    }
-  };
+  // The API names each entry's source document (#72).
+  const sourceUrl = (entry: JournalEntry) => entry.sourceUrl ?? null;
   const lines = entries.flatMap((e) => e.lines);
   const total = (side: "DEBIT" | "CREDIT") => lines.filter((l) => l.side === side).reduce((s, l) => s + l.amountCents, 0);
   const entryLabel = (e: JournalEntry) => (e.reverses ? `Reversal of ${e.reverses.number}: ` : "") + (EVENTS[e.event as EventType]?.label ?? e.event);

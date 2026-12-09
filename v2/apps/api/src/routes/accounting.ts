@@ -97,15 +97,45 @@ export function registerAccounting(app: FastifyInstance, { db }: Deps) {
       take: q.take,
       skip: q.skip,
     });
-    // Payments have no detail page; their bill is the source document to open.
-    const paymentIds = entries.filter((entry) => entry.sourceType === "PAYMENT").map((entry) => entry.sourceId);
-    const payments = paymentIds.length
-      ? await db.payment.findMany({ where: { id: { in: paymentIds } }, select: { id: true, billId: true } })
-      : [];
+    // Each entry links to the document behind it (#72). Payments open their bill or invoice;
+    // adjustments, opening stock and bundle shipments carry their document number in the memo.
+    const idsOf = (type: string) => entries.filter((entry) => entry.sourceType === type).map((entry) => entry.sourceId);
+    const [payments, customerPayments, refunds, credits] = await Promise.all([
+      db.payment.findMany({ where: { id: { in: idsOf("PAYMENT") } }, select: { id: true, billId: true } }),
+      db.customerPayment.findMany({ where: { id: { in: idsOf("CUSTOMER_PAYMENT") } }, select: { id: true, invoiceId: true } }),
+      db.customerRefund.findMany({ where: { id: { in: idsOf("CUSTOMER_REFUND") } }, select: { id: true, requestedInvoiceId: true } }),
+      db.vendorCredit.findMany({ where: { id: { in: idsOf("VENDOR_CREDIT") } }, select: { id: true, billId: true } }),
+    ]);
     const billByPayment = new Map(payments.map((payment) => [payment.id, payment.billId]));
+    const invoiceByPayment = new Map(customerPayments.map((payment) => [payment.id, payment.invoiceId]));
+    const invoiceByRefund = new Map(refunds.map((refund) => [refund.id, refund.requestedInvoiceId]));
+    const billByCredit = new Map(credits.map((credit) => [credit.id, credit.billId]));
+    const docInMemo = (memo: string | null) => memo?.match(/^(?:Opening stock )?([A-Z]+(?:-[A-Z]+)*-\d+)\b/)?.[1];
+    const sourceUrl = (entry: (typeof entries)[number]): string | null => {
+      const id = entry.sourceId;
+      const or = <T,>(value: T | null | undefined, url: (value: T) => string) => (value == null ? null : url(value));
+      switch (entry.sourceType) {
+        case "BILL": case "BILL_VOID": return `/bills/${id}`;
+        case "PAYMENT": return or(billByPayment.get(id), (bill) => `/bills/${bill}`);
+        case "VENDOR_CREDIT": return or(billByCredit.get(id), (bill) => `/bills/${bill}`);
+        case "RECEIPT": return `/receipts/${id}`;
+        case "CUSTOMER_INVOICE": return `/sales/invoices/${id}`;
+        case "CUSTOMER_PAYMENT": return or(invoiceByPayment.get(id), (invoice) => `/sales/invoices/${invoice}`);
+        case "CUSTOMER_REFUND": return or(invoiceByRefund.get(id), (invoice) => `/sales/invoices/${invoice}`);
+        case "SALES_RETURN": return `/sales/returns/${id}`;
+        case "SALES_SHIP": return `/sales/orders/${id}`;
+        case "TRANSFER": return `/transfers/${id}`;
+        case "ADJUSTMENT": case "OPENING": {
+          const doc = docInMemo(entry.memo);
+          return doc?.startsWith("ADJ-") ? `/adjustments/${encodeURIComponent(doc)}` : null;
+        }
+        default: return null;
+      }
+    };
     return entries.map((entry) => ({
       ...entry,
       ...(entry.sourceType === "PAYMENT" ? { billId: billByPayment.get(entry.sourceId) ?? null } : {}),
+      sourceUrl: sourceUrl(entry),
     }));
   });
 }

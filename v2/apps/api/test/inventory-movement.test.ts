@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { ok, sampleCompany, testDb } from "./helpers";
 
 describe("inventory movement report: transaction column (feedback #32)", () => {
-  it("returns each movement's document number, with a link for receipts and vendor credits", async () => {
+  it("returns each movement's document number, with a link to the document behind it (#72)", async () => {
     const { accountant, ids } = await sampleCompany();
     const db = testDb();
     const po = await db.purchaseOrder.create({ data: { number: "PO-T32", vendorId: ids.supplier, warehouseId: ids.warehouse, createdBy: "test" } });
     const bill = await db.vendorBill.create({ data: { number: "BILL-T32", vendorId: ids.supplier, poId: po.id, billDate: new Date(), dueDate: new Date() } });
-    await db.warehouseReceipt.create({ data: { number: "WH-IN-00008", poId: po.id, warehouseId: ids.warehouse, receivedBy: "test" } });
+    const receipt = await db.warehouseReceipt.create({ data: { number: "WH-IN-00008", poId: po.id, warehouseId: ids.warehouse, receivedBy: "test" } });
     await db.vendorCredit.create({ data: { number: "VC-00001", kind: "RETURN", vendorId: ids.supplier, billId: bill.id, date: new Date(), totalCents: 100, actor: "test" } });
     const move = (docNumber: string, qtyDelta: number, register: string, counterType: string, createdAt: string) => db.stockMovement.create({
       data: { itemId: ids.widget, warehouseId: ids.warehouse, qtyDelta, bucket: "ON_HAND", register, docNumber, counterType, counterId: 1, actor: "Test", createdAt: new Date(createdAt) },
@@ -15,11 +15,17 @@ describe("inventory movement report: transaction column (feedback #32)", () => {
     await move("WH-IN-00008", 5, "WH_IN", "BILL", "2026-04-01T10:00:00Z");
     await move("VC-00001", -1, "WH_OUT", "VENDOR_CREDIT", "2026-04-01T11:00:00Z");
     await move("ADJ-00001", 1, "ADJ", "ADJUSTMENT", "2026-04-01T12:00:00Z");
+    await move("INV-00001", -1, "WH_OUT", "CUSTOMER_INVOICE", "2026-04-01T13:00:00Z");
+    await move("WH-OUT-00002", -1, "WH_OUT", "SALES_ORDER", "2026-04-01T14:00:00Z");
+    await move("WH-OUT-00003", -1, "WH_OUT", "VENDOR_CREDIT", "2026-04-01T15:00:00Z");
     const rows = ok(await accountant.get("/api/reports/inventory-movement?from=2026-04-01&to=2026-04-01")).body.rows;
     expect(rows.map((r: { type: string; transaction: string; transactionUrl: string | null }) => [r.type, r.transaction, r.transactionUrl])).toEqual([
-      ["Warehouse receipt", "WH-IN-00008", `/orders/${po.id}`],
+      ["Warehouse receipt", "WH-IN-00008", `/receipts/${receipt.id}`],
       ["Purchase return", "VC-00001", `/bills/${bill.id}`],
-      ["Inventory adjustment – gain", "ADJ-00001", null],
+      ["Inventory adjustment – gain", "ADJ-00001", "/adjustments/ADJ-00001"],
+      ["Sales invoice", "INV-00001", "/sales/invoices/1"],
+      ["Sales shipment", "WH-OUT-00002", "/items?tab=shipments&issue=WH-OUT-00002"],
+      ["Purchase return", "WH-OUT-00003", "/items?tab=shipments&issue=WH-OUT-00003"],
     ]);
   });
 });
