@@ -1,5 +1,7 @@
 /** Nothing is claimed unless the app is healthy on the deploy tip and the implementation lane is ready. */
-export async function preflight({ cfg, journal, runner, fetchImpl = fetch }) {
+export const UNDEPLOYED_GRACE_MIN = 30;
+
+export async function preflight({ cfg, journal, runner, fetchImpl = fetch, now = Date.now }) {
   const halted = journal.halted();
   if (halted) return { ok: false, reason: `halted (${halted})` };
 
@@ -19,7 +21,15 @@ export async function preflight({ cfg, journal, runner, fetchImpl = fetch }) {
     return { ok: false, reason: "health check failed (app down?)" };
   }
   if (!health?.ok) return { ok: false, reason: "health check failed (database?)" };
-  if (health.build !== short) return { ok: false, reason: `live build ${health.build} is not the deploy tip ${short} (mid-deploy?)` };
+  if (health.build !== short) {
+    // Live behind the tip: someone pushed and may be deploying (ship.sh takes ~4 min). A fresh tip waits
+    // without a strike; a tip left undeployed for 30 min is built on and shipped with the next release.
+    const behind = await runner("git", ["-C", cfg.repo, "merge-base", "--is-ancestor", String(health.build ?? ""), base], { timeoutMs: 30_000 });
+    if (behind.code !== 0) return { ok: false, reason: `live build ${health.build} is not the deploy tip ${short} (mid-deploy?)` };
+    const stamp = await runner("git", ["-C", cfg.repo, "log", "-1", "--format=%ct", base], { timeoutMs: 30_000 });
+    const ageMin = (now() - Number(stamp.stdout.trim()) * 1000) / 60_000;
+    if (!(ageMin >= UNDEPLOYED_GRACE_MIN)) return { ok: false, neutral: true, reason: `skipped: deploy tip ${short} is not live yet (live ${health.build})` };
+  }
 
   const lane = cfg.implLane;
   if (lane === "claude") {

@@ -15,7 +15,7 @@ function fixture(overrides = {}) {
   const calls = [];
   const runner = async (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (cmd === "git") return result(args.includes("rev-parse") ? SHA : "");
+    if (cmd === "git") return result(args.includes("rev-parse") ? SHA : "", args.includes("merge-base") ? 1 : 0);
     if (cmd === "claude") return overrides.claude ?? result();
     if (cmd === "python3") return overrides.codex ?? quota();
     assert.fail(`unexpected command: ${cmd}`);
@@ -38,6 +38,27 @@ test("rejects mid-deploy, HTTP failure and database failure before checking the 
   assert.match((await preflight({ ...h, fetchImpl: health("a3f40a8", false) })).reason, /database/);
   assert.match((await preflight({ ...h, fetchImpl: async () => { throw new Error("down"); } })).reason, /health/);
   assert.ok(h.calls.every(([cmd]) => cmd === "git"));
+});
+
+test("live behind the tip: waits without a strike while fresh, builds on the tip once 30 min old", async () => {
+  const NOW = 1_800_000_000_000;
+  const at = (ageMin, ancestor = true) => {
+    const h = fixture();
+    const runner = async (cmd, args) => {
+      if (cmd === "git" && args.includes("merge-base")) return result("", ancestor ? 0 : 1);
+      if (cmd === "git" && args.includes("log")) return result(String(Math.floor((NOW - ageMin * 60_000) / 1000)));
+      return h.runner(cmd, args);
+    };
+    return preflight({ ...h, runner, now: () => NOW, fetchImpl: health("1111111") });
+  };
+  const fresh = await at(5);
+  assert.equal(fresh.ok, false);
+  assert.equal(fresh.neutral, true);
+  assert.match(fresh.reason, /not live yet/);
+  assert.deepEqual(await at(31), { ...ready, lane: "claude" });
+  const unknown = await at(31, false);
+  assert.equal(unknown.neutral, undefined);
+  assert.match(unknown.reason, /not the deploy tip/);
 });
 
 test("HALT makes preflight skip Git, health and implementation checks", async () => {
