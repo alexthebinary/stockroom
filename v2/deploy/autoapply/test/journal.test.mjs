@@ -30,3 +30,17 @@ test("HALT is a file holding the target; manifests round-trip", () => {
   assert.deepEqual(j.readNotes("r1").map((e) => [e.id, e.event]), [[7, "claimed"]]);
   assert.deepEqual(j.readNotes("nope"), []);
 });
+
+test("a HALT row resets the failure streak once HALT is cleared", async (t) => {
+  const { rmSync } = await import("node:fs");
+  const { createJournal } = await import("../journal.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "journal-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const j = createJournal(dir);
+  for (let i = 0; i < 6; i++) { j.start(`r${i}`); j.finish(`r${i}`, "FAILED", "x"); }
+  j.halt("*", "6 failed runs in a row");
+  j.clearHalt();
+  assert.equal(j.failureStreak(), 0);
+  j.start("after"); j.finish("after", "FAILED", "x");
+  assert.equal(j.failureStreak(), 1);
+});

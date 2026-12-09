@@ -12,7 +12,8 @@ export function createJournal(stateDir) {
     start: (runId) => appendFileSync(runs, JSON.stringify({ runId, phase: "STARTED", at: new Date().toISOString() }) + "\n"),
     finish: (runId, outcome, detail = "") => appendFileSync(runs, JSON.stringify({ runId, phase: "FINISHED", outcome, detail, at: new Date().toISOString() }) + "\n"),
     unfinished: () => { const r = rows(); const done = new Set(r.filter((x) => x.phase === "FINISHED").map((x) => x.runId)); return r.filter((x) => x.phase === "STARTED" && !done.has(x.runId)).map((x) => x.runId); },
-    failureStreak: () => { let n = 0; for (const x of rows().filter((x) => x.phase === "FINISHED").reverse()) { if (x.outcome === "NOTHING") continue; if (x.outcome !== "FAILED") break; n++; } return n; },
+    // A HALT row ends the count: once the operator clears HALT, the job starts from a clean streak.
+    failureStreak: () => { let n = 0; for (const x of rows().filter((x) => x.phase === "FINISHED" || x.phase === "HALT").reverse()) { if (x.phase === "HALT") break; if (x.outcome === "NOTHING") continue; if (x.outcome !== "FAILED") break; n++; } return n; },
     writeManifest: (m) => write(join(stateDir, `release-${m.runId}.json`), JSON.stringify(m, null, 1)),
     readManifest: (runId) => { const p = join(stateDir, `release-${runId}.json`); return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null; },
     manifests: () => readdirSync(stateDir).filter((f) => /^release-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(stateDir, f), "utf8"))),

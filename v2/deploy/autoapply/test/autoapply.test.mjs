@@ -348,7 +348,7 @@ test("stop rule at 6: failed preflight writes HALT *, disables the timer and ale
   const result = await main(h.args);
   assert.equal(result.outcome, "FAILED");
   assert.match(result.failed[0].reason, /not the deploy tip/);
-  assert.equal(h.journal.failureStreak(), 6);
+  assert.equal(h.journal.failureStreak(), 0);   // The HALT row closes the streak; clearing HALT starts clean.
   assert.equal(readFileSync(h.cfg.haltFile, "utf8").trim(), "*");
   assert.ok(h.state.calls.includes(DISABLE));
   const alert = h.state.alerts.find((a) => a.title === "Auto-apply STOPPED");
