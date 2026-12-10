@@ -4,11 +4,13 @@ import { Card } from "../../components/Card";
 import scannerTest from "../../../../../docs/help/scanner-test-guide.md?raw";
 import shopifyTest from "../../../../../docs/help/shopify-test-guide.md?raw";
 import shopifyStore from "../../../../../docs/help/shopify-test-store.md?raw";
+import testPayments from "../../../../../docs/help/test-payments.md?raw";
 
 /** Step-by-step test guides for Serhii, kept in docs/help so the help assistant reads the same text. */
 const GUIDES = [
   { id: "shopify-test", label: "Shopify", source: shopifyTest },
   { id: "shopify-store", label: "Test store data", source: shopifyStore },
+  { id: "test-payments", label: "Test payments", source: testPayments },
   { id: "scanner-test", label: "Scanner", source: scannerTest },
 ];
 
