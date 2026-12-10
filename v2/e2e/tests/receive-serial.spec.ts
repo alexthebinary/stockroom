@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test";
+import { createCompany, raisePo, useCompany } from "./company";
 
 /**
  * Feedback #27: a serial-tracked item with no scannable barcode can be picked
  * by hand on the Receive screen, its serial typed, and the delivery finished.
  */
-test("receive a serial-tracked item by hand, typing its serial", async ({ browser }) => {
+test("receive a serial-tracked item by hand, typing its serial", async ({ browser, baseURL }) => {
   const errors: string[] = [];
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // A fresh company, so the setup wizard is there whichever specs ran before.
+  await useCompany(desk, await createCompany(desk, baseURL!, "Serial Test Co"));
   const page = await desk.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
@@ -25,13 +28,11 @@ test("receive a serial-tracked item by hand, typing its serial", async ({ browse
   await page.getByRole("button", { name: "Open Profit.Doctor" }).click();
   await expect(page.getByText("The books are sound")).toBeVisible();
 
+  // Receive is bill-first: the dock only offers a purchase order whose vendor bill is posted.
+  await raisePo(desk, baseURL!, { sku: "SAMPLE-ROBOT", qty: 2, unitCostCents: 250000, post: true });
   await page.goto("/receive");
   // With one warehouse the app skips straight to "Who is it from?".
-  await expect(page.getByRole("combobox", { name: "Or pick the supplier" }).or(page.getByText("Main warehouse"))).toBeVisible();
-  if (await page.getByText("Main warehouse").isVisible()) await page.getByText("Main warehouse").click();
-  await page.getByRole("combobox", { name: "Or pick the supplier" }).click();
-  await page.getByRole("option", { name: "Sample Supplier Co." }).click();
-  await page.getByRole("button", { name: "Start scanning" }).click();
+  await page.getByRole("button", { name: /PO-.*2 × Sample Robot/ }).click();
 
   const pick = page.getByRole("combobox", { name: "No barcode? Pick the item" });
   await pick.click();
@@ -46,7 +47,7 @@ test("receive a serial-tracked item by hand, typing its serial", async ({ browse
   await serial.fill("SN-9002");
   await serial.press("Enter");
 
-  const robot = page.locator(".mantine-Card-root").filter({ hasText: "SAMPLE-ROBOT" });
+  const robot = page.getByRole("listitem").filter({ hasText: "SAMPLE-ROBOT" });
   await expect(robot.getByText(/SN-9001/)).toBeVisible();
   await expect(robot.getByText(/SN-9002/)).toBeVisible();
   await expect(robot.getByText("2", { exact: true })).toBeVisible();
