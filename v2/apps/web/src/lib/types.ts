@@ -226,4 +226,5 @@ export type SalesChannelEvent = {
   status: "RECEIVED" | "DONE" | "PARKED" | "FAILED";
   error: string | null;
   createdAt: string;
+  updatedAt: string;
 };

@@ -15,7 +15,7 @@ afterEach(() => {
 test("connects Shopify, maps a warehouse and retries an event that needs review", async () => {
   const channel = { id: "shop-1", kind: "SHOPIFY", shopDomain: "demo.myshopify.com", clientId: "shop-app", enabled: true, defaultWarehouseId: null };
   const locationId = "gid://shopify/Location/7";
-  const event = { id: "event-1", status: "PARKED", topic: "orders/paid", error: "Unknown SKU: WIDGET-7", createdAt: "2026-01-20T10:00:00Z" };
+  const event = { id: "event-1", status: "PARKED", topic: "orders/paid", error: "Unknown SKU: WIDGET-7", createdAt: "2026-01-20T10:00:00Z", updatedAt: "2026-01-20T10:00:00Z" };
   const path = "/api/channels/shop-1";
   let retried = false;
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {

@@ -72,7 +72,7 @@ it("saves encrypted Shopify credentials, rotates them, and exposes only safe set
     } });
     const listEvents = await c.app.inject(`${path}/events`);
     expect(listEvents.json()).toEqual([{
-      id: event.id, topic: "orders/paid", status: "PARKED", error: "Unknown SKU: WIDGET-7", createdAt: event.createdAt.toISOString(),
+      id: event.id, topic: "orders/paid", status: "PARKED", error: "Unknown SKU: WIDGET-7", createdAt: event.createdAt.toISOString(), updatedAt: event.updatedAt.toISOString(),
     }]);
     expect((await c.app.inject({ method: "POST", url: `${path}/events/${event.id}/retry` })).statusCode).toBe(200);
     expect((await db.channelEvent.findUniqueOrThrow({ where: { id: event.id } })).status).toBe("RECEIVED");

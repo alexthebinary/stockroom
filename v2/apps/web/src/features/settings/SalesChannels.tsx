@@ -188,7 +188,7 @@ function ChannelDetails({ channel, warehouses }: { channel: SalesChannel; wareho
   }
 
   const eventColumns: Column<SalesChannelEvent>[] = [
-    { key: "time", label: "Time", render: (event) => dates.format(new Date(event.createdAt)) },
+    { key: "time", label: "Time", render: (event) => dates.format(new Date(event.updatedAt)) },
     { key: "topic", label: "Topic", primary: true, render: (event) => topics[event.topic] ?? event.topic },
     { key: "status", label: "Status", render: eventStatus },
     { key: "reason", label: "Reason", render: (event) => event.error || "—" },
@@ -234,7 +234,7 @@ function ChannelDetails({ channel, warehouses }: { channel: SalesChannel; wareho
             empty="No events yet." columns={eventColumns}
             phone={(row) => ({
               title: topics[row.topic] ?? row.topic,
-              meta: <Stack gap={4}><Text size="sm">{dates.format(new Date(row.createdAt))}</Text>{eventStatus(row)}{row.error && <Text size="sm">{row.error}</Text>}</Stack>,
+              meta: <Stack gap={4}><Text size="sm">{dates.format(new Date(row.updatedAt))}</Text>{eventStatus(row)}{row.error && <Text size="sm">{row.error}</Text>}</Stack>,
               aside: retry(row),
             })} />
         )}

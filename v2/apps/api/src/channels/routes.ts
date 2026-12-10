@@ -196,8 +196,9 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
   app.get("/api/channels/:connectionId/events", async (request) => {
     const connection = await shopifyConnection(request);
     return db.channelEvent.findMany({
-      where: { connectionId: connection.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50,
-      select: { id: true, topic: true, status: true, error: true, createdAt: true },
+      where: { connectionId: connection.id }, // A stock push reuses its row for each new quantity, so order by the last change, not the first.
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: 50,
+      select: { id: true, topic: true, status: true, error: true, createdAt: true, updatedAt: true },
     });
   });
 

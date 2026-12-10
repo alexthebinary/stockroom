@@ -471,6 +471,17 @@ describe("Shopify channel", () => {
     expect(graph).toHaveBeenCalledTimes(3);
   });
 
+  it("lists events by their last change so a reused stock push comes first", async () => {
+    const db = testDb();
+    const older = await db.channelEvent.create({ data: { connectionId, direction: "OUT", externalId: "1:old", topic: "stock.push", payload: {}, status: "DONE" } });
+    await db.channelEvent.create({ data: { connectionId, direction: "IN", externalId: "newer", topic: "orders/paid", payload: {}, status: "DONE" } });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await db.channelEvent.update({ where: { id: older.id }, data: { status: "RECEIVED" } });
+    const list = ok(await sample.admin.get(`/api/channels/${connectionId}/events`)).body;
+    expect(list[0]).toMatchObject({ id: older.id, topic: "stock.push" });
+    expect(list[0].updatedAt).toBeTruthy();
+  });
+
   it("pushes a shipment with trimmed tracking and debounces absolute stock through the outbox", async () => {
     const db = testDb();
     const calls = { stock: [] as Record<string, unknown>[], fulfillment: [] as Record<string, unknown>[], order: [] as string[] };
