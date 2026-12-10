@@ -1,0 +1,66 @@
+# Testing the Shopify connection, step by step
+
+This is a walk-through for a first test of Shopify with Profit.Doctor. It takes about 20 minutes. Do it in a **test company**, so your real books are not touched: **Settings > Companies**, create a test company, and switch to it. A test company starts empty.
+
+## 1. Get the shop ready
+
+- In the test company, add a warehouse (for example MAIN) and add the items you will sell, with **the same SKU as in Shopify**. Profit.Doctor matches Shopify products to items by SKU only. A product without a SKU in Shopify cannot be matched.
+- Give each item some stock: an opening-stock adjustment of, say, 20 units at their cost.
+- You need the Shopify app's **client ID** and **client secret** (from the Shopify app that Profit.Doctor uses for your store). Alex can give you these.
+
+## 2. Connect
+
+Open **Settings > Sales channels**. Enter the shop address (`your-shop.myshopify.com`), the client ID and the client secret. Choose **Connect Shopify**, then **Test connection**. It should show the shop's name.
+
+## 3. Map locations
+
+Under **Location map**, each Shopify location (a store, a warehouse) gets one Profit.Doctor warehouse. Stock for that location is taken from that warehouse, and orders from that location take their stock from it. Set a **Default warehouse** too: it is used for online orders that come with no location.
+
+Then choose **Subscribe webhooks**. This tells Shopify to send paid orders, cancellations and refunds to Profit.Doctor.
+
+## 4. Push stock
+
+Choose **Push all stock**. Profit.Doctor finds each item's product in Shopify by SKU, then sets Shopify's *available* quantity to what you have free to sell: on hand minus anything already sold and waiting to ship.
+
+**Check in Shopify:** Products > the product > Inventory. Available should match Profit.Doctor (20 in our example). The event list on the Sales channels screen shows one *stock.push* line per item and location, marked **Done**.
+
+## 5. Place a test order
+
+In Shopify, create an order for one of the items and mark it paid. (Shopify admin > Orders > Create order, add the product and a customer email, then **Collect payment > Mark as paid**.)
+
+Within a few seconds:
+
+- **Sales channels** shows an *orders/paid* event marked **Done**.
+- **Sales** shows a new sales order. Its note says "Shopify #1001" (the Shopify order number). It is already invoiced and paid; the payment method is **SHOPIFY**.
+- The customer is created from the Shopify email, or matched if a customer with that email exists.
+- Shopify's available stock drops by one (19). Profit.Doctor counts that unit as sold and waiting to ship, so pushing stock again keeps 19.
+
+## 6. Ship it
+
+Open the sales order. In the **Shipment** card, type the **Tracking number** and the **Carrier** (optional, but this is what the customer sees), then hold **Hold to ship remaining**.
+
+**Check in Shopify:** the order shows **Fulfilled**, with the tracking number and a tracking link. Sales channels shows an *order.fulfill* event marked **Done**.
+
+## 7. Refund (what "Needs review" means)
+
+In Shopify, refund the order. Sales channels shows a *refunds/create* event marked **Needs review**, with the reason *"Review the Shopify refund against the original invoice, inventory return and customer credit."*
+
+**Needs review** means Profit.Doctor received the event but did not post anything, on purpose, because it needs a person's decision. Refunds are not posted automatically yet: was the item returned to stock or not, a full or partial refund, a credit or money back? Make the return or credit yourself in Profit.Doctor (Sales > Returns) the way you normally would.
+
+Other reasons you may see under **Needs review**:
+
+- *Unknown SKU*: the Shopify product's SKU is not on any item. Add the item (or fix the SKU), then choose **Retry** on that event.
+- *Unmapped Shopify location*: an order came from a location with no warehouse. Map it, then **Retry**.
+- *The Shopify order has a posted invoice* (a cancellation): cancel or credit it yourself after checking the payment.
+
+**Failed** is different: it means a temporary problem (Shopify did not answer, for example). Profit.Doctor tries again by itself.
+
+## What is safe
+
+- If Shopify sends the same order twice, only one sales order is created.
+- A message that does not come from your Shopify shop is refused.
+- Stock in Shopify is only changed by **Push all stock** and by stock movements in Profit.Doctor for linked items. Your Shopify products, prices and descriptions are never changed.
+
+## When you are done
+
+Delete the test company in **Settings > Companies**. In Shopify, you can archive or delete the test order. Tell us anything that looked wrong with the **Feedback** button.

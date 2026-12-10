@@ -11,6 +11,7 @@ Explain the app and offer screen links. The assistant cannot inspect company rec
 - settings.md — team, warehouses, vendors, company, chart of accounts, account assignment and transaction map.
 - sales.md — sales orders, shipping, customer invoices, returns, payments and receivables.
 - sales-channels.md — connecting Shopify, mapping locations, pushing stock and reviewing events.
+- shopify-test-guide.md — a step-by-step first test of Shopify in a test company: connect, map, push stock, test order, ship with tracking, refunds and what Needs review means.
 - catalog-spreadsheet.md — changing prices and item details in Excel: download the catalog, upload or paste changes, the preview, and Bulk edit.
 
 The complete help pages are supplied to the assistant. If rereading is needed, use the page names without .md with read_wiki. Screen links come from go_to, not invented URLs. Report unanswered questions through the assistant's standard fallback so they can improve this wiki.

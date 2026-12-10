@@ -667,6 +667,8 @@ export function SalesOrderDetail() {
   const order = useQuery({ queryKey: ["sales-order", id], queryFn: () => get<SalesOrder>(`/sales-orders/${id}`) });
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const [notes, setNotes] = useState("");
+  const [trackingNumber, setTrackingNumber] = useState("");
+  const [trackingCompany, setTrackingCompany] = useState("");
   const [shipping, setShipping] = useState(0);
   const [taxRate, setTaxRate] = useState(0);
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -844,9 +846,16 @@ export function SalesOrderDetail() {
           <Stack gap="sm">
           <Text c="dimmed" size="sm">Ship releases invoiced units from customer custody.</Text>
           {open && remainingToShip ? (
-            <HoldToConfirmButton onConfirm={() => act(() => post(`/sales-orders/${current.id}/ship`), `${current.number} shipped`)} busy={busy} confirmed="Shipping…">
-              Hold to ship remaining
-            </HoldToConfirmButton>
+            <>
+              <Group grow align="flex-start">
+                <TextInput label="Tracking number" description="Optional. Sent to Shopify for Shopify orders." value={trackingNumber} maxLength={200} onChange={(e) => setTrackingNumber(e.currentTarget.value)} />
+                <TextInput label="Carrier" placeholder="UPS, FedEx, USPS…" value={trackingCompany} maxLength={200} onChange={(e) => setTrackingCompany(e.currentTarget.value)} />
+              </Group>
+              <HoldToConfirmButton onConfirm={() => act(() => post(`/sales-orders/${current.id}/ship`, trackingNumber.trim()
+                ? { tracking: { number: trackingNumber.trim(), ...(trackingCompany.trim() ? { company: trackingCompany.trim() } : {}) } } : {}), `${current.number} shipped`)} busy={busy} confirmed="Shipping…">
+                Hold to ship remaining
+              </HoldToConfirmButton>
+            </>
           ) : <Text>{open ? "Nothing left to ship." : "This order is cancelled."}</Text>}
           {open && current.shippingStatus === "NOT_SHIPPED" && current.invoicingStatus === "NOT_INVOICED" ? (
             <Button variant="default" color="red" loading={busy} onClick={() => void act(() => post(`/sales-orders/${current.id}/cancel`), `${current.number} cancelled`)}>Cancel order</Button>
