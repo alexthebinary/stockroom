@@ -18,6 +18,19 @@ async function mockApp(page: Page, configured = true) {
   });
 }
 
+/**
+ * Below 1100px the header has a help button. On wide screens the glass bar hides it
+ * (cards.css `.shell-glass .help-trigger`) and Help lives in the profile menu instead.
+ */
+async function openHelp(page: Page) {
+  if (page.viewportSize()!.width < 1100) await page.getByRole("button", { name: "Open help", exact: true }).click();
+  else {
+    // The panel only listens for pi:help once /api/help/status said configured; wait for the page, then use the menu.
+    await page.getByRole("button", { name: "Profile menu" }).click();
+    await page.getByRole("menuitem", { name: "Help", exact: true }).click();
+  }
+}
+
 test("help is hidden without a model", async ({ page }) => {
   await mockApp(page, false);
   await page.goto("/items");
@@ -43,7 +56,7 @@ for (const width of [390, 1280]) {
         ].map((line) => JSON.stringify(line)).join("\n") + "\n" });
       });
       await page.goto("/items");
-      await page.getByRole("button", { name: "Open help", exact: true }).click();
+      await openHelp(page);
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByText("On Stock", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "How do I receive a delivery?", exact: true }).click();
@@ -55,7 +68,7 @@ for (const width of [390, 1280]) {
       await dialog.getByRole("link", { name: "Take me there · Receive", exact: true }).click();
       await expect(page).toHaveURL(/\/receive$/);
       await expect(dialog).not.toBeVisible();
-      await page.getByRole("button", { name: "Open help", exact: true }).click();
+      await openHelp(page);
       await expect(dialog.getByText("On Receive", { exact: true })).toBeVisible();
       await dialog.getByRole("textbox", { name: "Your help question" }).fill("What happens next?");
       await dialog.getByRole("button", { name: "Send question" }).click();
@@ -69,11 +82,13 @@ test("failed streaming requests preserve the question for retry", async ({ page 
   await mockApp(page);
   await page.route("**/api/help/chat/stream", (route) => route.fulfill({ status: 429, json: { error: "Try again in a few minutes." } }));
   await page.goto("/items");
-  await page.getByRole("button", { name: "Open help", exact: true }).click();
+  await openHelp(page);
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Your help question" }).fill("Where do I find bills?");
   await dialog.getByRole("button", { name: "Send question" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("Try again in a few minutes.");
+  // The banner carries the server's message plus a "Try again" action.
+  await expect(dialog.getByRole("alert")).toContainText("Try again in a few minutes.");
+  await expect(dialog.getByRole("alert").getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Your help question" })).toHaveValue("Where do I find bills?");
 });
 
@@ -89,7 +104,7 @@ for (const { former, to, label, stats, api, json } of [
       body: JSON.stringify({ type: "done", result: { reply: "Choose the Unpaid tab.", unanswered: false, navigate: { to, label: `${label} · Unpaid` } } }) + "\n",
     }));
     await page.goto("/items");
-    await page.getByRole("button", { name: "Open help", exact: true }).click();
+    await openHelp(page);
     await page.getByRole("textbox", { name: "Your help question" }).fill("Where can I see overdue payments?");
     await page.getByRole("button", { name: "Send question" }).click();
     await page.getByRole("link", { name: `Take me there · ${label} · Unpaid` }).click();

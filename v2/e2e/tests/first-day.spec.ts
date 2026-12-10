@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { createCompany, raisePo, useCompany } from "./company";
 
 /** Anything the Content-Security-Policy blocks shows up as a console error; collect them all. */
 const blocked: string[] = [];
@@ -17,8 +18,11 @@ const shot = (page: Page, name: string) => page.screenshot({ path: resolve(impor
  * widgets land at $550 each (GAAP guide §I.4) → the bill is paid → the books
  * check passes.
  */
-test("fresh install to a paid bill, with the books proved sound", async ({ browser }) => {
+test("fresh install to a paid bill, with the books proved sound", async ({ browser, baseURL }) => {
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // A fresh company, so the first-run setup is the real first run however often this spec has run.
+  const company = await createCompany(desk, baseURL!, "First Day Co");
+  await useCompany(desk, company);
   const page = await desk.newPage();
   watch(page);
 
@@ -56,45 +60,18 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await expect(page.getByText("The books are sound")).toBeVisible();
   await shot(page, "03-admin-home");
 
-  // ── The clerk, on a phone at the dock ──
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const clerk = await phone.newPage();
-  watch(clerk);
-  await clerk.goto("/");
-  await clerk.getByRole("button", { name: "Cal Clerk, Warehouse" }).click();
-  await shot(clerk, "04-clerk-home");
-  await clerk.getByRole("link", { name: "Receive a delivery" }).click();
-  // Sample setup creates one warehouse, so Receive selects it automatically.
-  await clerk.getByRole("combobox", { name: "Or pick the supplier" }).click();
-  await clerk.getByRole("option", { name: "Sample Supplier Co." }).click();
-  await clerk.getByRole("button", { name: "Start scanning" }).click();
-  await clerk.getByRole("button", { name: "Open scanner" }).click();
-  // The camera is a video of the widget's UPC-A: wait for the decoder to read it.
-  await expect(clerk.getByText("1 counted")).toBeVisible({ timeout: 30_000 });
-  await shot(clerk, "05-clerk-scanning");
-  await clerk.getByRole("button", { name: "Done scanning" }).click();
-  // A second identical box: the +1 button, as a clerk would for a stack of the same thing.
-  const line = clerk.getByText("Sample Widget", { exact: true });
-  await expect(line).toBeVisible();
-  const counts = clerk.locator(".mantine-Card-root").filter({ hasText: "SAMPLE-WIDGET" });
-  const scanned = Number(await counts.getByText(/^\d+$/).first().textContent());
-  if (scanned < 2) await clerk.getByRole("button", { name: "One more Sample Widget" }).click();
-  if (scanned > 2) for (let i = scanned; i > 2; i--) await clerk.getByRole("button", { name: "One fewer Sample Widget" }).click();
-  await expect(counts.getByText("2", { exact: true })).toBeVisible();
-  await clerk.getByRole("button", { name: "Check & finish" }).click();
-  await clerk.getByRole("button", { name: "Finish delivery" }).click();
-  await expect(clerk.getByText("2 units are counted and waiting for accounting")).toBeVisible();
-  await expect(clerk.getByRole("status").filter({ hasText: "Delivery received" })).toBeVisible();
-  await expect(clerk.getByText("WH-IN-00001")).toBeVisible();
-  await shot(clerk, "06-clerk-done");
+  // Receive is bill-first: the order and its draft bill exist before anything reaches the dock.
+  await raisePo(desk, baseURL!, { sku: "SAMPLE-WIDGET", qty: 2, unitCostCents: 50000, post: false });
 
-  // ── Accounting, at a desk ──
-  await page.getByRole("button", { name: "Who's working and settings" }).click();
+  // ── Accounting, at a desk: post the bill before the goods are received ──
+  await page.getByRole("button", { name: "Profile menu" }).click();
   await page.getByRole("menuitem", { name: "Switch person" }).click();
   await page.getByRole("button", { name: "Ann Accountant, Accounting" }).click();
   await expect(page.getByText("Bills to review")).toBeVisible();
   await shot(page, "07-accounting-home");
-  await page.getByRole("link", { name: /Review the next bill/ }).click();
+  // The inbox link opens the review list; the draft bill is the row for the sample supplier.
+  await page.getByRole("link", { name: /^Bills to review/ }).click();
+  await page.getByRole("row").filter({ hasText: "Sample Supplier Co." }).getByRole("link").first().click();
   await page.getByLabel("Vendor's invoice number").fill("PS-1001");
   await page.getByLabel("Shipping charged by the vendor $").fill("100.00");
   await expect(page.getByText("$1,000.00 + $100.00 freight = $1,100.00")).toBeVisible();
@@ -114,9 +91,43 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await page.mouse.up();
   await expect(page.getByRole("button", { name: "Record payment" })).toBeVisible();
 
+  // ── The clerk, on a phone at the dock ──
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await useCompany(phone, company);
+  const clerk = await phone.newPage();
+  watch(clerk);
+  await clerk.goto("/");
+  await clerk.getByRole("button", { name: "Cal Clerk, Warehouse" }).click();
+  await shot(clerk, "04-clerk-home");
+  await clerk.getByRole("link", { name: "Receive a delivery" }).click();
+  // Sample setup creates one warehouse, so Receive selects it automatically. The posted bill's order is offered.
+  await clerk.getByRole("button", { name: /PO-.*2 × Sample Widget/ }).click();
+  await clerk.getByRole("button", { name: "Open scanner" }).click();
+  // The camera is a video of the widget's UPC-A: wait for the decoder to read it.
+  await expect(clerk.getByText("1 counted")).toBeVisible({ timeout: 30_000 });
+  await shot(clerk, "05-clerk-scanning");
+  await clerk.getByRole("button", { name: "Done scanning" }).click();
+  // A second identical box: the +1 button, as a clerk would for a stack of the same thing.
+  // The "Expected on PO" list names the widget too; the count lives in the "Scanned items" list.
+  const counts = clerk.getByRole("list", { name: "Scanned items" }).getByRole("listitem").filter({ hasText: "SAMPLE-WIDGET" });
+  await expect(counts.getByText("Sample Widget", { exact: true })).toBeVisible();
+  const scanned = Number(await counts.getByText(/^\d+$/).first().textContent());
+  if (scanned < 2) await clerk.getByRole("button", { name: "One more Sample Widget" }).click();
+  if (scanned > 2) for (let i = scanned; i > 2; i--) await clerk.getByRole("button", { name: "One fewer Sample Widget" }).click();
+  await expect(counts.getByText("2", { exact: true })).toBeVisible();
+  await clerk.getByRole("button", { name: "Check & finish" }).click();
+  await clerk.getByRole("button", { name: "Finish delivery" }).click();
+  await expect(clerk.getByText("2 units are in stock now.")).toBeVisible();
+  await expect(clerk.getByRole("status").filter({ hasText: "Delivery received" })).toBeVisible();
+  await expect(clerk.getByText("WH-IN-00001")).toBeVisible();
+  await shot(clerk, "06-clerk-done");
+
+
+  // Receiving moves the held units onto the shelf at the posted cost.
   const valuation = await (await page.request.get("/api/reports/valuation")).json();
   expect(valuation.rows.find((r: { sku: string }) => r.sku === "SAMPLE-WIDGET")).toMatchObject({ onHand: 2, held: 0, valueCents: 110000, averageCents: 55000, varianceCents: 0 });
 
+  await page.reload();
   await page.getByRole("button", { name: "Record payment" }).click();
   await expect(page.getByLabel("Amount $")).toHaveValue("1100.00");
   await page.getByRole("dialog").getByRole("button", { name: "Record payment" }).click();
@@ -135,12 +146,13 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await expect(page.getByText("Debits equal credits")).toBeVisible();
   await shot(page, "10-books-check");
   // The general journal: each transaction with its debits and credits.
-  await page.getByRole("combobox", { name: "Report", exact: true }).selectOption("journal");
+  await page.getByRole("tab", { name: "Journal entries" }).click();
   const journal = page.getByRole("table");
   await expect(journal.getByText("Vendor bill – inventory")).toBeVisible();
   await expect(journal.getByText("Vendor payment", { exact: true })).toBeVisible();
   await expect(page.getByText("2 entries shown")).toBeVisible();
   await shot(page, "10a-journal");
+  await page.getByRole("button", { name: "Filters" }).click();
   await page.getByRole("combobox", { name: "Transaction type" }).click();
   await page.getByRole("option", { name: "Vendor payment" }).click();
   await expect(page.getByText("1 entry shown")).toBeVisible();
@@ -149,8 +161,9 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   // ── A beta tester pins a note on the page, with a screenshot ──
   await page.getByRole("button", { name: "Feedback", exact: true }).click();
   await page.getByRole("menuitem", { name: "Mark something on this page" }).click();
-  const heading = (await page.getByRole("heading", { level: 1 }).first().boundingBox())!;
-  await page.mouse.click(heading.x + 12, heading.y + heading.height / 2);
+  // The page's own h1 is visually hidden now, so pin the visible "Reports" tab: the note is labelled by what is under the pin.
+  const reportsTab = (await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Reports" }).boundingBox())!;
+  await page.mouse.click(reportsTab.x + reportsTab.width / 2, reportsTab.y + reportsTab.height / 2);
   await expect(page.getByRole("dialog", { name: "Leave a note" }).getByText("On “Reports”")).toBeVisible();
   await page.getByRole("radio", { name: "Idea" }).click();
   await page.getByLabel("What happened, and what did you expect?").fill("Show the trial balance as a chart too");
@@ -167,7 +180,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   await page.goto("/feedback");
   await expect(page.getByRole("tab", { name: "Needs attention (1)", selected: true })).toBeVisible();
   await expect(page.getByText("Show the trial balance as a chart too")).toBeVisible();
-  await expect(page.getByAltText("Screenshot for note 1")).toBeVisible();
+  await expect(page.getByAltText(/^Screenshot for note \d+$/)).toBeVisible();
   await shot(page, "10c-feedback-list");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText(/Every open note has a confirmed spec/)).toBeVisible();
@@ -198,6 +211,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
   // The same screens in dark mode, for the design inspection round.
   await phone.close();
   const night = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+  await useCompany(night, company);
   const dark = await night.newPage();
   watch(dark);
   await dark.goto("/");
