@@ -58,12 +58,12 @@ describe("Shopify channel", () => {
     vi.unstubAllEnvs();
   });
 
-  function deliver(raw = body, hmac = signature(raw), eventId = "webhook-one", company = "main", id = connectionId) {
+  function deliver(raw = body, hmac = signature(raw), eventId = "webhook-one", company = "main", id = connectionId, topic = "orders/paid") {
     return app.inject({
       method: "POST", url: `/api/channels/${company}/${id}/webhook`, payload: raw,
       headers: {
         "content-type": "application/json", "x-shopify-hmac-sha256": hmac, "x-shopify-shop-domain": domain,
-        "x-shopify-topic": "orders/paid", "x-shopify-webhook-id": eventId,
+        "x-shopify-topic": topic, "x-shopify-webhook-id": eventId,
       },
     });
   }
@@ -74,6 +74,11 @@ describe("Shopify channel", () => {
       expect(event, event?.error ?? "event missing").toMatchObject({ status });
       return event!;
     }, { timeout: 6_000, interval: 30 });
+  }
+
+  function cancel() {
+    const raw = JSON.stringify({ id: paidPayload.id });
+    return deliver(raw, signature(raw), "cancelled", "main", connectionId, "orders/cancelled");
   }
 
   it("verifies the raw body, authenticates without a profile and books one paid order across replays", async () => {
@@ -114,10 +119,16 @@ describe("Shopify channel", () => {
     expect(await testDb().channelLink.count()).toBe(0);
   });
 
-  it("preserves the posted sale when totals differ and reuses the linked customer", async () => {
+  it("parks a total mismatch before posting and reuses the linked customer on valid orders", async () => {
     const mismatch = JSON.stringify({ ...paidPayload, total_price: "25.00" });
     expect((await deliver(mismatch)).statusCode).toBe(200);
-    expect((await waitEvent("webhook-one", "PARKED")).error).toContain("2500 cents; posted invoice 2415 cents");
+    expect((await waitEvent("webhook-one", "PARKED")).error).toContain("Shopify's order total does not match");
+    expect(await testDb().salesOrder.count()).toBe(0);
+    expect(await testDb().customerInvoice.count()).toBe(0);
+    expect(await testDb().customerPayment.count()).toBe(0);
+
+    expect((await deliver(body, signature(body), "corrected-order")).statusCode).toBe(200);
+    await waitEvent("corrected-order");
     const next = JSON.stringify({
       ...paidPayload, id: 12346, admin_graphql_api_id: "gid://shopify/Order/12346",
       customer: { ...paidPayload.customer, email: "updated@example.test" },
@@ -128,6 +139,110 @@ describe("Shopify channel", () => {
     expect(orders).toHaveLength(2);
     expect(orders.every(({ paymentStatus }) => paymentStatus === "PAID")).toBe(true);
     expect(new Set(orders.map(({ customerId }) => customerId)).size).toBe(1);
+  });
+
+  it.each([
+    {
+      label: "a discount that cannot be divided across units",
+      payload: {
+        total_price: "29.00", total_tax: "0.00", total_shipping_price_set: undefined,
+        line_items: [{ ...paidPayload.line_items[0], quantity: 3, discount_allocations: [{ amount: "1.00" }] }],
+      },
+      reason: "Shopify's discounted price cannot be split evenly across units",
+    },
+    {
+      label: "prices that include tax",
+      payload: { total_price: "23.00", taxes_included: true },
+      reason: "Shopify prices include tax",
+    },
+    {
+      label: "tax that cannot be reproduced by a rate",
+      payload: {
+        total_price: "1000.01", total_tax: "0.01", total_shipping_price_set: undefined,
+        line_items: [{ ...paidPayload.line_items[0], quantity: 2, price: "500.00" }],
+      },
+      reason: "Profit.Doctor cannot match Shopify's tax to the cent",
+    },
+    {
+      label: "a current total that differs from the original",
+      payload: { current_total_price: "21.00" },
+      reason: "Shopify's current total differs from the original total",
+    },
+  ])("parks $label without posting", async ({ payload, reason }) => {
+    const db = testDb();
+    expect((await deliver(JSON.stringify({ ...paidPayload, ...payload }))).statusCode).toBe(200);
+    expect((await waitEvent("webhook-one", "PARKED")).error).toContain(reason);
+    expect(await db.salesOrder.count()).toBe(0);
+    expect(await db.customerInvoice.count()).toBe(0);
+    expect(await db.customerPayment.count()).toBe(0);
+  });
+
+  it("posts discounted items, net shipping and exact tax with a payment equal to the invoice", async () => {
+    const raw = JSON.stringify({
+      ...paidPayload, total_price: "20.74", current_total_price: "20.74", total_tax: undefined,
+      tax_lines: [{ price: "0.74" }],
+      shipping_lines: [{ price: "3.00", discounted_price: "3.00", discount_allocations: [{ amount: "1.00" }] }],
+      line_items: [{ ...paidPayload.line_items[0], discount_allocations: [{ amount: "2.00" }] }],
+    });
+    expect((await deliver(raw)).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    const order = await testDb().salesOrder.findFirstOrThrow({
+      where: { createdBy: "Shopify" }, include: { lines: true, invoices: { include: { lines: true, payments: true } } },
+    });
+    expect(order).toMatchObject({
+      shippingCents: 200, lines: [{ qtyOrdered: 2, unitPriceCents: 900 }],
+      invoices: [{ subtotalCents: 1800, shippingCents: 200, taxCents: 74, totalCents: 2074,
+        lines: [{ amountCents: 1800 }], payments: [{ method: "SHOPIFY", amountCents: 2074 }] }],
+    });
+    expect(order.invoices[0]!.payments[0]!.amountCents).toBe(order.invoices[0]!.totalCents);
+    await expectBooksSound();
+  });
+
+  it("rejects a second Shopify location for the same warehouse", async () => {
+    const map = (locationId: string, warehouseId: number | null) => app.inject({
+      method: "PUT", url: `/api/channels/${connectionId}/location-map`,
+      headers: { "x-profile": String(sample.profiles.admin.id) }, payload: { locationId, warehouseId },
+    });
+    const otherLocation = "gid://shopify/Location/556";
+    expect((await map(locationId, sample.ids.warehouse)).statusCode).toBe(200);
+    const duplicate = await map(otherLocation, sample.ids.warehouse);
+    expect(duplicate.statusCode, duplicate.body).toBe(400);
+    expect(duplicate.json().error).toBe("This warehouse is already mapped to another Shopify location.");
+    expect(await testDb().channelLocationMap.count({ where: { connectionId } })).toBe(1);
+    expect((await map(locationId, null)).statusCode).toBe(200);
+    expect((await map(otherLocation, sample.ids.warehouse)).statusCode).toBe(200);
+  });
+
+  it("remembers a Shopify cancellation that arrives before the paid order", async () => {
+    expect((await cancel()).statusCode).toBe(200);
+    await vi.waitFor(async () => {
+      expect((await testDb().channelEvent.findFirst({ where: { connectionId, externalId: "cancelled" } }))?.status)
+        .toMatch(/^(DONE|PARKED)$/);
+    });
+    expect((await deliver()).statusCode).toBe(200);
+    expect((await waitEvent("webhook-one", "PARKED")).error).toBe("The Shopify order was cancelled");
+    expect(await testDb().salesOrder.count()).toBe(0);
+    expect(await testDb().customerInvoice.count()).toBe(0);
+    expect(await testDb().customerPayment.count()).toBe(0);
+  });
+
+  it("refuses to ship a paid Shopify order while its cancellation needs review", async () => {
+    const db = testDb();
+    expect((await deliver()).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    const order = await db.salesOrder.findFirstOrThrow({ where: { createdBy: "Shopify" } });
+    expect((await cancel()).statusCode).toBe(200);
+    expect((await waitEvent("cancelled", "PARKED")).error).toContain("posted invoice");
+    const shipment = await app.inject({
+      method: "POST", url: `/api/sales-orders/${order.id}/ship`,
+      headers: { "x-profile": String(sample.profiles.admin.id) }, payload: {},
+    });
+    expect(shipment.statusCode, shipment.body).toBe(409);
+    expect(shipment.json().error).toBe("The Shopify order was cancelled. Review the cancellation before shipping.");
+    expect(await db.salesOrderLine.findFirst({ where: { salesOrderId: order.id } })).toMatchObject({ qtyShipped: 0 });
+    expect(await db.customerInvoice.findFirst({ where: { salesOrderId: order.id } })).toMatchObject({ status: "POSTED", paidCents: 2415 });
+    expect(await db.channelEvent.count({ where: { topic: "order.fulfill" } })).toBe(0);
+    await expectBooksSound();
   });
 
   it("registers the company-qualified webhook URL for every Shopify topic", async () => {
