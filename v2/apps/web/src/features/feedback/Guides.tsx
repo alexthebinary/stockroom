@@ -1,5 +1,5 @@
-import { List, Stack, Text, Title } from "@mantine/core";
-import type { ReactNode } from "react";
+import { List, SegmentedControl, Stack, Text, Title } from "@mantine/core";
+import { useState, type ReactNode } from "react";
 import { Card } from "../../components/Card";
 import scannerTest from "../../../../../docs/help/scanner-test-guide.md?raw";
 import shopifyTest from "../../../../../docs/help/shopify-test-guide.md?raw";
@@ -7,9 +7,9 @@ import shopifyStore from "../../../../../docs/help/shopify-test-store.md?raw";
 
 /** Step-by-step test guides for Serhii, kept in docs/help so the help assistant reads the same text. */
 const GUIDES = [
-  { id: "shopify-test", source: shopifyTest },
-  { id: "shopify-store", source: shopifyStore },
-  { id: "scanner-test", source: scannerTest },
+  { id: "shopify-test", label: "Shopify", source: shopifyTest },
+  { id: "shopify-store", label: "Test store data", source: shopifyStore },
+  { id: "scanner-test", label: "Scanner", source: scannerTest },
 ];
 
 /** Inline markdown used by the help pages: **bold**, *italic* and `code`. */
@@ -45,10 +45,14 @@ function Guide({ source }: { source: string }) {
 }
 
 export function Guides() {
+  const [current, setCurrent] = useState(GUIDES[0]!.id);
+  const guide = GUIDES.find(({ id }) => id === current) ?? GUIDES[0]!;
   return (
     <Stack gap="md">
       <Text c="dimmed" size="sm">Walk-throughs for testing new features. The help assistant knows them too.</Text>
-      {GUIDES.map((guide) => <Guide key={guide.id} source={guide.source} />)}
+      <SegmentedControl aria-label="Choose a guide" value={guide.id} onChange={setCurrent}
+        data={GUIDES.map(({ id, label }) => ({ value: id, label }))} fullWidth />
+      <Guide key={guide.id} source={guide.source} />
     </Stack>
   );
 }
