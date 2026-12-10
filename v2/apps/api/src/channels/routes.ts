@@ -5,11 +5,23 @@ import { currentCompanyId, MAIN, type Companies } from "../companies";
 import { inTx, type Db, type Prisma } from "../db";
 import { parse } from "../http";
 import { enqueueStock } from "./outbox";
-import { clientFor, shopDetails, shopifySecret, subscribeShopify, verifyShopifyHmac } from "./shopify/client";
+import { clientFor, encryptShopifySecret, SHOP_DOMAIN, shopLocations, shopName, shopifySecret, subscribeShopify, verifyShopifyHmac } from "./shopify/client";
 import { drainChannelEvents } from "./worker";
 
 export const CHANNEL_WEBHOOK_PATH = "/api/channels/:company/:connectionId/webhook";
 const connectionParam = z.object({ connectionId: z.string().min(1).max(100) });
+const connectionSummary = {
+  id: true, kind: true, shopDomain: true, clientId: true, enabled: true, defaultWarehouseId: true,
+} satisfies Prisma.ChannelConnectionSelect;
+const warehouseId = z.number().int().positive().nullable();
+const clientIdField = z.string().trim().min(1).max(200);
+const secretField = z.string().trim().min(1).max(500);
+
+async function checkWarehouse(db: Db, id: number | null | undefined) {
+  if (id != null && !await db.warehouse.findFirst({ where: { id, isActive: true }, select: { id: true } })) {
+    throw new DomainError("Choose an active warehouse.", 400);
+  }
+}
 
 export function registerChannels(app: FastifyInstance, db: Db, main: Db, companies?: Companies | null) {
   const running = new Map<Db, Promise<void>>();
@@ -99,7 +111,86 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
     return connection;
   }
 
-  app.post("/api/channels/:connectionId/test", async (request) => shopDetails(clientFor(await shopifyConnection(request))));
+  app.get("/api/channels", async () => db.channelConnection.findMany({
+    where: { kind: "SHOPIFY" }, select: connectionSummary, orderBy: { shopDomain: "asc" },
+  }));
+
+  app.post("/api/channels", async (request, reply) => {
+    const input = parse(z.object({
+      shopDomain: z.string().trim().toLowerCase().max(255).regex(SHOP_DOMAIN),
+      clientId: clientIdField, clientSecret: secretField, defaultWarehouseId: warehouseId.optional(),
+    }), request.body);
+    await checkWarehouse(db, input.defaultWarehouseId);
+    const created = await db.channelConnection.create({
+      data: {
+        kind: "SHOPIFY", shopDomain: input.shopDomain, clientId: input.clientId,
+        secretRef: encryptShopifySecret(input.clientSecret), defaultWarehouseId: input.defaultWarehouseId,
+      },
+      select: connectionSummary,
+    });
+    return reply.code(201).send(created);
+  });
+
+  app.put("/api/channels/:connectionId", async (request) => {
+    const connection = await shopifyConnection(request);
+    const input = parse(z.object({
+      clientId: clientIdField.optional(), clientSecret: secretField.optional(),
+      defaultWarehouseId: warehouseId.optional(), enabled: z.boolean().optional(),
+    }).strict(), request.body);
+    if (input.clientId && input.clientId !== connection.clientId && !input.clientSecret) {
+      throw new DomainError("Enter the client secret for the new client ID.", 400);
+    }
+    await checkWarehouse(db, input.defaultWarehouseId);
+    return db.channelConnection.update({
+      where: { id: connection.id },
+      data: {
+        clientId: input.clientId, defaultWarehouseId: input.defaultWarehouseId, enabled: input.enabled,
+        secretRef: input.clientSecret ? encryptShopifySecret(input.clientSecret) : undefined,
+      },
+      select: connectionSummary,
+    });
+  });
+
+  app.post("/api/channels/:connectionId/test", async (request) => {
+    const connection = await shopifyConnection(request);
+    return shopName(clientFor(connection));
+  });
+
+  app.get("/api/channels/:connectionId/locations", async (request) => {
+    const connection = await shopifyConnection(request);
+    const [locations, maps] = await Promise.all([
+      shopLocations(clientFor(connection)),
+      db.channelLocationMap.findMany({
+        where: { connectionId: connection.id }, select: { externalLocationId: true, warehouseId: true },
+      }),
+    ]);
+    const mapping = new Map(maps.map((row) => [row.externalLocationId, row.warehouseId]));
+    return locations.map(({ id, name }) => ({ id, name, warehouseId: mapping.get(id) ?? null }));
+  });
+
+  app.put("/api/channels/:connectionId/location-map", async (request) => {
+    const connection = await shopifyConnection(request);
+    const input = parse(z.object({
+      locationId: z.string().regex(/^gid:\/\/shopify\/Location\/[1-9]\d*$/).max(100),
+      warehouseId,
+    }), request.body);
+    await checkWarehouse(db, input.warehouseId);
+    const key = { connectionId: connection.id, externalLocationId: input.locationId };
+    if (input.warehouseId === null) await db.channelLocationMap.deleteMany({ where: key });
+    else await db.channelLocationMap.upsert({
+      where: { connectionId_externalLocationId: key },
+      create: { ...key, warehouseId: input.warehouseId }, update: { warehouseId: input.warehouseId },
+    });
+    return { id: input.locationId, warehouseId: input.warehouseId };
+  });
+
+  app.get("/api/channels/:connectionId/events", async (request) => {
+    const connection = await shopifyConnection(request);
+    return db.channelEvent.findMany({
+      where: { connectionId: connection.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50,
+      select: { id: true, topic: true, status: true, error: true, createdAt: true },
+    });
+  });
 
   app.post("/api/channels/:connectionId/subscribe", async (request) => {
     const connection = await shopifyConnection(request);

@@ -10,6 +10,7 @@ Explain the app and offer screen links. The assistant cannot inspect company rec
 - reports.md — Books check, Trial balance, Journal entries, Awaiting bill, To receive, Reorder, Stock value, Bundles and Inventory movement.
 - settings.md — team, warehouses, vendors, company, chart of accounts, account assignment and transaction map.
 - sales.md — sales orders, shipping, customer invoices, returns, payments and receivables.
+- sales-channels.md — connecting Shopify, mapping locations, pushing stock and reviewing events.
 - catalog-spreadsheet.md — changing prices and item details in Excel: download the catalog, upload or paste changes, the preview, and Bulk edit.
 
 The complete help pages are supplied to the assistant. If rereading is needed, use the page names without .md with read_wiki. Screen links come from go_to, not invented URLs. Report unanswered questions through the assistant's standard fallback so they can improve this wiki.

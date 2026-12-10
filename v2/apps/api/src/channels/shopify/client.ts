@@ -1,8 +1,8 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { DomainError } from "@pi/domain";
 
 export const SHOPIFY_API_VERSION = "2026-10";
 export const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
-export const SECRET_REF = /^SHOPIFY_[A-Z0-9_]+$/;
 export const WEBHOOK_TOPICS = ["ORDERS_PAID", "ORDERS_CANCELLED", "REFUNDS_CREATE"] as const;
 
 type Credentials = { shopDomain: string; clientId: string; clientSecret: string; apiVersion: string };
@@ -10,9 +10,37 @@ type GraphResult<T> = { data?: T; errors?: { message: string }[] };
 type Token = { value: string; expiresAt: number };
 const tokens = new Map<string, Promise<Token>>();
 
+const PREFIX = "encrypted:v1:";
+
+function key() {
+  const value = process.env.CHANNEL_SECRET_KEY;
+  if (!value || !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new DomainError("Ask your administrator to set CHANNEL_SECRET_KEY before saving Shopify credentials.", 409);
+  }
+  return Buffer.from(value, "hex");
+}
+
+export function encryptShopifySecret(secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key(), iv);
+  const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+  return PREFIX + Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64url");
+}
+
 export function shopifySecret(secretRef: string): string {
-  const secret = SECRET_REF.test(secretRef) ? process.env[secretRef] : undefined;
-  if (!secret) throw new Error("The Shopify client secret is missing from the server configuration");
+  if (secretRef.startsWith(PREFIX)) {
+    const encryptionKey = key();
+    try {
+      const encrypted = Buffer.from(secretRef.slice(PREFIX.length), "base64url");
+      const decipher = createDecipheriv("aes-256-gcm", encryptionKey, encrypted.subarray(0, 12));
+      decipher.setAuthTag(encrypted.subarray(12, 28));
+      return Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]).toString("utf8");
+    } catch {
+      throw new DomainError("The Shopify secret could not be read. Check the server key or enter the secret again.", 409);
+    }
+  }
+  const secret = /^SHOPIFY_[A-Z0-9_]+$/.test(secretRef) ? process.env[secretRef] : undefined;
+  if (!secret) throw new DomainError("The Shopify client secret is missing from the server configuration.", 409);
   return secret;
 }
 
@@ -87,6 +115,27 @@ export function shopDetails(client: ReturnType<typeof shopifyClient>) {
   return client.graph<{ shop: { name: string }; locations: { nodes: { id: string; name: string }[] } }>(
     `query ChannelShop { shop { name } locations(first: 100) { nodes { id name } } }`,
   );
+}
+
+export function shopName(client: ReturnType<typeof shopifyClient>) {
+  return client.graph<{ shop: { name: string } }>("query ChannelShopName { shop { name } }");
+}
+
+export async function shopLocations(client: ReturnType<typeof shopifyClient>) {
+  type Location = { id: string; name: string };
+  const locations: Location[] = [];
+  let after: string | null = null;
+  do {
+    const page: { locations: { nodes: Location[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } =
+      await client.graph(`query ChannelLocations($after: String) {
+        locations(first: 100, after: $after) { nodes { id name } pageInfo { hasNextPage endCursor } }
+      }`, { after });
+    locations.push(...page.locations.nodes);
+    const { endCursor, hasNextPage } = page.locations.pageInfo;
+    if (hasNextPage && (!endCursor || endCursor === after)) throw new Error("Shopify did not return the next locations page");
+    after = hasNextPage ? endCursor : null;
+  } while (after);
+  return locations;
 }
 
 export async function subscribeShopify(client: ReturnType<typeof shopifyClient>, uri: string) {
