@@ -3,7 +3,7 @@
 We have a Shopify test store with fake products and a test payment gateway. A test company is already connected to it, so you do not need to enter any keys:
 
 - Test company: **Shopify test**. Open **Settings > Companies** and switch to it.
-- Shopify store: `profitdoctor-dev.myshopify.com`
+- Shopify store: `profitdoctor-dev.myshopify.com`. The shop pages ask for a password: `profit` (Shopify keeps a password on test stores; the Shopify admin does not need it).
 - Client ID: `040412fae0ecb555b843aae4736dbee0`
 - Client secret: already saved in the Shopify test company (it stays hidden). It is not written here on purpose: Alex can give it to you privately if you connect a new test company.
 - Warehouses: **MAIN** (mapped to Shopify's *Shop location*) and **SHOW** (mapped to *My Custom Location*).
