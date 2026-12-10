@@ -10,6 +10,9 @@ import { shopifyGid } from "./client";
 const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/).transform((value) => Math.round(Number(value) * 100));
 const id = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().regex(/^[1-9]\d*$/)]);
 const optionalText = z.string().trim().nullish();
+const discountAllocations = z.array(z.object({ amount: money })).default([]);
+const discountCents = (allocations: { amount: number }[]) => allocations.reduce((sum, { amount }) => sum + amount, 0);
+const MAX_CENTS = 2_147_483_647;
 const orderIdFields = { id: id.optional(), admin_graphql_api_id: z.string().regex(/^gid:\/\/shopify\/Order\/[1-9]\d*$/).optional() };
 const paidOrder = z.object({
   ...orderIdFields,
@@ -21,16 +24,21 @@ const paidOrder = z.object({
   contact_email: optionalText,
   customer: z.object({ id: id.optional(), first_name: optionalText, last_name: optionalText, email: optionalText, phone: optionalText }).nullish(),
   total_price: money,
-  total_tax: money.default(0),
+  current_total_price: money.optional(),
+  taxes_included: z.boolean().optional(),
+  total_tax: money.optional(),
+  tax_lines: z.array(z.object({ price: money })).default([]),
   total_shipping_price_set: z.object({ shop_money: z.object({ amount: money }) }).optional(),
-  shipping_lines: z.array(z.object({ price: money, discounted_price: money.optional() })).default([]),
+  shipping_lines: z.array(z.object({
+    price: money, discounted_price: money.optional(), discount_allocations: discountAllocations,
+  })).default([]),
   line_items: z.array(z.object({
     sku: optionalText,
     variant_id: id.nullish(),
     quantity: z.number().int().positive().max(1_000_000),
     price: money,
     total_discount: money.default(0),
-    discount_allocations: z.array(z.object({ amount: money })).default([]),
+    discount_allocations: discountAllocations,
   })).min(1),
 });
 
@@ -77,21 +85,36 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`channel-order:${connectionId}:${externalId}`}, 0))::text`;
   const key = { connectionId, externalId, kind: "ORDER" as const };
   const link = await tx.channelLink.findUnique({ where: { connectionId_kind_externalId: key } });
+  const cancellationKey = { connectionId, externalOrderId: externalId };
   if (event.topic === "orders/cancelled") {
-    if (!link) throw new ParkChannelEvent("The cancelled Shopify order has no local order link");
-    await lockOrder(tx, link.localId);
+    // Take the same order lock as shipping before recording the cancellation.
+    if (link) await lockOrder(tx, link.localId);
+    await tx.channelOrderCancellation.upsert({
+      where: { connectionId_externalOrderId: cancellationKey },
+      create: { ...cancellationKey, salesOrderId: link?.localId },
+      update: { salesOrderId: link?.localId },
+    });
+    if (!link) return;
     const order = await tx.salesOrder.findUniqueOrThrow({ where: { id: link.localId }, include: { lines: true, invoices: true } });
     if (order.lifecycle === State.soLifecycle.CANCELED) return;
-    if (order.lines.some((line) => line.qtyShipped > 0)) throw new ParkChannelEvent("The Shopify order has already shipped");
+    // Return the review reason so the worker commits the cancellation marker.
+    if (order.lines.some((line) => line.qtyShipped > 0)) return "The Shopify order has already shipped";
     if (order.invoices.some((invoice) => invoice.status === State.customerInvoice.POSTED)) {
-      throw new ParkChannelEvent("The Shopify order has a posted invoice. Review its payment and credit before cancelling");
+      return "The Shopify order has a posted invoice. Review its payment and credit before cancelling";
     }
     await tx.salesOrder.update({ where: { id: order.id }, data: { lifecycle: State.soLifecycle.CANCELED } });
     await audit(tx, actor, "so.cancelled", "SalesOrder", order.id);
     return;
   }
+  if (await tx.channelOrderCancellation.findUnique({ where: { connectionId_externalOrderId: cancellationKey } })) {
+    throw new ParkChannelEvent("The Shopify order was cancelled");
+  }
   if (link) return;
   const order = paidOrder.parse(event.payload);
+  if (order.taxes_included) throw new ParkChannelEvent("Shopify prices include tax. Review the order before importing it.");
+  if (order.current_total_price !== undefined && order.current_total_price !== order.total_price) {
+    throw new ParkChannelEvent("Shopify's current total differs from the original total. Review the order before importing it.");
+  }
   const company = await tx.company.findUnique({ where: { id: 1 }, select: { currency: true } });
   if (order.currency && order.currency !== (company?.currency ?? "USD")) {
     throw new ParkChannelEvent(`Shopify order currency ${order.currency} differs from the company currency`);
@@ -105,7 +128,7 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
   }
   if (!warehouseId) throw new ParkChannelEvent("No Shopify location or default warehouse is configured");
 
-  const indexed = new Map<string, { itemId: number; qtyOrdered: number; amountCents: number }>();
+  const indexed = new Map<string, { itemId: number; qtyOrdered: number; unitPriceCents: number }>();
   const variantIds = new Map<string, number>();
   for (const line of order.line_items) {
     if (!line.sku) throw new ParkChannelEvent("A Shopify line is missing a SKU");
@@ -113,12 +136,19 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
     if (!item) throw new ParkChannelEvent(`Unknown SKU: ${line.sku}`);
     const prior = indexed.get(line.sku);
     const qtyOrdered = line.quantity + (prior?.qtyOrdered ?? 0);
-    const allocated = line.discount_allocations.reduce((sum, { amount }) => sum + amount, 0);
-    const amountCents = (prior?.amountCents ?? 0) + line.price * line.quantity - (allocated || line.total_discount);
-    if (amountCents < 0 || amountCents > 2_147_483_647 || qtyOrdered > 2_147_483_647) {
+    const discount = line.discount_allocations.length ? discountCents(line.discount_allocations) : line.total_discount;
+    const amountCents = line.price * line.quantity - discount;
+    if (amountCents < 0 || amountCents > MAX_CENTS || qtyOrdered > 2_147_483_647) {
       throw new ParkChannelEvent(`Invalid quantity or price for SKU: ${line.sku}`);
     }
-    indexed.set(line.sku, { itemId: item.id, qtyOrdered, amountCents });
+    if (amountCents % line.quantity !== 0) {
+      throw new ParkChannelEvent(`Shopify's discounted price cannot be split evenly across units of ${line.sku}.`);
+    }
+    const unitPriceCents = amountCents / line.quantity;
+    if (prior && prior.unitPriceCents !== unitPriceCents) {
+      throw new ParkChannelEvent(`Shopify charged different unit prices for ${line.sku}. Review the order before importing it.`);
+    }
+    indexed.set(line.sku, { itemId: item.id, qtyOrdered, unitPriceCents });
     if (line.variant_id) {
       const variant = shopifyGid("ProductVariant", line.variant_id);
       if (variantIds.has(variant) && variantIds.get(variant) !== item.id) {
@@ -127,16 +157,30 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
       variantIds.set(variant, item.id);
     }
   }
-  const lines = [...indexed.values()].map(({ itemId, qtyOrdered, amountCents }) => ({
-    itemId, qtyOrdered, unitPriceCents: Math.round(amountCents / qtyOrdered),
-  }));
-  const shippingCents = order.total_shipping_price_set?.shop_money.amount ??
-    order.shipping_lines.reduce((sum, line) => sum + (line.discounted_price ?? line.price), 0);
+  const lines = [...indexed.values()];
+  let shippingCents = order.total_shipping_price_set?.shop_money.amount;
+  if (shippingCents === undefined || order.shipping_lines.some((line) => line.discount_allocations.length || line.discounted_price !== undefined)) {
+    shippingCents = order.shipping_lines.reduce((sum, line) => {
+      const net = line.discount_allocations.length
+        ? line.price - discountCents(line.discount_allocations)
+        : line.discounted_price ?? line.price;
+      if (net < 0 || net > line.price) throw new ParkChannelEvent("Review the Shopify shipping discount before importing this order.");
+      return sum + net;
+    }, 0);
+  }
   const subtotalCents = lines.reduce((sum, line) => sum + line.qtyOrdered * line.unitPriceCents, 0);
   const taxableCents = subtotalCents + shippingCents;
-  const taxRateBps = taxableCents === 0 ? 0 : Math.min(10000, Math.round(order.total_tax * 10000 / taxableCents));
-  if (salesTotals(subtotalCents, shippingCents, taxRateBps).totalCents > 2_147_483_647) {
+  const taxCents = order.total_tax ?? order.tax_lines.reduce((sum, line) => sum + line.price, 0);
+  if (taxableCents + taxCents > MAX_CENTS || order.total_price > MAX_CENTS) {
     throw new ParkChannelEvent("The Shopify order exceeds the supported invoice total");
+  }
+  const taxRateBps = taxableCents === 0 ? 0 : Math.min(10000, Math.round(taxCents * 10000 / taxableCents));
+  const totals = salesTotals(subtotalCents, shippingCents, taxRateBps);
+  if (totals.taxCents !== taxCents) {
+    throw new ParkChannelEvent("Profit.Doctor cannot match Shopify's tax to the cent. Review the order before importing it.");
+  }
+  if (totals.totalCents !== order.total_price) {
+    throw new ParkChannelEvent("Shopify's order total does not match the items, shipping and tax. Review the order before importing it.");
   }
   const customerId = await resolveCustomer(tx, connectionId, order);
   const salesOrder = await createSalesOrder(tx, actor, {
@@ -154,7 +198,4 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
   await payCustomerInvoice(tx, actor, invoice.id, {
     method: "SHOPIFY", amountCents: invoice.totalCents, paidAt: order.processed_at, memo: externalId,
   });
-  if (Math.abs(order.total_price - invoice.totalCents) > 1) {
-    return `Shopify total ${order.total_price} cents; posted invoice ${invoice.totalCents} cents`;
-  }
 }

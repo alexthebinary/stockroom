@@ -26,12 +26,12 @@ export async function drainChannelEvents(db: Db) {
       const event = await tx.channelEvent.findUniqueOrThrow({ where: { id: job.id }, include: { connection: true } });
       await tx.$executeRaw`SAVEPOINT channel_work`;
       try {
-        let warning: string | undefined;
+        let parkReason: string | undefined;
         if (event.direction === "OUT") await pushShopifyEvent(tx, event.connection, event);
-        else warning = await applyShopifyEvent(tx, event.connection, event);
+        else parkReason = await applyShopifyEvent(tx, event.connection, event);
         await tx.channelEvent.update({
           where: { id: event.id },
-          data: { status: warning ? "PARKED" : "DONE", error: warning ?? null, attempts: { increment: 1 } },
+          data: { status: parkReason ? "PARKED" : "DONE", error: parkReason ?? null, attempts: { increment: 1 } },
         });
       } catch (error) {
         await tx.$executeRaw`ROLLBACK TO SAVEPOINT channel_work`;

@@ -816,6 +816,7 @@ model SalesOrder {
   customer Customer?           @relation(fields: [customerId], references: [id])
   lines    SalesOrderLine[]
   invoices CustomerInvoice[]
+  channelCancellations ChannelOrderCancellation[]
 
   @@index([customerId])
   @@index([lifecycle])
@@ -1088,6 +1089,7 @@ model ChannelConnection {
   locations ChannelLocationMap[]
   events    ChannelEvent[]
   links     ChannelLink[]
+  orderCancellations ChannelOrderCancellation[]
 
   @@unique([kind, shopDomain])
 }
@@ -1099,6 +1101,7 @@ model ChannelLocationMap {
   connection         ChannelConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
   @@id([connectionId, externalLocationId])
+  @@unique([connectionId, warehouseId])
   @@index([warehouseId])
 }
 
@@ -1130,4 +1133,16 @@ model ChannelLink {
 
   @@id([connectionId, kind, externalId])
   @@index([kind, localId])
+}
+
+/// A channel can cancel an order before there is a local sales order to link.
+model ChannelOrderCancellation {
+  connectionId    String
+  externalOrderId String
+  salesOrderId    Int?
+  connection      ChannelConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  salesOrder      SalesOrder?       @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+
+  @@id([connectionId, externalOrderId])
+  @@index([salesOrderId])
 }

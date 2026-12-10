@@ -2,7 +2,7 @@ import { DomainError } from "@pi/domain";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { currentCompanyId, MAIN, type Companies } from "../companies";
-import { inTx, type Db, type Prisma } from "../db";
+import { inTx, Prisma, type Db } from "../db";
 import { parse } from "../http";
 import { enqueueStock } from "./outbox";
 import { clientFor, encryptShopifySecret, SHOP_DOMAIN, shopLocations, shopName, shopifySecret, subscribeShopify, verifyShopifyHmac } from "./shopify/client";
@@ -177,10 +177,19 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
     await checkWarehouse(db, input.warehouseId);
     const key = { connectionId: connection.id, externalLocationId: input.locationId };
     if (input.warehouseId === null) await db.channelLocationMap.deleteMany({ where: key });
-    else await db.channelLocationMap.upsert({
-      where: { connectionId_externalLocationId: key },
-      create: { ...key, warehouseId: input.warehouseId }, update: { warehouseId: input.warehouseId },
-    });
+    else {
+      try {
+        await db.channelLocationMap.upsert({
+          where: { connectionId_externalLocationId: key },
+          create: { ...key, warehouseId: input.warehouseId }, update: { warehouseId: input.warehouseId },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+          throw new DomainError("This warehouse is already mapped to another Shopify location.", 400);
+        }
+        throw error;
+      }
+    }
     return { id: input.locationId, warehouseId: input.warehouseId };
   });
 

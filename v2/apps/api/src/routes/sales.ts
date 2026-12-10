@@ -205,6 +205,9 @@ export async function shipSalesOrder(
   await lockOrder(tx, id);
   const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true } });
   if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
+  if (await tx.channelOrderCancellation.findFirst({ where: { salesOrderId: id }, select: { salesOrderId: true } })) {
+    throw new DomainError("The Shopify order was cancelled. Review the cancellation before shipping.", 409);
+  }
   const wanted = lines ?? so.lines.filter((l) => shipTarget(l) > l.qtyShipped).map((l) => ({ lineId: l.id, qty: shipTarget(l) - l.qtyShipped }));
   if (wanted.length === 0) throw new DomainError(`${so.number} has nothing left to ship`, 409);
   if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be shipped only once per shipment", 400);
