@@ -70,6 +70,23 @@ Other reasons you may see under **Needs review**:
 
 **Failed** is different: it means a temporary problem (Shopify did not answer, for example). Profit.Doctor tries again by itself.
 
+## 8. Scanner: count stock with the phone camera
+
+Use a phone, in the **Shopify test** company.
+
+1. Give the item a barcode to scan. Easiest: **Stock > Inventory**, open the item's actions and choose **Print label**. The label carries the item's barcode, or its SKU when it has none. You can also scan the barcode straight off a screen, or add the product's own barcode to the item.
+2. Open **Stock > Scanner** and choose the warehouse (**MAIN**).
+3. Choose **Open scanner**. The first time, allow the camera when the phone asks. Aim the barcode into the white frame. A buzz and a lime frame mean it counted. Orange means check the screen.
+4. Scan the same item again to add one more, or use the minus and plus buttons, or type the number you counted.
+5. **Review** lists only the items whose count differs from what Profit.Doctor has on hand. Items you did not count are left alone.
+6. **Finish count** posts every difference as one stock adjustment (an ADJ document).
+
+**Check in Shopify:** for a linked item, the available quantity follows the new count within a few seconds. Sales channels shows a *stock.push* event marked **Done**.
+
+Also try the scanner on **Receive** (**Open scanner** while receiving a purchase order) the same way.
+
+Coming next: **Photo of label**. Photograph a product label and Profit.Doctor reads the name, SKU and barcode, finds the item, or fills in a new item for you to check. We will tell you when it is live.
+
 ## What is safe
 
 - If Shopify sends the same order twice, only one sales order is created.
