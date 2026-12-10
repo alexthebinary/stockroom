@@ -11,7 +11,7 @@ We have a Shopify test store with fake products and a test payment gateway. A te
 - Client ID: `040412fae0ecb555b843aae4736dbee0`
 - Client secret: already saved in the Shopify test company (it stays hidden). It is not written here on purpose: Alex can give it to you privately if you connect a new test company.
 - Warehouses: **MAIN** (mapped to Shopify's *Shop location*) and **SHOW** (mapped to *My Custom Location*).
-- Items and SKUs, the same in both apps: `01-007-000158` XAG P150Max Drone, `02-005-00085` P150 Controller, `09-017-00069` XAG CM13600S Charger, `14-007-00339` Hub Reduction Motor.
+- Items and SKUs, the same in both apps: a small robotics catalogue of 11 items with 20 in MAIN each. Humanoids: `01-007-000158` Unitree G1, `RB-UNI-H2` Unitree H2, `RB-AGI-A2` AgiBot A2, `RB-AGI-X2` AgiBot X2. Quadrupeds: `02-005-00085` Unitree Go2, `RB-UNI-B2` Unitree B2. Robotic arms: `09-017-00069` Unitree Z1, `RB-ARM-C3` C3 collaborative arm. Parts: `14-007-00339` joint actuator, `RB-GRP-010` gripper, `RB-BAT-050` battery pack. Prices in the test store are for testing only.
 
 In the Shopify test company, steps 1 to 3 below are done. Open **Settings > Sales channels**, choose **Test connection** to see it work, and start at step 4. To place orders in step 5 you use the test store's Shopify admin: you have been invited as a store administrator (an email from Shopify; accept it within 7 days and set up a passkey or two-step sign-in). Then open `https://admin.shopify.com/store/profitdoctor-dev`.
 
@@ -85,7 +85,7 @@ Use a phone, in the **Shopify test** company.
 
 Also try the scanner on **Receive** (**Open scanner** while receiving a purchase order) the same way.
 
-Coming next: **Photo of label**. Photograph a product label and Profit.Doctor reads the name, SKU and barcode, finds the item, or fills in a new item for you to check. We will tell you when it is live.
+**Photo of label.** On **Stock > Scanner**, choose **Photo of label** and photograph a product label. Profit.Doctor reads the name, brand, SKU, barcode and model number. If one of them matches an item, it adds that item to the count. If not, it opens a new item filled in from the label: check every field, especially the barcode and serial, then save. Try it on a printed label from step 1, then on a real box label.
 
 ## What is safe
 
