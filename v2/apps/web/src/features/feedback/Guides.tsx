@@ -1,10 +1,16 @@
 import { List, Stack, Text, Title } from "@mantine/core";
 import type { ReactNode } from "react";
 import { Card } from "../../components/Card";
+import scannerTest from "../../../../../docs/help/scanner-test-guide.md?raw";
 import shopifyTest from "../../../../../docs/help/shopify-test-guide.md?raw";
+import shopifyStore from "../../../../../docs/help/shopify-test-store.md?raw";
 
 /** Step-by-step test guides for Serhii, kept in docs/help so the help assistant reads the same text. */
-const GUIDES = [{ id: "shopify-test", source: shopifyTest }];
+const GUIDES = [
+  { id: "shopify-test", source: shopifyTest },
+  { id: "shopify-store", source: shopifyStore },
+  { id: "scanner-test", source: scannerTest },
+];
 
 /** Inline markdown used by the help pages: **bold**, *italic* and `code`. */
 function inline(text: string): ReactNode[] {
@@ -27,6 +33,9 @@ function Guide({ source }: { source: string }) {
           const lines = block.split("\n");
           if (lines.every((line) => line.startsWith("- "))) {
             return <List key={i} spacing={4}>{lines.map((line, j) => <List.Item key={j}>{inline(line.slice(2))}</List.Item>)}</List>;
+          }
+          if (lines.every((line) => /^\d+\. /.test(line))) {
+            return <List key={i} type="ordered" spacing={4}>{lines.map((line, j) => <List.Item key={j}>{inline(line.replace(/^\d+\. /, ""))}</List.Item>)}</List>;
           }
           return <Text key={i}>{inline(block.replace(/\n/g, " "))}</Text>;
         })}

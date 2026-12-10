@@ -1,21 +1,6 @@
 # Testing the Shopify connection, step by step
 
-This is a walk-through for a first test of Shopify with Profit.Doctor. It takes about 20 minutes. Do it in a **test company**, so your real books are not touched.
-
-## Our test store (already connected)
-
-We have a Shopify test store with fake products and a test payment gateway. A test company is already connected to it, so you do not need to enter any keys:
-
-- Test company: **Shopify test**. Open **Settings > Companies** and switch to it.
-- Shopify store: `profitdoctor-dev.myshopify.com`
-- Client ID: `040412fae0ecb555b843aae4736dbee0`
-- Client secret: already saved in the Shopify test company (it stays hidden). It is not written here on purpose: Alex can give it to you privately if you connect a new test company.
-- Warehouses: **MAIN** (mapped to Shopify's *Shop location*) and **SHOW** (mapped to *My Custom Location*).
-- Items and SKUs, the same in both apps: a small robotics catalogue of 11 items with 20 in MAIN each. Humanoids: `01-007-000158` Unitree G1, `RB-UNI-H2` Unitree H2, `RB-AGI-A2` AgiBot A2, `RB-AGI-X2` AgiBot X2. Quadrupeds: `02-005-00085` Unitree Go2, `RB-UNI-B2` Unitree B2. Robotic arms: `09-017-00069` Unitree Z1, `RB-ARM-C3` C3 collaborative arm. Parts: `14-007-00339` joint actuator, `RB-GRP-010` gripper, `RB-BAT-050` battery pack. Prices in the test store are for testing only.
-
-In the Shopify test company, steps 1 to 3 below are done. Open **Settings > Sales channels**, choose **Test connection** to see it work, and start at step 4. To place orders in step 5 you use the test store's Shopify admin: you have been invited as a store administrator (an email from Shopify; accept it within 7 days and set up a passkey or two-step sign-in). Then open `https://admin.shopify.com/store/profitdoctor-dev`.
-
-To try a fresh connection of your own, create a new test company in **Settings > Companies** (it starts empty) and follow every step.
+This is a walk-through for a first test of Shopify with Profit.Doctor. It takes about 20 minutes. Do it in a **test company**, so your real books are not touched. The **Shopify test** company is already connected to our test store: see the *Shopify test store data* guide for its address, keys, warehouses and items, and start at step 4.
 
 ## 1. Get the shop ready
 
@@ -69,23 +54,6 @@ Other reasons you may see under **Needs review**:
 - *The Shopify order has a posted invoice* (a cancellation): cancel or credit it yourself after checking the payment.
 
 **Failed** is different: it means a temporary problem (Shopify did not answer, for example). Profit.Doctor tries again by itself.
-
-## 8. Scanner: count stock with the phone camera
-
-Use a phone, in the **Shopify test** company.
-
-1. Give the item a barcode to scan. Easiest: **Stock > Inventory**, open the item's actions and choose **Print label**. The label carries the item's barcode, or its SKU when it has none. You can also scan the barcode straight off a screen, or add the product's own barcode to the item.
-2. Open **Stock > Scanner** and choose the warehouse (**MAIN**).
-3. Choose **Open scanner**. The first time, allow the camera when the phone asks. Aim the barcode into the white frame. A buzz and a lime frame mean it counted. Orange means check the screen.
-4. Scan the same item again to add one more, or use the minus and plus buttons, or type the number you counted.
-5. **Review** lists only the items whose count differs from what Profit.Doctor has on hand. Items you did not count are left alone.
-6. **Finish count** posts every difference as one stock adjustment (an ADJ document).
-
-**Check in Shopify:** for a linked item, the available quantity follows the new count within a few seconds. Sales channels shows a *stock.push* event marked **Done**.
-
-Also try the scanner on **Receive** (**Open scanner** while receiving a purchase order) the same way.
-
-**Photo of label.** On **Stock > Scanner**, choose **Photo of label** and photograph a product label. Profit.Doctor reads the name, brand, SKU, barcode and model number. If one of them matches an item, it adds that item to the count. If not, it opens a new item filled in from the label: check every field, especially the barcode and serial, then save. Try it on a printed label from step 1, then on a real box label.
 
 ## What is safe
 
