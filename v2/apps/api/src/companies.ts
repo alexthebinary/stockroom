@@ -78,6 +78,20 @@ export class Companies {
     }
   }
 
+  dbFor(id: string): Db | undefined {
+    return id === MAIN ? this.main : this.clients.get(id);
+  }
+
+  companyIds(): string[] {
+    return [MAIN, ...this.clients.keys()];
+  }
+
+  runInCompany<T>(id: string, work: (db: Db) => T): T {
+    const db = this.dbFor(id);
+    if (!db) throw new DomainError("That company was not found", 404);
+    return current.run({ id, db }, () => work(db));
+  }
+
   /** onRequest hook: run the rest of the request inside its company. */
   hook = (request: { headers: Record<string, unknown>; url: string }, _reply: unknown, done: (error?: Error) => void) => {
     const raw = request.headers["x-company"];

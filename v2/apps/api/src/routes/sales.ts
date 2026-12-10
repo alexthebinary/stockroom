@@ -5,6 +5,7 @@ import type { Deps } from "../app";
 import { AGING_BUCKETS, DAY, agingBucket } from "../aging";
 import { outstandingAt, receivableHistory } from "../aging-history";
 import { audit } from "../audit";
+import { enqueueFulfillment, type ShipmentTracking } from "../channels/outbox";
 import { inTx, Prisma, type Db, type Tx } from "../db";
 import { actorOf, idParam, notFound, parse } from "../http";
 import { postEntry, reverseEntry } from "../ledger";
@@ -199,7 +200,7 @@ export async function shipSalesOrder(
   { tx, actor }: { tx: Tx; actor: string },
   id: number,
   lines?: { lineId: number; qty: number }[],
-  options: { allowReverseFlow?: boolean } = {},
+  options: { allowReverseFlow?: boolean; tracking?: ShipmentTracking } = {},
 ) {
   await lockOrder(tx, id);
   const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true } });
@@ -259,6 +260,7 @@ export async function shipSalesOrder(
     }
     await audit(tx, actor, "so.shipped", "SalesOrder", so.id, { docNumber, valueCents: 0 });
     const order = await refreshSalesOrder(tx, id);
+    await enqueueFulfillment(tx, order, docNumber, plan, options.tracking);
     return { docNumber, valueCents: 0, lines: plan.map(({ line, qty }) => ({ itemId: line.itemId, qty, valueCents: 0 })), order };
   }
   const issued: { lineId: number; itemId: number; qty: number; valueCents: number }[] = [];
@@ -339,6 +341,7 @@ export async function shipSalesOrder(
   }
   await audit(tx, actor, "so.shipped", "SalesOrder", so.id, { docNumber, valueCents });
   const order = await refreshSalesOrder(tx, id);
+  await enqueueFulfillment(tx, order, docNumber, plan, options.tracking);
   return { docNumber, valueCents, lines: issued.map(({ itemId, qty, valueCents: issuedValue }) => ({ itemId, qty, valueCents: issuedValue })), order };
 }
 
@@ -365,6 +368,206 @@ async function presentOrders(db: Db, orders: { customerId: number | null; lines:
   ]);
   const itemsById = new Map(items.map((item) => [item.id, item]));
   return { customers, itemsById };
+}
+
+export async function createSalesOrder(tx: Tx, actor: string, body: { customerId: number; warehouseId: number; notes?: string; shippingCents?: number; taxRatePct?: number; lines: z.infer<typeof lineBody>[] }) {
+  const customer = await tx.customer.findUnique({ where: { id: body.customerId } });
+  if (!customer || !customer.isActive) throw new DomainError("That customer was not found", 400);
+  const warehouse = await tx.warehouse.findUnique({ where: { id: body.warehouseId } });
+  if (!warehouse || !warehouse.isActive) throw new DomainError("That warehouse was not found", 400);
+  await assertSellable(tx, body.lines);
+  const number = await nextNumber(tx, "SO");
+  const so = await tx.salesOrder.create({
+    data: {
+      number,
+      customerId: customer.id,
+      ...addressSnapshot(customer),
+      warehouseId: warehouse.id,
+      notes: body.notes,
+      shippingCents: body.shippingCents ?? 0,
+      taxRateBps: bpsOf(body.taxRatePct ?? 0),
+      createdBy: actor,
+      lines: { create: body.lines.map((l) => ({ itemId: l.itemId, qtyOrdered: l.qtyOrdered, unitPriceCents: l.unitPriceCents })) },
+    },
+    include: { lines: true },
+  });
+  await audit(tx, actor, "so.created", "SalesOrder", so.id, { number });
+  return so;
+}
+
+export async function invoiceSalesOrder(tx: Tx, actor: string, id: number, body: { lines?: { lineId: number; qty: number }[] } = {}) {
+  const [lockedCustomer] = await tx.$queryRaw<{ id: number }[]>`
+    SELECT c.id FROM "SalesOrder" s JOIN "Customer" c ON c.id = s."customerId"
+    WHERE s.id = ${id} FOR SHARE OF c`;
+  await lockOrder(tx, id);
+  const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true, customer: true, invoices: true } });
+  if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
+  if (!so.customer) throw new DomainError(`${so.number} needs a customer before it can be invoiced`, 400);
+  if (so.customer.id !== lockedCustomer?.id) throw new DomainError(`${so.number} changed customers. Reload it.`, 409);
+  const open = so.lines.filter((l) => shipTarget(l) > l.qtyInvoiced);
+  const wanted = body.lines ?? open.map((l) => ({ lineId: l.id, qty: shipTarget(l) - l.qtyInvoiced }));
+  if (wanted.length === 0) throw new DomainError(`${so.number} is already invoiced`, 409);
+  if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be invoiced only once per invoice", 400);
+  const billAndHold = await billAndHoldFor(tx, so);
+  const priced = wanted.map((ask) => {
+    const line = so.lines.find((l) => l.id === ask.lineId);
+    if (!line) throw new DomainError("That line is not on this sales order", 400);
+    const left = shipTarget(line) - line.qtyInvoiced;
+    if (ask.qty > left) throw new DomainError(`Only ${left} left to invoice on that line`, 409);
+    const qtyToCost = billAndHold ? ask.qty : Math.max(0, Math.min(ask.qty, line.qtyShipped - line.qtyCosted));
+    const cogsCents = billAndHold ? 0 : costOfShippedUnits(line, qtyToCost);
+    return { line, qty: ask.qty, amountCents: ask.qty * line.unitPriceCents, qtyToCost, cogsCents };
+  });
+  const subtotalCents = priced.reduce((s, l) => s + l.amountCents, 0);
+  // Shipping & handling is billed once: whatever earlier posted invoices have not already charged.
+  const billedShipping = so.invoices.filter((i) => i.status === State.customerInvoice.POSTED).reduce((s, i) => s + i.shippingCents, 0);
+  const totals = salesTotals(subtotalCents, Math.max(0, so.shippingCents - billedShipping), so.taxRateBps);
+  const totalCents = totals.totalCents;
+  if (subtotalCents <= 0) throw new DomainError(`${so.number} has no amount left to invoice`, 409);
+  const invoiceDate = new Date();
+  const termsDays = so.customer.termsDays;
+  const number = await nextNumber(tx, "INV");
+  const invoice = await tx.customerInvoice.create({
+    data: {
+      number,
+      status: State.customerInvoice.DRAFT,
+      customerId: so.customer.id,
+      ...addressSnapshot(so.customer),
+      salesOrderId: so.id,
+      invoiceDate,
+      termsDays,
+      dueDate: dueDateFor(invoiceDate, termsDays),
+      subtotalCents,
+      shippingCents: totals.shippingCents,
+      taxRateBps: totals.taxRateBps,
+      taxCents: totals.taxCents,
+      totalCents,
+      lines: {
+        create: priced.map((l) => ({
+          salesOrderLineId: l.line.id,
+          itemId: l.line.itemId,
+          qty: l.qty,
+          unitPriceCents: l.line.unitPriceCents,
+          amountCents: l.amountCents,
+          qtyCosted: l.qtyToCost,
+          cogsCents: l.cogsCents,
+        })),
+      },
+    },
+    include: { lines: true },
+  });
+  if (billAndHold) {
+    const skus = new Map((await tx.item.findMany({
+      where: { id: { in: priced.map((line) => line.line.itemId) } },
+      select: { id: true, sku: true },
+    })).map((item) => [item.id, item.sku]));
+    for (const line of priced) {
+      const alreadyShipped = Math.min(line.qty, line.line.preInvoiceShippedQty);
+      try {
+        const { costCents, lots } = await invoiceOwnedUnits({ tx, actor }, {
+          itemId: line.line.itemId, warehouseId: so.warehouseId, docNumber: number,
+          counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
+        }, line.line.id, line.qty, alreadyShipped);
+        line.cogsCents = costCents;
+        const invoiceLine = invoice.lines.find((row) => row.salesOrderLineId === line.line.id)!;
+        await tx.customerInvoiceLine.update({
+          where: { id: invoiceLine.id },
+          data: { cogsCents: costCents, custodialStock: { create: lots } },
+        });
+        await tx.salesOrderLine.update({
+          where: { id: line.line.id },
+          data: { preInvoiceShippedQty: { decrement: alreadyShipped } },
+        });
+      } catch (error) {
+        // issueCost remains the safety net; the SKU tells the clerk which line failed.
+        if (error instanceof DomainError && error.message.includes("on hand and costed")) {
+          throw new DomainError(`${skus.get(line.line.itemId) ?? "Item"}: ${error.message}`, error.status);
+        }
+        throw error;
+      }
+    }
+  }
+  await transition({
+    machine: "customerInvoice",
+    to: State.customerInvoice.POSTED,
+    label: number,
+    apply: async (sources, to) => (await tx.customerInvoice.updateMany({
+      where: { id: invoice.id, status: { in: sources } },
+      data: { status: to, postedAt: invoiceDate, postedBy: actor },
+    })).count,
+    current: async () => (await tx.customerInvoice.findUnique({ where: { id: invoice.id }, select: { status: true } }))?.status ?? null,
+  });
+  await postEntry(tx, {
+    event: "INVOICE_POSTED",
+    date: invoiceDate,
+    sourceType: "CUSTOMER_INVOICE",
+    sourceId: invoice.id,
+    actor,
+    memo: `${number} · ${so.number}`,
+    lines: [
+      { role: "receivable" as const, amountCents: totalCents, customerId: so.customer.id },
+      { role: "revenue" as const, amountCents: subtotalCents },
+      { role: "shippingRevenue" as const, amountCents: totals.shippingCents },
+      { role: "salesTaxPayable" as const, amountCents: totals.taxCents },
+      ...priced.flatMap((l) => [
+        { role: "cogs" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
+        { role: billAndHold ? "inventoryOnHand" as const : "inventoryOutbound" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
+      ]),
+    ],
+  });
+  for (const l of priced) {
+    await tx.salesOrderLine.update({
+      where: { id: l.line.id },
+      data: { qtyInvoiced: { increment: l.qty }, qtyCosted: { increment: l.qtyToCost }, cogsCents: { increment: l.cogsCents } },
+    });
+  }
+  await audit(tx, actor, "invoice.posted", "CustomerInvoice", invoice.id, { number, totalCents, salesOrderId: so.id });
+  await refreshSalesOrder(tx, id);
+  return tx.customerInvoice.findUniqueOrThrow({ where: { id: invoice.id }, include: { lines: true } });
+}
+
+export async function payCustomerInvoice(tx: Tx, actor: string, id: number, body: { amountCents: number; method: string; paidAt?: Date; memo?: string | null }) {
+  const locked = await tx.$queryRaw<{ id: number }[]>`SELECT "id" FROM "CustomerInvoice" WHERE "id" = ${id} FOR UPDATE`;
+  if (locked.length === 0) throw notFound("Invoice");
+  const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id } });
+  if (invoice.status !== State.customerInvoice.POSTED) throw new DomainError("Only a posted invoice can be paid", 409);
+  const paidAt = body.paidAt ?? new Date();
+  if (paidAt.getTime() > Date.now() + 60_000) throw new DomainError("A payment can't be dated in the future", 400);
+  const returns = await tx.salesReturn.findMany({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { totalCents: true } });
+  const open = invoiceOpenCents(invoice, returns);
+  if (body.amountCents > open) {
+    throw new DomainError(open <= 0 ? `${invoice.number} has nothing left to pay` : `Only $${(open / 100).toFixed(2)} is open on ${invoice.number}`, 409);
+  }
+  if (invoice.salesOrderId) await lockOrder(tx, invoice.salesOrderId);
+  const number = await nextNumber(tx, "CP");
+  const payment = await tx.customerPayment.create({
+    data: {
+      number,
+      customerId: invoice.customerId,
+      invoiceId: invoice.id,
+      amountCents: body.amountCents,
+      method: body.method,
+      paidAt,
+      memo: body.memo ?? null,
+      actor,
+    },
+  });
+  await postEntry(tx, {
+    event: "CUSTOMER_PAYMENT",
+    date: paidAt,
+    sourceType: "CUSTOMER_PAYMENT",
+    sourceId: payment.id,
+    actor,
+    memo: `${number} · ${invoice.number}`,
+    lines: [
+      { role: "bank" as const, amountCents: body.amountCents },
+      { role: "receivable" as const, amountCents: body.amountCents, customerId: invoice.customerId },
+    ],
+  });
+  await tx.customerInvoice.update({ where: { id }, data: { paidCents: { increment: body.amountCents } } });
+  if (invoice.salesOrderId) await refreshSalesOrder(tx, invoice.salesOrderId);
+  await audit(tx, actor, "customerPayment.posted", "CustomerPayment", payment.id, { number, invoiceId: id, amountCents: body.amountCents });
+  return payment;
 }
 
 export function registerSales(app: FastifyInstance, { db }: Deps) {
@@ -476,30 +679,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       request.body,
     );
     const actor = actorOf(request);
-    return inTx(db, async (tx) => {
-      const customer = await tx.customer.findUnique({ where: { id: body.customerId } });
-      if (!customer || !customer.isActive) throw new DomainError("That customer was not found", 400);
-      const warehouse = await tx.warehouse.findUnique({ where: { id: body.warehouseId } });
-      if (!warehouse || !warehouse.isActive) throw new DomainError("That warehouse was not found", 400);
-      await assertSellable(tx, body.lines);
-      const number = await nextNumber(tx, "SO");
-      const so = await tx.salesOrder.create({
-        data: {
-          number,
-          customerId: customer.id,
-          ...addressSnapshot(customer),
-          warehouseId: warehouse.id,
-          notes: body.notes,
-          shippingCents: body.shippingCents ?? 0,
-          taxRateBps: bpsOf(body.taxRatePct ?? 0),
-          createdBy: actor,
-          lines: { create: body.lines.map((l) => ({ itemId: l.itemId, qtyOrdered: l.qtyOrdered, unitPriceCents: l.unitPriceCents })) },
-        },
-        include: { lines: true },
-      });
-      await audit(tx, actor, "so.created", "SalesOrder", so.id, { number });
-      return so;
-    });
+    return inTx(db, (tx) => createSalesOrder(tx, actor, body));
   });
 
   app.put("/api/sales-orders/:id", async (request) => {
@@ -581,10 +761,17 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
   app.post("/api/sales-orders/:id/ship", async (request) => {
     const { id } = parse(idParam, request.params);
     const body = parse(
-      z.object({ lines: z.array(z.object({ lineId: z.number().int().positive(), qty: z.number().int().positive() })).min(1).optional() }),
+      z.object({
+        lines: z.array(z.object({ lineId: z.number().int().positive(), qty: z.number().int().positive() })).min(1).optional(),
+        tracking: z.object({
+          number: z.string().trim().min(1).max(200),
+          company: z.string().trim().min(1).max(200).optional(),
+          url: z.string().trim().url().max(2000).optional(),
+        }).optional(),
+      }),
       request.body,
     );
-    return inTx(db, (tx) => shipSalesOrder({ tx, actor: actorOf(request) }, id, body.lines));
+    return inTx(db, (tx) => shipSalesOrder({ tx, actor: actorOf(request) }, id, body.lines, { tracking: body.tracking }));
   });
 
   /** Invoice whatever is still uninvoiced, or the quantities named, at the order price. Posts immediately. */
@@ -595,136 +782,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       request.body ?? {},
     );
     const actor = actorOf(request);
-    return inTx(db, async (tx) => {
-      const [lockedCustomer] = await tx.$queryRaw<{ id: number }[]>`
-        SELECT c.id FROM "SalesOrder" s JOIN "Customer" c ON c.id = s."customerId"
-        WHERE s.id = ${id} FOR SHARE OF c`;
-      await lockOrder(tx, id);
-      const so = await tx.salesOrder.findUniqueOrThrow({ where: { id }, include: { lines: true, customer: true, invoices: true } });
-      if (so.lifecycle !== State.soLifecycle.OPEN) throw new DomainError(`${so.number} is cancelled`, 409);
-      if (!so.customer) throw new DomainError(`${so.number} needs a customer before it can be invoiced`, 400);
-      if (so.customer.id !== lockedCustomer?.id) throw new DomainError(`${so.number} changed customers. Reload it.`, 409);
-      const open = so.lines.filter((l) => shipTarget(l) > l.qtyInvoiced);
-      const wanted = body.lines ?? open.map((l) => ({ lineId: l.id, qty: shipTarget(l) - l.qtyInvoiced }));
-      if (wanted.length === 0) throw new DomainError(`${so.number} is already invoiced`, 409);
-      if (new Set(wanted.map((l) => l.lineId)).size !== wanted.length) throw new DomainError("Each line can be invoiced only once per invoice", 400);
-      const billAndHold = await billAndHoldFor(tx, so);
-      const priced = wanted.map((ask) => {
-        const line = so.lines.find((l) => l.id === ask.lineId);
-        if (!line) throw new DomainError("That line is not on this sales order", 400);
-        const left = shipTarget(line) - line.qtyInvoiced;
-        if (ask.qty > left) throw new DomainError(`Only ${left} left to invoice on that line`, 409);
-        const qtyToCost = billAndHold ? ask.qty : Math.max(0, Math.min(ask.qty, line.qtyShipped - line.qtyCosted));
-        const cogsCents = billAndHold ? 0 : costOfShippedUnits(line, qtyToCost);
-        return { line, qty: ask.qty, amountCents: ask.qty * line.unitPriceCents, qtyToCost, cogsCents };
-      });
-      const subtotalCents = priced.reduce((s, l) => s + l.amountCents, 0);
-      // Shipping & handling is billed once: whatever earlier posted invoices have not already charged.
-      const billedShipping = so.invoices.filter((i) => i.status === State.customerInvoice.POSTED).reduce((s, i) => s + i.shippingCents, 0);
-      const totals = salesTotals(subtotalCents, Math.max(0, so.shippingCents - billedShipping), so.taxRateBps);
-      const totalCents = totals.totalCents;
-      if (subtotalCents <= 0) throw new DomainError(`${so.number} has no amount left to invoice`, 409);
-      const invoiceDate = new Date();
-      const termsDays = so.customer.termsDays;
-      const number = await nextNumber(tx, "INV");
-      const invoice = await tx.customerInvoice.create({
-        data: {
-          number,
-          status: State.customerInvoice.DRAFT,
-          customerId: so.customer.id,
-          ...addressSnapshot(so.customer),
-          salesOrderId: so.id,
-          invoiceDate,
-          termsDays,
-          dueDate: dueDateFor(invoiceDate, termsDays),
-          subtotalCents,
-          shippingCents: totals.shippingCents,
-          taxRateBps: totals.taxRateBps,
-          taxCents: totals.taxCents,
-          totalCents,
-          lines: {
-            create: priced.map((l) => ({
-              salesOrderLineId: l.line.id,
-              itemId: l.line.itemId,
-              qty: l.qty,
-              unitPriceCents: l.line.unitPriceCents,
-              amountCents: l.amountCents,
-              qtyCosted: l.qtyToCost,
-              cogsCents: l.cogsCents,
-            })),
-          },
-        },
-        include: { lines: true },
-      });
-      if (billAndHold) {
-        const skus = new Map((await tx.item.findMany({
-          where: { id: { in: priced.map((line) => line.line.itemId) } },
-          select: { id: true, sku: true },
-        })).map((item) => [item.id, item.sku]));
-        for (const line of priced) {
-          const alreadyShipped = Math.min(line.qty, line.line.preInvoiceShippedQty);
-          try {
-            const { costCents, lots } = await invoiceOwnedUnits({ tx, actor }, {
-              itemId: line.line.itemId, warehouseId: so.warehouseId, docNumber: number,
-              counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
-            }, line.line.id, line.qty, alreadyShipped);
-            line.cogsCents = costCents;
-            const invoiceLine = invoice.lines.find((row) => row.salesOrderLineId === line.line.id)!;
-            await tx.customerInvoiceLine.update({
-              where: { id: invoiceLine.id },
-              data: { cogsCents: costCents, custodialStock: { create: lots } },
-            });
-            await tx.salesOrderLine.update({
-              where: { id: line.line.id },
-              data: { preInvoiceShippedQty: { decrement: alreadyShipped } },
-            });
-          } catch (error) {
-            // issueCost remains the safety net; the SKU tells the clerk which line failed.
-            if (error instanceof DomainError && error.message.includes("on hand and costed")) {
-              throw new DomainError(`${skus.get(line.line.itemId) ?? "Item"}: ${error.message}`, error.status);
-            }
-            throw error;
-          }
-        }
-      }
-      await transition({
-        machine: "customerInvoice",
-        to: State.customerInvoice.POSTED,
-        label: number,
-        apply: async (sources, to) => (await tx.customerInvoice.updateMany({
-          where: { id: invoice.id, status: { in: sources } },
-          data: { status: to, postedAt: invoiceDate, postedBy: actor },
-        })).count,
-        current: async () => (await tx.customerInvoice.findUnique({ where: { id: invoice.id }, select: { status: true } }))?.status ?? null,
-      });
-      await postEntry(tx, {
-        event: "INVOICE_POSTED",
-        date: invoiceDate,
-        sourceType: "CUSTOMER_INVOICE",
-        sourceId: invoice.id,
-        actor,
-        memo: `${number} · ${so.number}`,
-        lines: [
-          { role: "receivable" as const, amountCents: totalCents, customerId: so.customer.id },
-          { role: "revenue" as const, amountCents: subtotalCents },
-          { role: "shippingRevenue" as const, amountCents: totals.shippingCents },
-          { role: "salesTaxPayable" as const, amountCents: totals.taxCents },
-          ...priced.flatMap((l) => [
-            { role: "cogs" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
-            { role: billAndHold ? "inventoryOnHand" as const : "inventoryOutbound" as const, amountCents: l.cogsCents, itemId: l.line.itemId, soLineId: l.line.id },
-          ]),
-        ],
-      });
-      for (const l of priced) {
-        await tx.salesOrderLine.update({
-          where: { id: l.line.id },
-          data: { qtyInvoiced: { increment: l.qty }, qtyCosted: { increment: l.qtyToCost }, cogsCents: { increment: l.cogsCents } },
-        });
-      }
-      await audit(tx, actor, "invoice.posted", "CustomerInvoice", invoice.id, { number, totalCents, salesOrderId: so.id });
-      await refreshSalesOrder(tx, id);
-      return tx.customerInvoice.findUniqueOrThrow({ where: { id: invoice.id }, include: { lines: true } });
-    });
+    return inTx(db, (tx) => invoiceSalesOrder(tx, actor, id, body));
   });
 
   app.get("/api/customer-invoices", async () => {
@@ -865,49 +923,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
       request.body,
     );
     const actor = actorOf(request);
-    return inTx(db, async (tx) => {
-      const locked = await tx.$queryRaw<{ id: number }[]>`SELECT "id" FROM "CustomerInvoice" WHERE "id" = ${id} FOR UPDATE`;
-      if (locked.length === 0) throw notFound("Invoice");
-      const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id } });
-      if (invoice.status !== State.customerInvoice.POSTED) throw new DomainError("Only a posted invoice can be paid", 409);
-      const paidAt = body.paidAt ?? new Date();
-      if (paidAt.getTime() > Date.now() + 60_000) throw new DomainError("A payment can't be dated in the future", 400);
-      const returns = await tx.salesReturn.findMany({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { totalCents: true } });
-      const open = invoiceOpenCents(invoice, returns);
-      if (body.amountCents > open) {
-        throw new DomainError(open <= 0 ? `${invoice.number} has nothing left to pay` : `Only $${(open / 100).toFixed(2)} is open on ${invoice.number}`, 409);
-      }
-      if (invoice.salesOrderId) await lockOrder(tx, invoice.salesOrderId);
-      const number = await nextNumber(tx, "CP");
-      const payment = await tx.customerPayment.create({
-        data: {
-          number,
-          customerId: invoice.customerId,
-          invoiceId: invoice.id,
-          amountCents: body.amountCents,
-          method: body.method,
-          paidAt,
-          memo: body.memo ?? null,
-          actor,
-        },
-      });
-      await postEntry(tx, {
-        event: "CUSTOMER_PAYMENT",
-        date: paidAt,
-        sourceType: "CUSTOMER_PAYMENT",
-        sourceId: payment.id,
-        actor,
-        memo: `${number} · ${invoice.number}`,
-        lines: [
-          { role: "bank" as const, amountCents: body.amountCents },
-          { role: "receivable" as const, amountCents: body.amountCents, customerId: invoice.customerId },
-        ],
-      });
-      await tx.customerInvoice.update({ where: { id }, data: { paidCents: { increment: body.amountCents } } });
-      if (invoice.salesOrderId) await refreshSalesOrder(tx, invoice.salesOrderId);
-      await audit(tx, actor, "customerPayment.posted", "CustomerPayment", payment.id, { number, invoiceId: id, amountCents: body.amountCents });
-      return payment;
-    });
+    return inTx(db, (tx) => payCustomerInvoice(tx, actor, id, body));
   });
 
   app.post("/api/customers/:id/refunds", async (request) => {

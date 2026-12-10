@@ -5,6 +5,7 @@ import type { Clarifier } from "./ai/clarifier";
 import type { HelpModel } from "./ai/help";
 import type { JevHelp } from "./ai/jev";
 import type { Reader } from "./ai/reader";
+import { CHANNEL_WEBHOOK_PATH, registerChannels } from "./channels/routes";
 import { type Companies, scopedDb } from "./companies";
 import type { Db } from "./db";
 import type { Profile } from "./generated/prisma/client";
@@ -98,7 +99,11 @@ export function buildApp(input: Deps): FastifyInstance {
   });
 
   app.decorateRequest("profile", null);
-  if (deps.companies) app.addHook("onRequest", deps.companies.hook);
+  const companies = deps.companies;
+  if (companies) app.addHook("onRequest", (request, reply, done) => {
+    if (request.routeOptions.url === CHANNEL_WEBHOOK_PATH) return done();
+    return companies.hook(request, reply, done);
+  });
 
   /**
    * "Who's working" — no sign-in (operator decision). The device sends the
@@ -107,7 +112,7 @@ export function buildApp(input: Deps): FastifyInstance {
    * booked to nobody.
    */
   app.addHook("preHandler", async (request) => {
-    if (request.routeOptions.url === MAIL_TEST_PATH) return;
+    if (request.routeOptions.url === MAIL_TEST_PATH || request.routeOptions.url === CHANNEL_WEBHOOK_PATH) return;
     const raw = request.headers["x-profile"];
     if (raw) {
       const id = Number(raw);
@@ -166,6 +171,7 @@ export function buildApp(input: Deps): FastifyInstance {
   registerTransactionMap(app, deps);
   registerPurchasing(app, deps);
   registerSales(app, deps);
+  registerChannels(app, deps.db, main, deps.companies);
   registerSalesReturns(app, deps);
   registerReturns(app, deps);
   registerPayables(app, deps);
