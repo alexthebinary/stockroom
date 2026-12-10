@@ -116,7 +116,6 @@ export function CompaniesModal({ opened, onClose }: { opened: boolean; onClose: 
  */
 export function TestCompanyPill() {
   const list = useCompanies();
-  const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState(() => {
     try { return sessionStorage.getItem("pi.company-recovery") === "yes"; } catch { return false; }
   });
@@ -128,7 +127,6 @@ export function TestCompanyPill() {
       switchCompany(null);
     }
   }, [gone]);
-  const here = list.data?.companies.find((c) => c.id === list.data?.current);
   const dismissNotice = () => {
     setNotice(false);
     try { sessionStorage.removeItem("pi.company-recovery"); } catch { /* Storage may be blocked. */ }
@@ -147,16 +145,9 @@ export function TestCompanyPill() {
       </AlertBanner>
     </div>
   ) : null;
-  if (!stored || !here?.test) return recovery;
-  return (
-    <>
-      {recovery}
-      <button type="button" className="no-print test-company-pill" onClick={() => setOpen(true)} aria-label={`Test company ${here.name}. Switch company`}>
-        Test company: {here.name} · Switch
-      </button>
-      <CompaniesModal opened={open} onClose={() => setOpen(false)} />
-    </>
-  );
+  // The floating "Test company · Switch" pill covered page controls; Settings shows the test-company
+  // notice with Switch instead. Only the recovery banner (a deleted test company) stays here.
+  return recovery;
 }
 
 export function TestCompanyNotice() {

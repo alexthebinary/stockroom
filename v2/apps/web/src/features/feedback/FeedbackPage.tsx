@@ -16,7 +16,7 @@ import { Questions, RecordGroups, type TeamQuestion } from "./Questions";
 import { Guides } from "./Guides";
 import { Suggestions } from "./Suggestions";
 
-const STATUS_LABEL = { OPEN: "Open", DONE: "Done", WONTFIX: "Won't fix" } as const;
+const STATUS_LABEL = { OPEN: "Open", DONE: "Done" } as const;
 type Tab = keyof typeof STATUS_LABEL | "ATTENTION" | "QUESTIONS" | "DESIGN" | "GUIDES";
 type FeedbackNote = Note & { turns?: { role: string; content: string }[] };
 
@@ -41,7 +41,7 @@ export function FeedbackPage() {
   useEffect(() => {
     if (defaultStatus) setSelectedStatus((current) => current ?? defaultStatus);
   }, [defaultStatus]);
-  const apiStatus = status === "DONE" || status === "WONTFIX" ? status : "OPEN";
+  const apiStatus = status === "DONE" ? status : "OPEN";
   const notes = useQuery({ queryKey: ["feedback", "all", apiStatus], queryFn: () => get<FeedbackNote[]>(`/feedback?status=${apiStatus}&turns=1`), enabled: apiStatus !== "OPEN" });
   const sorted = [...(apiStatus === "OPEN" ? open.data ?? [] : notes.data ?? [])].sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)));
   const rows = status === "ATTENTION" ? waiting : sorted;
@@ -127,9 +127,6 @@ export function FeedbackPage() {
                       <>
                         <Button size="xs" variant="default" onClick={() => setNoteStatus(note.id, "DONE")}>
                           Done
-                        </Button>
-                        <Button size="xs" variant="subtle" onClick={() => setNoteStatus(note.id, "WONTFIX")}>
-                          Won't fix
                         </Button>
                       </>
                     ) : (
