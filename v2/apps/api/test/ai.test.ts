@@ -1,10 +1,13 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import Anthropic from "@anthropic-ai/sdk";
-import { describe, expect, it, vi } from "vitest";
-import { createClaudeReader, imageFromDataUrl, MODEL, type PackingSlip, type ParseClient, type Reader } from "../src/ai/reader";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createClaudeReader, createReader, imageFromDataUrl, MODEL, type PackingSlip, type ParseClient, type Reader } from "../src/ai/reader";
 import { client, ok, sampleCompany } from "./helpers";
 
 const PIXEL = "data:image/png;base64,iVBORw0KGgo=";
 const image = imageFromDataUrl(PIXEL)!;
+const emptyLabel = { name: null, brand: null, sku: null, barcode: null, serial: null, modelNumber: null, packQty: null, confident: false };
 
 function stubClient(respond: () => unknown) {
   const parse = vi.fn(async (_params: unknown) => respond());
@@ -48,7 +51,7 @@ describe("the Claude reader", () => {
 describe("reading a packing slip at the dock", () => {
   const fake = (slip: PackingSlip): Reader => ({
     readPackingSlip: async () => ({ ok: true, data: slip, model: MODEL }),
-    readLabel: async () => ({ ok: true, data: { serial: "SN-0042", barcode: "012345678912", productName: null, modelNumber: null, confident: true }, model: MODEL }),
+    readLabel: async () => ({ ok: true, data: { ...emptyLabel, serial: "SN-0042", barcode: "012345678912", productName: null, confident: true }, model: MODEL }),
   });
 
   it("matches the vendor, the PO and each line to our records, as a proposal", async () => {
@@ -88,5 +91,83 @@ describe("reading a packing slip at the dock", () => {
     expect(ok(await c.clerk.post("/api/ai/read-slip", { image: PIXEL })).body).toEqual({ available: false });
     const withReader = client(c.profiles.clerk.id, fake({ vendorName: null, poNumber: null, documentNumber: null, documentDate: null, isInvoice: false, lines: [] }));
     expect((await withReader.post("/api/ai/read-slip", { image: "data:image/png;base64,***" })).status).toBe(400);
+  });
+});
+
+describe("reading a product label with Workers AI", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reports availability, prefers Workers AI for labels, and matches exact identifiers in order", async () => {
+    const model = "@cf/meta/llama-3.2-11b-vision-instruct";
+    const secret = "unit-test-label-secret";
+    let text = "";
+    const requests: { authorized: boolean; image: string; prompt: string }[] = [];
+    const worker = createServer(async (request, response) => {
+      if (request.method !== "POST" || request.url !== "/internal/ai/label") {
+        response.writeHead(404).end();
+        return;
+      }
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const authorized = request.headers["x-ai-secret"] === secret;
+      requests.push({ ...body, authorized });
+      if (!authorized) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text, model }));
+    });
+    worker.listen(0, "127.0.0.1");
+    await once(worker, "listening");
+    try {
+      const address = worker.address();
+      if (!address || typeof address === "string") throw new Error("Workers AI stub did not start");
+      vi.stubEnv("AI_URL", `http://127.0.0.1:${address.port}/internal/ai/label`);
+      vi.stubEnv("AI_SECRET", secret);
+      vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+
+      const c = await sampleCompany();
+      const workersOnly = client(c.profiles.clerk.id, createReader());
+      expect(ok(await workersOnly.get("/api/ai/status")).body).toEqual({ available: true, packingSlip: false, clarify: false });
+      expect(ok(await workersOnly.post("/api/ai/read-slip", { image: PIXEL })).body).toEqual({ available: false });
+
+      vi.stubEnv("ANTHROPIC_API_KEY", "unit-test-claude-key");
+      const reader = createReader();
+      expect(reader?.readPackingSlip).toBeTypeOf("function");
+      const clerk = client(c.profiles.clerk.id, reader);
+      const read = async (output: string) => {
+        text = output;
+        return ok(await clerk.post("/api/ai/read-label", { image: PIXEL, vendorId: c.ids.supplier })).body;
+      };
+
+      const label = { ...emptyLabel, name: "Widget", brand: "Acme", sku: "sample-robot", barcode: "0012345678905", modelNumber: "SAMPLE-WIDGET-OB", packQty: 6, confident: true };
+      const fenced = ["Printed label (in the form {key: value}):", "```json", JSON.stringify(label), "```", "End."].join("\n");
+      expect(await read(fenced)).toMatchObject({
+        ok: true,
+        model,
+        label,
+        match: { via: "BARCODE", itemId: c.ids.widget, item: { name: "Sample Widget", trackingMode: "NONE" } },
+      });
+      expect(requests[0]).toMatchObject({ authorized: true, image: PIXEL, prompt: expect.stringContaining("JSON") });
+
+      // A printed barcode that happens to equal a SKU, and a vendor SKU, must
+      // not take priority over the exact printed item SKU or model number.
+      expect(await read(JSON.stringify({ ...label, barcode: "SAMPLE-ROBOT", sku: " sample-widget " }))).toMatchObject({
+        match: { via: "SKU", itemId: c.ids.widget },
+      });
+      expect(await read(JSON.stringify({ ...label, barcode: "SS-100", sku: "SS-200", modelNumber: "012345678912" }))).toMatchObject({
+        match: { via: "BARCODE", itemId: c.ids.robot },
+      });
+      expect(await read(JSON.stringify({ ...emptyLabel, modelNumber: "sample-widget" }))).toMatchObject({
+        match: { via: "SKU", itemId: c.ids.widget },
+      });
+      expect(await read(JSON.stringify({ ...emptyLabel, name: "Sample Widget" }))).toMatchObject({ ok: true, match: null });
+      for (const junk of ["unreadable", "{}!", JSON.stringify(emptyLabel), JSON.stringify({ ...label, packQty: 1.5 })]) {
+        expect(await read(junk)).toMatchObject({ available: true, ok: false, reason: "unreadable" });
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => worker.close((error) => error ? reject(error) : resolve()));
+    }
   });
 });

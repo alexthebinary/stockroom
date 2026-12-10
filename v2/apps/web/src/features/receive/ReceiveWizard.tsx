@@ -254,7 +254,7 @@ function WhereStep({ warehouses, value, onPick }: { warehouses: Warehouse[]; val
 
 function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: number; wantedPo: number | null; onStart: (who: { vendorId?: number | null; poId?: number | null }) => void; onBack?: () => void }) {
   const expected = useQuery({ queryKey: ["expected", warehouseId], queryFn: () => get<Expected>(`/receiving/expected?warehouseId=${warehouseId}`) });
-  const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<{ available: boolean }>("/ai/status") });
+  const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<{ available: boolean; packingSlip?: boolean }>("/ai/status") });
   const orders = offerablePurchaseOrders(expected.data ?? []).sort((a, b) => Number(b.id === wantedPo) - Number(a.id === wantedPo));
   const missingWanted = wantedPo != null && expected.data != null && !orders.some((po) => po.id === wantedPo);
   return (
@@ -298,7 +298,7 @@ function WhoStep({ warehouseId, wantedPo, onStart, onBack }: { warehouseId: numb
           <Loader size="sm" />
         )}
       </Card>
-      {ai.data?.available ? (
+      {ai.data?.available && ai.data.packingSlip !== false ? (
         <Group gap="xs" wrap="nowrap">
           <IconFileText size={16} aria-hidden="true" />
           <Text size="sm" c="dimmed">
@@ -322,7 +322,7 @@ type Line = { key: string; itemId: number | null; item: Item | null; code: strin
 function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: Session; step: number; onStep: (n: number) => void; onDone: (r: Result, lines: Line[]) => void; onAbandon: () => void }) {
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   const expected = useQuery({ queryKey: ["expected", session.warehouseId], queryFn: () => get<Expected>(`/receiving/expected?warehouseId=${session.warehouseId}`) });
-  const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<{ available: boolean }>("/ai/status") });
+  const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<{ available: boolean; packingSlip?: boolean }>("/ai/status") });
   const events = useLiveQuery(() => eventsFor(session.id), [session.id]) ?? [];
   const [scanning, setScanning] = useState(false);
   const [pendingSerialFor, setPendingSerialFor] = useState<Item | null>(null);
@@ -561,7 +561,7 @@ function ScanAndCheck({ session, step, onStep, onDone, onAbandon }: { session: S
             setPendingSerialFor(null);
           }}
           prompt={pendingSerialFor ? `Now scan the serial for ${pendingSerialFor.name}` : undefined}
-          onPhoto={ai.data?.available ? readSlip : undefined}
+          onPhoto={ai.data?.available && ai.data.packingSlip !== false ? readSlip : undefined}
         >
           <Group justify="space-between">
             <Text fw={600} style={{ color: "var(--hero-text)" }}>

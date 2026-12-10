@@ -3,6 +3,15 @@
 > **Retired 2026-12-01.** profit.doctor now runs on Cloudflare (Worker + container, `../deploy/cloudflare/`) with the database on Neon.
 > Deploy: `sh v2/deploy/ship.sh`. This runbook is kept for running the stack on a machine again.
 
+## Label photos on Cloudflare
+
+Set `AI_URL` to `https://profit.doctor/internal/ai/label` and set a dedicated
+`AI_SECRET` on the Worker. The Worker passes both to the container. Set
+`LABEL_MODEL` on the Worker to override the default Workers AI model.
+
+Before first use of the default Llama 3.2 vision model, accept Meta's terms
+once for the Cloudflare account by sending `{"prompt":"agree"}` to the model.
+Follow [Cloudflare's license acceptance instructions](https://developers.cloudflare.com/workers-ai/guides/tutorials/llama-vision-tutorial/#1-agree-to-metas-license).
 
 The Dell runs the app and its database. A **Cloudflare Tunnel** gives it an
 HTTPS address with no router port-forwarding and no certificates to manage:

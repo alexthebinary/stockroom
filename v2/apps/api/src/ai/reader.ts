@@ -3,11 +3,8 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 
 /**
- * Claude reads what a barcode can't: a packing slip, a label with a printed
- * serial. Its answer is only ever a PROPOSAL — matched to the catalog by our
- * own code and confirmed by the clerk line by line. It never creates items,
- * never posts anything, and when it can't help (no key, a refusal, an
- * unreadable photo, an outage) the clerk carries on by hand.
+ * Readers extract what's printed. The API matches identifiers against the
+ * catalog, and the clerk can still enter details by hand.
  */
 
 export const MODEL = "claude-opus-5-5";
@@ -32,19 +29,23 @@ export const PackingSlip = z.object({
 });
 export type PackingSlip = z.infer<typeof PackingSlip>;
 
-export const Label = z.object({
+const LabelFields = z.object({
   serial: z.string().nullable().describe("The unit's serial number (S/N, SN, Serial No.). Null if none is printed."),
   barcode: z.string().nullable().describe("A product barcode number (UPC/EAN/GTIN) printed under a barcode, digits only."),
-  productName: z.string().nullable(),
-  modelNumber: z.string().nullable(),
+  name: z.string().nullable().describe("The printed product name."),
+  brand: z.string().nullable().describe("The printed brand or manufacturer."),
+  sku: z.string().nullable().describe("The printed SKU or part number, separate from the serial and model numbers."),
+  modelNumber: z.string().nullable().describe("The printed model number."),
+  packQty: z.number().int().positive().nullable().describe("Units per pack, only when explicitly printed."),
   confident: z.boolean().describe("False if the serial was partly obscured or ambiguous (0/O, 1/I/l, 5/S, 8/B)."),
 });
+export const Label = LabelFields.extend({ productName: z.string().nullable().describe("The printed product name, also returned as name.") });
 export type Label = z.infer<typeof Label>;
 
 export type ReadResult<T> = { ok: true; data: T; model: string } | { ok: false; reason: "refused" | "unreadable" | "unavailable"; message: string };
 
 export type Reader = {
-  readPackingSlip(image: ImageInput): Promise<ReadResult<PackingSlip>>;
+  readPackingSlip?(image: ImageInput): Promise<ReadResult<PackingSlip>>;
   readLabel(image: ImageInput): Promise<ReadResult<Label>>;
 };
 
@@ -63,14 +64,19 @@ Prices are in US dollars as plain numbers.
 A warehouse clerk will check every line you return against the boxes in front of them.`;
 
 const LABEL_INSTRUCTIONS = `You are reading a photo of a product label or carton at a warehouse dock.
-Find the unit's serial number and any product barcode number printed as digits. Copy characters exactly; do not correct or complete them.
+Extract the printed product name, brand, SKU or part number, model number, units per pack, serial number and barcode number where present. Copy characters exactly; do not correct or complete them. Read only the digits printed under a product barcode.
 If the serial is partly hidden or a character is ambiguous (0/O, 1/I/l, 5/S, 8/B), still give your best reading but set confident to false.
 Use null for anything not shown.`;
+
+const WORKERS_LABEL_PROMPT = `${LABEL_INSTRUCTIONS}
+Return only one JSON object with these keys and no extra text:
+{"name":null,"brand":null,"sku":null,"modelNumber":null,"packQty":null,"serial":null,"barcode":null,"confident":false}
+Use strings for text, a positive integer for packQty when printed, and a boolean for confident. Keep barcode and serial numbers as strings, including leading zeroes.`;
 
 /** The slice of the SDK the reader uses, so tests can stand in for it. */
 export type ParseClient = { beta: { messages: { parse: Anthropic["beta"]["messages"]["parse"] } } };
 
-export function createClaudeReader(client: ParseClient): Reader {
+export function createClaudeReader(client: ParseClient): Required<Reader> {
   async function read<T>(schema: z.ZodType<T>, instructions: string, image: ImageInput, prompt: string): Promise<ReadResult<T>> {
     try {
       const response = await client.beta.messages.parse({
@@ -105,8 +111,47 @@ export function createClaudeReader(client: ParseClient): Reader {
   };
 }
 
-/** Configured from ANTHROPIC_API_KEY. Without it, there is no reader and the app hides it. */
+const workerReply = z.object({ text: z.string(), model: z.string() });
+
+export function createWorkersAiReader(url: string, secret: string): Reader {
+  return {
+    async readLabel(image) {
+      const unavailable = { ok: false, reason: "unavailable", message: "The photo reader is unavailable. Add the item by hand." } as const;
+      const unreadable = { ok: false, reason: "unreadable", message: "Couldn't read that label. Try a closer photo or add the item by hand." } as const;
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-ai-secret": secret },
+          body: JSON.stringify({ prompt: WORKERS_LABEL_PROMPT, image: `data:${image.mediaType};base64,${image.base64}` }),
+          redirect: "error",
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch {
+        return unavailable;
+      }
+      if (!response.ok) return unavailable;
+
+      try {
+        const { text, model } = workerReply.parse(await response.json());
+        // Some model replies wrap the object in a code fence or introduce it in prose.
+        const json = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
+        const start = json.indexOf("{");
+        const end = json.lastIndexOf("}");
+        if (start === -1 || end < start) return unreadable;
+        const { confident, ...fields } = LabelFields.parse(JSON.parse(json.slice(start, end + 1)));
+        if (!Object.values(fields).some((value) => typeof value === "string" && value.trim())) return unreadable;
+        return { ok: true, data: { ...fields, confident, productName: fields.name }, model };
+      } catch {
+        return unreadable;
+      }
+    },
+  };
+}
+
 export function createReader(): Reader | null {
-  if (!process.env.ANTHROPIC_API_KEY) return null;
-  return createClaudeReader(new Anthropic({ timeout: 60_000, maxRetries: 2 }));
+  const { AI_URL, AI_SECRET, ANTHROPIC_API_KEY } = process.env;
+  const claude = ANTHROPIC_API_KEY ? createClaudeReader(new Anthropic({ timeout: 60_000, maxRetries: 2 })) : null;
+  if (!AI_URL || !AI_SECRET) return claude;
+  return { ...claude, ...createWorkersAiReader(AI_URL, AI_SECRET) };
 }

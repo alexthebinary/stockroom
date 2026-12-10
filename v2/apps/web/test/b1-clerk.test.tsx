@@ -82,6 +82,7 @@ afterEach(async () => {
   cleanup();
   localStorage.clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await outbox.events.clear();
 });
 
@@ -220,6 +221,94 @@ test("Stocktake renders Card, StatusPill diff states, and AlertBanner", async ()
 
   // Clean up Dexie reference
   expect(Dexie).toBeDefined();
+});
+
+test("Stocktake keeps label photos hidden when the reader is unavailable", async () => {
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/warehouses") return Response.json([warehouses[0]]);
+    if (path === "/api/ai/status") return Response.json({ available: false });
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  mount(<Stocktake />);
+  await screen.findByRole("button", { name: "Open scanner" });
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/ai/status", expect.anything()));
+  expect(screen.queryByRole("button", { name: "Photo of label" })).toBeNull();
+});
+
+test("Stocktake counts a matching label and lets the clerk edit an unmatched label before creating an item", async () => {
+  const jpeg = "data:image/jpeg;base64,AA==";
+  const drawImage = vi.fn();
+  const close = vi.fn();
+  const createImageBitmap = vi.fn(async () => ({ width: 1500, height: 3000, close }));
+  vi.stubGlobal("createImageBitmap", createImageBitmap);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(jpeg);
+
+  const label = { name: "Pipe wrench", sku: "PW8", modelNumber: "X8", brand: "Tool Co", barcode: "0012345678905" };
+  const saved = { id: 22, name: "8 in pipe wrench", sku: "PW8", trackingMode: "NONE", isBundle: false };
+  const reads = [
+    { available: true, ok: true, match: { itemId: 10, item: items[0], packQty: 6 }, label },
+    { available: true, ok: true, match: { itemId: 11, item: items[1] }, label },
+    { available: true, ok: true, match: null, label },
+  ];
+  let created = false;
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/warehouses") return Response.json([warehouses[0]]);
+    if (path === "/api/ai/status") return Response.json({ available: true });
+    if (path === "/api/ai/read-label") {
+      expect(JSON.parse(String(init?.body))).toEqual({ image: jpeg });
+      return Response.json(reads.shift());
+    }
+    if (path === "/api/items" && init?.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({
+        name: saved.name, sku: saved.sku, brand: label.brand, barcodes: [{ raw: label.barcode }],
+      });
+      created = true;
+      return Response.json(saved);
+    }
+    if (path === "/api/items") return Response.json(created ? [...items, saved] : items);
+    if (path === "/api/items/10") return Response.json({ balances: [{ warehouseId: 1, onHand: 5 }] });
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  mount(<Stocktake />);
+
+  const photo = await screen.findByRole("button", { name: "Photo of label" });
+  const input = screen.getByLabelText("Label photo");
+  expect(input.getAttribute("accept")).toBe("image/*");
+  expect(input.getAttribute("capture")).toBe("environment");
+  const openPicker = vi.spyOn(input, "click");
+  fireEvent.click(photo);
+  expect(openPicker).toHaveBeenCalledOnce();
+  const file = new File(["label"], "label.png", { type: "image/png" });
+  const choosePhoto = () => fireEvent.change(input, { target: { files: [file] } });
+
+  choosePhoto();
+  expect(screen.getByText("Reading the label…")).toBeTruthy();
+  const counted = await screen.findByRole<HTMLInputElement>("textbox", { name: "Counted Sample Widget" });
+  expect(counted.value).toBe("1");
+  expect(await screen.findByText("Added one Sample Widget.")).toBeTruthy();
+  expect(screen.getByText("short 4")).toBeTruthy();
+  expect(createImageBitmap).toHaveBeenCalledWith(file);
+  expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 640, 1280);
+  expect(close).toHaveBeenCalled();
+
+  choosePhoto();
+  expect(await screen.findByText(/Serial-tracked; count each unit/)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Counted Sample Robot" })).toBeNull();
+
+  choosePhoto();
+  const form = within(await screen.findByRole("dialog", { name: "New item" }));
+  for (const [field, value] of [["Name", label.name], ["SKU", label.sku], ["Barcode", label.barcode], ["Brand", label.brand]]) {
+    expect(form.getByRole<HTMLInputElement>("textbox", { name: field }).value).toBe(value);
+  }
+  expect(created).toBe(false);
+  fireEvent.change(form.getByRole("textbox", { name: "Name" }), { target: { value: saved.name } });
+  fireEvent.click(form.getByRole("button", { name: "Save and count" }));
+  const newCount = await screen.findByRole<HTMLInputElement>("textbox", { name: `Counted ${saved.name}` });
+  expect(newCount.value).toBe("1");
+  expect(created).toBe(true);
 });
 
 test("LabelSheet renders Card toolbar and label preview", async () => {

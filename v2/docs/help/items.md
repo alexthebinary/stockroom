@@ -36,6 +36,8 @@ For a shelf count, open Scanner. Choose the warehouse. When the company has only
 
 The count starts empty. Scan a barcode or search for an item to add a line. Each line shows the SKU, the name, how many are on hand in that warehouse, and the number you counted. Use the minus and plus buttons or type the count. The difference reads short, over, or ok. Scanning or picking the same item again adds to its count.
 
+When Photo of label is available, take a close photo of the product label. If the label matches an item, the scanner adds one to its count. If it finds no match, check the details, fill in the name and SKU if needed, and choose Save and count.
+
 Serial-tracked items and bundles cannot be counted. They stay in the search list, disabled, with the reason. Count a serial-tracked item from its serial record. Count a bundle by counting its components.
 
 Review lists only the lines whose count differs from on hand. Anything you did not count is left as it is. A partial count is fine. The reason defaults to Stock count and today's date, and it is stored on the adjustment. Finish count posts every difference as one ADJ document. Open that document to see each line.

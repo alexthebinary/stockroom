@@ -5,10 +5,12 @@ import { DurableObject } from "cloudflare:workers";
 // (a few seconds: boot, `prisma migrate deploy`, then the server).
 const PORT = 4100;
 const IDLE_MS = 15 * 60 * 1000;
+const DEFAULT_LABEL_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
 
 interface Env {
   APP: DurableObjectNamespace<App>;
   EMAIL: SendEmail;
+  AI: Ai;
   DATABASE_URL: string;
   APP_VERSION?: string;
   CLARIFY_URL?: string;
@@ -19,21 +21,27 @@ interface Env {
   ANTHROPIC_API_KEY?: string;
   MAIL_SECRET?: string;
   MAIL_URL?: string;
+  AI_SECRET?: string;
+  AI_URL?: string;
+  LABEL_MODEL?: string;
   CHANNEL_SECRET_KEY?: string;
 }
 
-const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", "TYPESAFE_API_KEY", "AUTO_TOKEN", "NOTIFY_URL", "ANTHROPIC_API_KEY", "MAIL_SECRET", "MAIL_URL", "CHANNEL_SECRET_KEY"] as const;
+const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", "TYPESAFE_API_KEY", "AUTO_TOKEN", "NOTIFY_URL", "ANTHROPIC_API_KEY", "MAIL_SECRET", "MAIL_URL", "AI_SECRET", "AI_URL", "CHANNEL_SECRET_KEY"] as const;
 
-async function sendMail(request: Request, env: Env): Promise<Response> {
-  const supplied = request.headers.get("x-mail-secret");
-  if (!supplied || !env.MAIL_SECRET) return new Response(null, { status: 404 });
+async function matchesSecret(supplied: string | null, secret: string | undefined): Promise<boolean> {
+  if (!supplied || !secret) return false;
   const encoder = new TextEncoder();
   // Compare fixed-length digests so inputs of different lengths use the same comparison.
   const [actual, expected] = await Promise.all([
     crypto.subtle.digest("SHA-256", encoder.encode(supplied)),
-    crypto.subtle.digest("SHA-256", encoder.encode(env.MAIL_SECRET)),
+    crypto.subtle.digest("SHA-256", encoder.encode(secret)),
   ]);
-  if (!crypto.subtle.timingSafeEqual(actual, expected)) return new Response(null, { status: 404 });
+  return crypto.subtle.timingSafeEqual(actual, expected);
+}
+
+async function sendMail(request: Request, env: Env): Promise<Response> {
+  if (!await matchesSecret(request.headers.get("x-mail-secret"), env.MAIL_SECRET)) return new Response(null, { status: 404 });
 
   const body = await request.json<{
     to?: unknown;
@@ -57,6 +65,31 @@ async function sendMail(request: Request, env: Env): Promise<Response> {
     return Response.json({ ok: true, messageId });
   } catch (error) {
     return Response.json({ ok: false, error: error instanceof Error ? error.message : "Email sending failed" }, { status: 502 });
+  }
+}
+
+async function readLabel(request: Request, env: Env): Promise<Response> {
+  if (!await matchesSecret(request.headers.get("x-ai-secret"), env.AI_SECRET)) return new Response(null, { status: 404 });
+
+  const body = await request.json<{ image?: unknown; prompt?: unknown }>().catch(() => null);
+  if (!body || typeof body.image !== "string" || !body.image.startsWith("data:image/") || typeof body.prompt !== "string") {
+    return new Response(null, { status: 400 });
+  }
+
+  const model = env.LABEL_MODEL || DEFAULT_LABEL_MODEL;
+  const input = {
+    messages: [{
+      role: "user",
+      content: [{ type: "image_url", image_url: { url: body.image } }, { type: "text", text: body.prompt }],
+    }],
+    max_tokens: 512,
+    temperature: 0,
+  } satisfies Ai_Cf_Meta_Llama_3_2_11B_Vision_Instruct_Messages;
+  try {
+    const result = await env.AI.run(model, input);
+    return Response.json({ text: result.response ?? "", model });
+  } catch {
+    return new Response(null, { status: 502 });
   }
 }
 
@@ -127,8 +160,10 @@ export class App extends DurableObject<Env> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method === "POST" && new URL(request.url).pathname === "/internal/mail") {
-      return sendMail(request, env);
+    if (request.method === "POST") {
+      const path = new URL(request.url).pathname;
+      if (path === "/internal/mail") return sendMail(request, env);
+      if (path === "/internal/ai/label") return readLabel(request, env);
     }
     return env.APP.getByName("main").fetch(request);
   },
