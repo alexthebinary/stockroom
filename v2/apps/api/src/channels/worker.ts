@@ -27,11 +27,14 @@ export async function drainChannelEvents(db: Db) {
       await tx.$executeRaw`SAVEPOINT channel_work`;
       try {
         let parkReason: string | undefined;
-        if (event.direction === "OUT") await pushShopifyEvent(tx, event.connection, event);
+        let runAfter: Date | void = undefined;
+        if (event.direction === "OUT") runAfter = await pushShopifyEvent(db, tx, event.connection, event);
         else parkReason = await applyShopifyEvent(tx, event.connection, event);
         await tx.channelEvent.update({
           where: { id: event.id },
-          data: { status: parkReason ? "PARKED" : "DONE", error: parkReason ?? null, attempts: { increment: 1 } },
+          data: runAfter
+            ? { status: "RECEIVED", error: null, runAfter }
+            : { status: parkReason ? "PARKED" : "DONE", error: parkReason ?? null, attempts: { increment: 1 } },
         });
       } catch (error) {
         await tx.$executeRaw`ROLLBACK TO SAVEPOINT channel_work`;

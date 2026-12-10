@@ -28,20 +28,19 @@ export async function enqueueStock(tx: Tx, itemId: number, warehouseId: number, 
 
 export async function enqueueFulfillment(
   tx: Tx,
-  order: { id: number; version: number; warehouseId: number; lines: { id: number; itemId: number; qtyOrdered: number; qtyShipped: number }[] },
+  order: { id: number; version: number; warehouseId: number },
   docNumber: string,
-  plan: { line: { id: number }; qty: number }[],
+  plan: { line: { itemId: number }; qty: number }[],
   tracking?: ShipmentTracking,
 ) {
   const links = await tx.channelLink.findMany({
     where: { kind: "ORDER", localId: order.id, connection: { enabled: true, kind: "SHOPIFY" } },
   });
   if (!links.length) return;
-  const items = await tx.item.findMany({ where: { id: { in: order.lines.map((line) => line.itemId) } }, select: { id: true, sku: true } });
+  const items = await tx.item.findMany({ where: { id: { in: plan.map(({ line }) => line.itemId) } }, select: { id: true, sku: true } });
   const lines = plan.map(({ line, qty }) => {
-    const shipped = order.lines.find(({ id }) => id === line.id)!;
-    const sku = items.find(({ id }) => id === shipped.itemId)!.sku;
-    return { sku, ordered: shipped.qtyOrdered, shipped: shipped.qtyShipped, quantity: qty };
+    const sku = items.find(({ id }) => id === line.itemId)!.sku;
+    return { sku, quantity: qty };
   });
   await tx.channelEvent.createMany({
     data: links.map((link) => ({

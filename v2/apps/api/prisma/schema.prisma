@@ -1090,6 +1090,7 @@ model ChannelConnection {
   events    ChannelEvent[]
   links     ChannelLink[]
   orderCancellations ChannelOrderCancellation[]
+  shipmentDispatches ChannelShipmentDispatch[]
 
   @@unique([kind, shopDomain])
 }
@@ -1145,4 +1146,14 @@ model ChannelOrderCancellation {
 
   @@id([connectionId, externalOrderId])
   @@index([salesOrderId])
+}
+
+/// Written before sending a shipment. A missing fulfillment ID means the send is unconfirmed.
+model ChannelShipmentDispatch {
+  connectionId  String
+  shipmentId    String
+  fulfillmentId String?
+  connection    ChannelConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@id([connectionId, shipmentId])
 }

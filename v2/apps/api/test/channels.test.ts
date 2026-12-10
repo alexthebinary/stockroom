@@ -4,7 +4,7 @@ import { buildApp } from "../src/app";
 import { Companies } from "../src/companies";
 import { drainChannelEvents } from "../src/channels/worker";
 import { shopifyClient, verifyShopifyHmac } from "../src/channels/shopify/client";
-import { expectBooksSound, sampleCompany, testDb } from "./helpers";
+import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
 
 const graph = vi.hoisted(() => vi.fn());
 vi.mock("../src/channels/shopify/client", async (original) => ({
@@ -31,11 +31,32 @@ describe("Shopify channel", () => {
   let sample: Awaited<ReturnType<typeof sampleCompany>>;
   let connectionId: string;
   const locationId = "gid://shopify/Location/555";
+  const showLocationId = "gid://shopify/Location/556";
   const inventoryItemId = "gid://shopify/InventoryItem/42";
   const body = JSON.stringify(paidPayload, null, 2).replace('"id": "820982911946154508"', '"id": 820982911946154508');
+  const pageInfo = { hasNextPage: false };
+
+  function fulfillmentOrder(location: string, remainingQuantity: number, id = 4) {
+    return {
+      id: `gid://shopify/FulfillmentOrder/${id}`, status: "OPEN", assignedLocation: { location: { id: location } },
+      lineItems: { pageInfo, nodes: [{ id: `gid://shopify/FulfillmentOrderLineItem/${id + 1}`, sku: "SAMPLE-WIDGET", remainingQuantity }] },
+    };
+  }
+
+  function assignments(...nodes: ReturnType<typeof fulfillmentOrder>[]) {
+    return { order: { fulfillmentOrders: { pageInfo, nodes } } };
+  }
+
+  function inventory(available: number) {
+    return { productVariants: { pageInfo, nodes: [{
+      id: "gid://shopify/ProductVariant/42", sku: "SAMPLE-WIDGET",
+      inventoryItem: { id: inventoryItemId, inventoryLevel: { id: "gid://shopify/InventoryLevel/8", quantities: [{ name: "available", quantity: available }] } },
+    }] } };
+  }
 
   beforeEach(async () => {
     graph.mockReset();
+    graph.mockResolvedValue(assignments());
     vi.stubEnv("SHOPIFY_CHANNEL_TEST_SECRET", secret);
     sample = await sampleCompany();
     const opening = await sample.admin.post("/api/adjustments", {
@@ -80,6 +101,137 @@ describe("Shopify channel", () => {
     const raw = JSON.stringify({ id: paidPayload.id });
     return deliver(raw, signature(raw), "cancelled", "main", connectionId, "orders/cancelled");
   }
+
+  async function mapShowroom() {
+    const db = testDb();
+    const warehouse = await db.warehouse.create({ data: { code: "SHOW", name: "Showroom" } });
+    await db.channelLocationMap.create({ data: { connectionId, externalLocationId: showLocationId, warehouseId: warehouse.id } });
+    ok(await sample.admin.post("/api/adjustments", {
+      itemId: sample.ids.widget, warehouseId: warehouse.id, qty: 8, unitCostCents: 500, reason: "Showroom stock",
+    }));
+    return warehouse.id;
+  }
+
+  it("imports an online order from the warehouse Shopify assigned", async () => {
+    const db = testDb();
+    const showWarehouseId = await mapShowroom();
+    graph.mockResolvedValue(assignments(fulfillmentOrder(showLocationId, 2)));
+    expect((await deliver()).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    expect(await db.salesOrder.findFirstOrThrow()).toMatchObject({ warehouseId: showWarehouseId });
+    const balance = (warehouseId: number) => db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: { itemId: sample.ids.widget, warehouseId } } });
+    expect(await balance(showWarehouseId)).toMatchObject({ onHand: 6 });
+    expect(await balance(sample.ids.warehouse)).toMatchObject({ onHand: 10 });
+    expect(graph).toHaveBeenCalledTimes(1);
+    expect(graph.mock.calls[0]?.[1]).toMatchObject({ id: paidPayload.admin_graphql_api_id });
+    await expectBooksSound();
+  });
+
+  it.each(["split", "unmapped"] as const)("parks a %s Shopify fulfillment assignment before creating a sale", async (kind) => {
+    const db = testDb();
+    if (kind === "split") await mapShowroom();
+    graph.mockResolvedValue(assignments(fulfillmentOrder(locationId, 1), fulfillmentOrder(showLocationId, 1, 6)));
+    expect((await deliver()).statusCode).toBe(200);
+    expect((await waitEvent("webhook-one", "PARKED")).error).toContain(kind === "split" ? "more than one warehouse" : "Unmapped Shopify location");
+    expect(await db.salesOrder.count()).toBe(0);
+    expect(await db.customerInvoice.count()).toBe(0);
+    expect(await db.customerPayment.count()).toBe(0);
+    expect(await db.channelLink.count()).toBe(0);
+    expect(graph).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["RECEIVED", "FAILED"] as const)("delays a stock push for a %s paid order with the same item", async (status) => {
+    const db = testDb();
+    expect((await deliver()).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    const stock = await db.channelEvent.findFirstOrThrow({ where: { topic: "stock.push" } });
+    await db.channelEvent.update({ where: { id: stock.id }, data: { runAfter: new Date(0) } });
+    await db.channelEvent.create({ data: {
+      connectionId, externalId: "pending-order", topic: "orders/paid", status, runAfter: new Date(Date.now() + 60_000),
+      payload: { ...paidPayload, id: "12345", admin_graphql_api_id: "gid://shopify/Order/12345" },
+    } });
+    graph.mockClear().mockImplementation(async (query: string) => query.includes("inventorySetQuantities")
+      ? { inventorySetQuantities: { userErrors: [] } } : inventory(6));
+    const started = Date.now();
+    await drainChannelEvents(db);
+    const delayed = await db.channelEvent.findUniqueOrThrow({ where: { id: stock.id } });
+    expect(delayed).toMatchObject({ status: "RECEIVED", attempts: 0 });
+    expect(delayed.runAfter.getTime()).toBeGreaterThan(started);
+    expect(graph.mock.calls.some(([query]) => query.includes("inventorySetQuantities"))).toBe(false);
+  });
+
+  it("retries a stock push when Shopify's availability changes during the write", async () => {
+    const db = testDb();
+    expect((await deliver()).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    const stock = await db.channelEvent.findFirstOrThrow({ where: { topic: "stock.push" } });
+    const writes: number[] = [];
+    const keys: string[] = [];
+    let available = 7;
+    graph.mockImplementation(async (query: string, variables) => {
+      if (query.includes("query ChannelVariant")) {
+        const snapshot = inventory(available);
+        available = 6;
+        return snapshot;
+      }
+      const [{ changeFromQuantity, quantity }] = variables.input.quantities;
+      keys.push(variables.key);
+      writes.push(changeFromQuantity);
+      if (changeFromQuantity != null && changeFromQuantity !== available) {
+        return { inventorySetQuantities: { userErrors: [{ code: "CHANGE_FROM_QUANTITY_STALE", message: "Quantity has changed" }] } };
+      }
+      available = quantity;
+      return { inventorySetQuantities: { userErrors: [] } };
+    });
+    await db.channelEvent.update({ where: { id: stock.id }, data: { runAfter: new Date(0) } });
+    await drainChannelEvents(db);
+    expect(await db.channelEvent.findUniqueOrThrow({ where: { id: stock.id } })).toMatchObject({ status: "FAILED", attempts: 1 });
+    expect(writes).toEqual([7]);
+    expect(available).toBe(6);
+    await db.channelEvent.update({ where: { id: stock.id }, data: { runAfter: new Date(0) } });
+    await drainChannelEvents(db);
+    expect(await db.channelEvent.findUniqueOrThrow({ where: { id: stock.id } })).toMatchObject({ status: "DONE", attempts: 2 });
+    expect(writes).toEqual([7, 6]);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(available).toBe(8);
+  });
+
+  it.each([2, 1])("ships the snapshotted 2 units or parks when Shopify has %i left after a partial cancellation", async (remaining) => {
+    const db = testDb();
+    const raw = JSON.stringify({
+      ...paidPayload, total_price: "30.00", total_tax: "0.00", total_shipping_price_set: undefined,
+      line_items: [{ ...paidPayload.line_items[0], quantity: 3 }],
+    });
+    expect((await deliver(raw)).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    const invoice = await db.customerInvoice.findFirstOrThrow({ include: { lines: true } });
+    const returnDraft = ok(await sample.admin.post(`/api/customer-invoices/${invoice.id}/returns`, {
+      warehouseId: sample.ids.warehouse, reason: "Shopify partially cancelled the order",
+      lines: [{ invoiceLineId: invoice.lines[0]!.id, qty: 1, qtyFromCustody: 1 }],
+    })).body;
+    ok(await sample.admin.post(`/api/sales-returns/${returnDraft.id}/post`));
+    graph.mockClear().mockResolvedValueOnce(assignments(fulfillmentOrder(locationId, remaining)))
+      .mockResolvedValueOnce({ fulfillmentCreateV2: { fulfillment: { id: "gid://shopify/Fulfillment/6" }, userErrors: [] } });
+    const shipped = ok(await sample.admin.post(`/api/sales-orders/${invoice.salesOrderId}/ship`)).body;
+    expect(shipped.lines).toMatchObject([{ qty: 2 }]);
+    await db.channelEvent.updateMany({ where: { topic: "stock.push" }, data: { runAfter: new Date(Date.now() + 60_000) } });
+    await drainChannelEvents(db);
+    const event = await db.channelEvent.findFirstOrThrow({ where: { externalId: `shipment:${shipped.docNumber}` } });
+    expect(event.payload).toMatchObject({ lines: [{ sku: "SAMPLE-WIDGET", quantity: 2 }] });
+    const sends = graph.mock.calls.filter(([query]) => query.includes("fulfillmentCreateV2"));
+    if (remaining === 2) {
+      expect(sends).toHaveLength(1);
+      expect(sends[0]?.[1].fulfillment.lineItemsByFulfillmentOrder).toEqual([{
+        fulfillmentOrderId: "gid://shopify/FulfillmentOrder/4",
+        fulfillmentOrderLineItems: [{ id: "gid://shopify/FulfillmentOrderLineItem/5", quantity: 2 }],
+      }]);
+      expect(event.status).toBe("DONE");
+    } else {
+      expect(event).toMatchObject({ status: "PARKED", error: expect.stringContaining("2 units") });
+      expect(sends).toHaveLength(0);
+    }
+    await expectBooksSound();
+  });
 
   it("verifies the raw body, authenticates without a profile and books one paid order across replays", async () => {
     const db = testDb();
@@ -265,12 +417,10 @@ describe("Shopify channel", () => {
     expect((await deliver()).statusCode).toBe(200);
     await waitEvent("webhook-one");
     const order = await db.salesOrder.findFirstOrThrow({ where: { createdBy: "Shopify" } });
-    const pageInfo = { hasNextPage: false };
-    const lookup = { order: { fulfillmentOrders: { pageInfo, nodes: [{
-      id: "gid://shopify/FulfillmentOrder/4", status: "OPEN", assignedLocation: { location: { id: locationId } },
-      lineItems: { pageInfo, nodes: [{ id: "gid://shopify/FulfillmentOrderLineItem/5", sku: "SAMPLE-WIDGET", remainingQuantity: 2 }] },
-    }] } } };
-    graph.mockResolvedValueOnce(lookup).mockRejectedValueOnce(new Error("Temporary Shopify error"))
+    const lookup = assignments(fulfillmentOrder(locationId, 2));
+    graph.mockClear().mockResolvedValueOnce(lookup).mockResolvedValueOnce({ fulfillmentCreateV2: {
+      fulfillment: null, userErrors: [{ message: "Temporary Shopify error" }],
+    } })
       .mockResolvedValueOnce(lookup).mockResolvedValueOnce({ fulfillmentCreateV2: {
         fulfillment: { id: "gid://shopify/Fulfillment/6" }, userErrors: [],
       } });
@@ -297,6 +447,30 @@ describe("Shopify channel", () => {
     for (const index of [1, 3]) expect(graph.mock.calls[index]?.[1].fulfillment).not.toHaveProperty("trackingInfo");
   });
 
+  it("parks an unconfirmed Shopify send and does not resend it on retry", async () => {
+    const db = testDb();
+    expect((await deliver()).statusCode).toBe(200);
+    await waitEvent("webhook-one");
+    const order = await db.salesOrder.findFirstOrThrow();
+    const ship = ok(await sample.admin.post(`/api/sales-orders/${order.id}/ship`)).body;
+    const externalId = `shipment:${ship.docNumber}`;
+    await db.channelEvent.updateMany({ where: { topic: "stock.push" }, data: { runAfter: new Date(Date.now() + 60_000) } });
+    graph.mockClear().mockResolvedValueOnce({ order: { fulfillmentOrders: {
+      pageInfo: { hasNextPage: true, endCursor: "next-assignment" }, nodes: [fulfillmentOrder(showLocationId, 1)],
+    } } }).mockResolvedValueOnce(assignments(fulfillmentOrder(locationId, 2)))
+      .mockRejectedValueOnce(new Error("Shopify connection lost after sending"));
+    await drainChannelEvents(db);
+    const parked = await waitEvent(externalId, "PARKED");
+    expect(parked.error).toContain(`Shopify did not confirm shipment ${ship.docNumber}`);
+    expect(graph).toHaveBeenCalledTimes(3);
+    expect(graph.mock.calls[1]?.[1]).toMatchObject({ after: "next-assignment" });
+    expect(graph.mock.calls[2]?.[0]).toContain("fulfillmentCreateV2");
+    ok(await sample.admin.post(`/api/channels/${connectionId}/events/${parked.id}/retry`));
+    await drainChannelEvents(db);
+    expect((await waitEvent(externalId, "PARKED")).attempts).toBe(2);
+    expect(graph).toHaveBeenCalledTimes(3);
+  });
+
   it("pushes a shipment with trimmed tracking and debounces absolute stock through the outbox", async () => {
     const db = testDb();
     const calls = { stock: [] as Record<string, unknown>[], fulfillment: [] as Record<string, unknown>[], order: [] as string[] };
@@ -310,7 +484,7 @@ describe("Shopify channel", () => {
         expect(query).toContain("@idempotent(key: $key)");
         expect(variables).toMatchObject({ item: inventoryItemId, location: locationId });
         calls.order.push("activate");
-        return { inventoryActivate: { userErrors: [] } };
+        return { inventoryActivate: { inventoryLevel: { quantities: [{ name: "available", quantity: 0 }] }, userErrors: [] } };
       }
       if (query.includes("inventorySetQuantities")) {
         expect(query).toContain("@idempotent(key: $key)");
@@ -347,7 +521,7 @@ describe("Shopify channel", () => {
     });
     expect(ship.statusCode, ship.body).toBe(200);
     await app.listen({ host: "127.0.0.1", port: 0 });
-    await waitEvent(`shipment:${ship.json().docNumber}`);
+    const shipment = await waitEvent(`shipment:${ship.json().docNumber}`);
     await waitEvent(`${sample.ids.widget}:${locationId}`);
     expect(calls.fulfillment).toEqual([{ fulfillment: {
       notifyCustomer: false, trackingInfo: { number: "123abc", company: "UPS", url: "https://example.test/track" },
@@ -359,9 +533,17 @@ describe("Shopify channel", () => {
     const balance = await db.stockBalance.findUniqueOrThrow({ where: { itemId_warehouseId: { itemId: sample.ids.widget, warehouseId: sample.ids.warehouse } } });
     expect(calls.stock).toEqual([{ key: expect.any(String), input: {
       name: "available", reason: "correction", referenceDocumentUri: expect.any(String),
-      quantities: [{ inventoryItemId, locationId, quantity: balance.onHand - balance.reserved, changeFromQuantity: null }],
+      quantities: [{ inventoryItemId, locationId, quantity: balance.onHand - balance.reserved, changeFromQuantity: 0 }],
     } }]);
     expect(calls.order).toEqual(["activate", "set"]);
+    const fulfillmentId = "gid://shopify/Fulfillment/6";
+    expect(await db.channelShipmentDispatch.findFirst({ where: { shipmentId: shipment.externalId } })).toMatchObject({ fulfillmentId });
+    // Re-create the local link from the saved Shopify result if completion is interrupted.
+    await db.channelLink.deleteMany({ where: { connectionId, kind: "FULFILLMENT" } });
+    await db.channelEvent.update({ where: { id: shipment.id }, data: { status: "RECEIVED" } });
+    await waitEvent(shipment.externalId);
+    expect(await db.channelLink.findFirst({ where: { connectionId, kind: "FULFILLMENT" } })).toMatchObject({ externalId: fulfillmentId, localId: order.id });
+    expect(calls.fulfillment).toHaveLength(1);
     await expectBooksSound();
   });
 });
