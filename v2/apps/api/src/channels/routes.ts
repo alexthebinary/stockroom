@@ -203,6 +203,23 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
   app.post("/api/channels/:connectionId/push-stock", async (request) => {
     const connection = await shopifyConnection(request);
     if (!connection.enabled) throw new DomainError("The channel is disabled", 409);
+    // Link every active item to its Shopify variant by SKU first: until now an item was linked only when an
+    // order for it arrived, so a newly connected store never received stock for items that had not sold yet.
+    const client = clientFor(connection);
+    const items = await db.item.findMany({ where: { isActive: true }, select: { id: true, sku: true } });
+    let linked = 0;
+    for (const item of items) {
+      if (!item.sku) continue;
+      const { productVariants } = await client.graph<{ productVariants: { nodes: { id: string; sku: string | null }[] } }>(
+        `query ChannelLinkSku($query: String!) { productVariants(first: 5, query: $query) { nodes { id sku } } }`,
+        { query: `sku:${JSON.stringify(item.sku)}` },
+      );
+      const matches = productVariants.nodes.filter((variant) => variant.sku === item.sku);
+      if (matches.length !== 1) continue;
+      const key = { connectionId: connection.id, kind: "ITEM" as const, externalId: matches[0]!.id };
+      await db.channelLink.upsert({ where: { connectionId_kind_externalId: key }, create: { ...key, localId: item.id }, update: { localId: item.id } });
+      linked += 1;
+    }
     return inTx(db, async (tx) => {
       const locations = await tx.channelLocationMap.findMany({ where: { connectionId: connection.id } });
       const links = await tx.channelLink.findMany({ where: { connectionId: connection.id, kind: "ITEM" } });
@@ -211,7 +228,7 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
       for (const itemId of itemIds) for (const warehouseId of warehouses) {
         await enqueueStock(tx, itemId, warehouseId, connection.id);
       }
-      return { queued: itemIds.size * locations.length };
+      return { linked, queued: itemIds.size * locations.length };
     });
   });
 

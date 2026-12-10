@@ -76,7 +76,7 @@ it("saves encrypted Shopify credentials, rotates them, and exposes only safe set
     }]);
     expect((await c.app.inject({ method: "POST", url: `${path}/events/${event.id}/retry` })).statusCode).toBe(200);
     expect((await db.channelEvent.findUniqueOrThrow({ where: { id: event.id } })).status).toBe("RECEIVED");
-    expect((await c.app.inject({ method: "POST", url: `${path}/push-stock` })).json()).toEqual({ queued: 0 });
+    expect((await c.app.inject({ method: "POST", url: `${path}/push-stock` })).json()).toEqual({ linked: 0, queued: 0 });
 
     const listConnections = await c.app.inject("/api/channels");
     expect(listConnections.json()).toEqual([{ ...connection, clientId: "app-changed" }]);
