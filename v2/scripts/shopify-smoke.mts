@@ -1,4 +1,4 @@
-// From v2, run: npx tsx scripts/shopify-smoke.ts
+// From v2, run: npx tsx scripts/shopify-smoke.mts
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
