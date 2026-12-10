@@ -4,7 +4,7 @@ import { z } from "zod";
 import { judge, readTypesafeKey, type JudgeDb, type JudgeResult } from "../ai/judge";
 import { imageFromDataUrl } from "../ai/reader";
 import type { Deps } from "../app";
-import { lookupCode } from "../catalog";
+import { lookupBarcode, lookupCode, lookupSku } from "../catalog";
 import { Prisma, type Db } from "../db";
 import { actorOf, idParam, parse } from "../http";
 import { createHelpRateLimit } from "./help";
@@ -13,6 +13,7 @@ const imageBody = z.object({ image: z.string().startsWith("data:image/").max(12_
 
 export function registerAi(app: FastifyInstance, deps: Deps) {
   const { db, reader, clarifier } = deps;
+  const readPackingSlip = reader?.readPackingSlip;
   const hit = createHelpRateLimit(20);
   let active = 0;
   async function limited<T>(request: FastifyRequest, reply: FastifyReply, work: () => Promise<T>): Promise<T> {
@@ -29,7 +30,11 @@ export function registerAi(app: FastifyInstance, deps: Deps) {
     finally { active--; }
   }
 
-  app.get("/api/ai/status", async () => ({ available: reader != null, clarify: clarifier != null }));
+  app.get("/api/ai/status", async () => ({
+    available: reader != null,
+    clarify: clarifier != null,
+    ...(reader && !readPackingSlip ? { packingSlip: false } : {}),
+  }));
 
   function imageOf(dataUrl: string) {
     const image = imageFromDataUrl(dataUrl);
@@ -43,9 +48,9 @@ export function registerAi(app: FastifyInstance, deps: Deps) {
    * our SKU. Everything comes back as a proposal for the clerk to confirm.
    */
   app.post("/api/ai/read-slip", async (request, reply) => {
-    if (!reader) return { available: false };
+    if (!readPackingSlip) return { available: false };
     const body = parse(imageBody, request.body);
-    const result = await limited(request, reply, () => reader.readPackingSlip(imageOf(body.image)));
+    const result = await limited(request, reply, () => readPackingSlip(imageOf(body.image)));
     if (!result.ok) return { available: true, ok: false, reason: result.reason, message: result.message };
     const slip = result.data;
     const vendors = await db.vendor.findMany({ where: { isActive: true } });
@@ -85,14 +90,19 @@ export function registerAi(app: FastifyInstance, deps: Deps) {
     };
   });
 
-  /** Read a serial (and maybe a barcode) off a label: the fallback when a GS1 code isn't there to scan. */
+  /** Match printed identifiers to the catalog in order of specificity. */
   app.post("/api/ai/read-label", async (request, reply) => {
     if (!reader) return { available: false };
     const body = parse(imageBody, request.body);
     const result = await limited(request, reply, () => reader.readLabel(imageOf(body.image)));
     if (!result.ok) return { available: true, ok: false, reason: result.reason, message: result.message };
-    const match = result.data.barcode ? await lookupCode(db, result.data.barcode, body.vendorId) : null;
-    return { available: true, ok: true, model: result.model, label: result.data, match };
+    const label = result.data;
+    const match =
+      (label.barcode?.trim() ? await lookupBarcode(db, label.barcode) : null) ??
+      (label.sku?.trim() ? await lookupSku(db, label.sku) : null) ??
+      (label.modelNumber?.trim() ? await lookupCode(db, label.modelNumber) : null);
+    const item = match && await db.item.findUnique({ where: { id: match.itemId }, select: itemFields });
+    return { available: true, ok: true, model: result.model, label, match: match && item?.isActive ? { ...match, item } : null };
   });
 
   registerJudgments(app, deps);

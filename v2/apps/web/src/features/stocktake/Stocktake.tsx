@@ -12,6 +12,7 @@ import { Loading, PageHeader, plural, Problem, toastErr } from "../../components
 import { get, post } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
 import { type ScanFeedback, Scanner } from "../scan/Scanner";
+import { PhotoOfLabel, type LabelItem, type LabelPhotoWork } from "./PhotoOfLabel";
 
 type CountLine = { itemId: number; sku: string; name: string; expected: number; counted: number; ready: boolean };
 type ItemStock = { balances: { warehouseId: number; onHand: number }[] };
@@ -32,7 +33,7 @@ const stocktakeReason = (now = new Date()) => {
 };
 
 /** Serial-tracked units and bundles have no countable on-hand quantity here. */
-function blockReason(item: Item): string | null {
+function blockReason(item: LabelItem): string | null {
   if (item.trackingMode === "SERIAL") return "Serial-tracked; count each unit from its serial record";
   if (item.isBundle) return "A bundle has no stock of its own; count its components";
   return null;
@@ -169,6 +170,7 @@ function CountStep({
   onBack?: () => void;
   onPosted: (docNumber: string) => void;
 }) {
+  const queryClient = useQueryClient();
   const items = useQuery({ queryKey: ["items"], queryFn: () => get<Item[]>("/items") });
   // On hand at this warehouse. Rows with nothing here are omitted, so a listed item missing from this result is expected 0.
   // A row that is present without a numeric onHand is unknown, not zero: the per-item fetch fills it in.
@@ -179,6 +181,7 @@ function CountStep({
   const expectedCache = useRef(new Map<number, number>());
   const loading = useRef(new Set<number>());
   const [scanning, setScanning] = useState(false);
+  const [photoWork, setPhotoWork] = useState<LabelPhotoWork>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [reason, setReason] = useState(stocktakeReason);
@@ -257,7 +260,7 @@ function CountStep({
     return map;
   }, [items.data]);
 
-  const addCount = async (item: Item, by = 1): Promise<boolean> => {
+  const addCount = async (item: LabelItem, by = 1): Promise<boolean> => {
     const known = expectedCache.current.get(item.id);
     setLines((prev) => {
       const hit = prev.find((line) => line.itemId === item.id);
@@ -299,6 +302,17 @@ function CountStep({
       return "warn";
     }
     return (await addCount(item)) ? "ok" : "error";
+  };
+
+  const countLabelItem = async (item: LabelItem, created: boolean) => {
+    const why = blockReason(item);
+    if (why) return { tone: "warn", text: `${item.name}: ${why}` } as const;
+    if (created) {
+      expectedCache.current.set(item.id, 0);
+      void queryClient.invalidateQueries({ queryKey: ["items"] });
+    }
+    if (await addCount(item)) return { tone: "ok", text: `Added one ${item.name}.` } as const;
+    return { tone: "warn", text: `Couldn't count ${item.name}. Try again or add it by hand.` } as const;
   };
 
   const applyCounts = (matched: PastedLine[]) => {
@@ -383,7 +397,7 @@ function CountStep({
             <Text size="sm" c="dimmed">{warehouse.code}</Text>
           </div>
           {onBack ? (
-            <Button variant="default" size="compact-md" onClick={onBack}>
+            <Button variant="default" size="compact-md" onClick={onBack} disabled={photoWork !== null}>
               Change
             </Button>
           ) : null}
@@ -392,10 +406,12 @@ function CountStep({
 
       {step === 2 ? (
         <>
-          <TactileButton size="xl" fullWidth onClick={() => setScanning(true)}>
-            <IconBarcode size={28} aria-hidden="true" />
-            {lines.length ? "Scan more" : "Open scanner"}
-          </TactileButton>
+          <PhotoOfLabel work={photoWork} onWork={setPhotoWork} onCount={countLabelItem}>
+            <TactileButton size="xl" fullWidth onClick={() => setScanning(true)} disabled={photoWork !== null}>
+              <IconBarcode size={28} aria-hidden="true" />
+              {lines.length ? "Scan more" : "Open scanner"}
+            </TactileButton>
+          </PhotoOfLabel>
           <Button variant="default" size="lg" fullWidth onClick={() => setPasteOpen(true)}>
             Paste counts
           </Button>
@@ -422,7 +438,7 @@ function CountStep({
             />
           </Card>
           <Group justify="flex-end" mt="xs">
-            <Button size="lg" onClick={() => onStep(3)} disabled={lines.length === 0 || pending}>
+            <Button size="lg" onClick={() => onStep(3)} disabled={lines.length === 0 || pending || photoWork !== null}>
               Review
             </Button>
           </Group>
