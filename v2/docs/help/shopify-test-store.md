@@ -4,6 +4,7 @@ We have a Shopify test store with fake products and a test payment gateway. A te
 
 - Test company: **Shopify test**. Open **Settings > Companies** and switch to it.
 - Shopify store: `profitdoctor-dev.myshopify.com`. The shop pages ask for a password: `profit` (Shopify keeps a password on test stores; the Shopify admin does not need it).
+- Test payments: the store uses Shopify's test gateway, so nothing is charged. At checkout use card number `1` (approved), `2` (declined) or `3` (gateway error), any future expiry such as `12/30`, any 3-digit security code and any name. If checkout shows Shopify Payments in test mode instead, use `4242 4242 4242 4242`.
 - Client ID: `040412fae0ecb555b843aae4736dbee0`
 - Client secret: already saved in the Shopify test company (it stays hidden). It is not written here on purpose: Alex can give it to you privately if you connect a new test company.
 - Warehouses: **MAIN** (mapped to Shopify's *Shop location*) and **SHOW** (mapped to *My Custom Location*).
