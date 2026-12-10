@@ -1,12 +1,27 @@
 # Testing the Shopify connection, step by step
 
-This is a walk-through for a first test of Shopify with Profit.Doctor. It takes about 20 minutes. Do it in a **test company**, so your real books are not touched: **Settings > Companies**, create a test company, and switch to it. A test company starts empty.
+This is a walk-through for a first test of Shopify with Profit.Doctor. It takes about 20 minutes. Do it in a **test company**, so your real books are not touched.
+
+## Our test store (already connected)
+
+We have a Shopify test store with fake products and a test payment gateway. A test company is already connected to it, so you do not need to enter any keys:
+
+- Test company: **Shopify test**. Open **Settings > Companies** and switch to it.
+- Shopify store: `profitdoctor-dev.myshopify.com`
+- Client ID: `040412fae0ecb555b843aae4736dbee0`
+- Client secret: already saved in the Shopify test company (it stays hidden). It is not written here on purpose: Alex can give it to you privately if you connect a new test company.
+- Warehouses: **MAIN** (mapped to Shopify's *Shop location*) and **SHOW** (mapped to *My Custom Location*).
+- Items and SKUs, the same in both apps: `01-007-000158` XAG P150Max Drone, `02-005-00085` P150 Controller, `09-017-00069` XAG CM13600S Charger, `14-007-00339` Hub Reduction Motor.
+
+In the Shopify test company, steps 1 to 3 below are done. Open **Settings > Sales channels**, choose **Test connection** to see it work, and start at step 4. To place orders in step 5 you need staff access to the test store's Shopify admin: ask Alex.
+
+To try a fresh connection of your own, create a new test company in **Settings > Companies** (it starts empty) and follow every step.
 
 ## 1. Get the shop ready
 
 - In the test company, add a warehouse (for example MAIN) and add the items you will sell, with **the same SKU as in Shopify**. Profit.Doctor matches Shopify products to items by SKU only. A product without a SKU in Shopify cannot be matched.
 - Give each item some stock: an opening-stock adjustment of, say, 20 units at their cost.
-- You need the Shopify app's **client ID** and **client secret** (from the Shopify app that Profit.Doctor uses for your store). Alex can give you these.
+- You need the Shopify app's **client ID** and **client secret**. For our test store they are listed above (the secret from Alex). For a real store they come from the Shopify app that Profit.Doctor uses for that store.
 
 ## 2. Connect
 
@@ -63,4 +78,4 @@ Other reasons you may see under **Needs review**:
 
 ## When you are done
 
-Delete the test company in **Settings > Companies**. In Shopify, you can archive or delete the test order. Tell us anything that looked wrong with the **Feedback** button.
+Delete any test company you made yourself in **Settings > Companies** (keep **Shopify test**, it is the shared one). In Shopify, you can archive or delete the test order. Tell us anything that looked wrong with the **Feedback** button.
