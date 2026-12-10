@@ -52,8 +52,9 @@ export function Guides() {
   return (
     <Stack gap="md">
       <Text c="dimmed" size="sm">Walk-throughs for testing new features. The help assistant knows them too.</Text>
-      <SegmentedControl aria-label="Choose a guide" value={guide.id} onChange={setCurrent}
-        data={GUIDES.map(({ id, label }) => ({ value: id, label }))} fullWidth />
+      <Text fw={600}>Choose a guide</Text>
+      <SegmentedControl aria-label="Choose a guide" value={guide.id} onChange={setCurrent} color="dark" size="md" radius="xl"
+        withItemsBorders={false} data={GUIDES.map(({ id, label }) => ({ value: id, label }))} fullWidth />
       <Guide key={guide.id} source={guide.source} />
     </Stack>
   );
