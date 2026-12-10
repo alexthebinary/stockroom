@@ -1054,3 +1054,80 @@ model SalesReturnCustody {
   @@id([salesReturnLineId, invoiceStockId])
   @@index([invoiceStockId])
 }
+
+enum ChannelKind {
+  SHOPIFY
+  SALEOR
+}
+
+enum ChannelEventStatus {
+  RECEIVED
+  DONE
+  PARKED
+  FAILED
+}
+
+enum ChannelLinkKind {
+  ORDER
+  ITEM
+  CUSTOMER
+  FULFILLMENT
+}
+
+model ChannelConnection {
+  id                 String   @id @default(uuid())
+  kind               ChannelKind
+  shopDomain         String
+  clientId           String
+  secretRef          String
+  apiVersion         String   @default("2026-10")
+  enabled            Boolean  @default(true)
+  defaultWarehouseId Int?
+  createdAt          DateTime @default(now())
+
+  locations ChannelLocationMap[]
+  events    ChannelEvent[]
+  links     ChannelLink[]
+
+  @@unique([kind, shopDomain])
+}
+
+model ChannelLocationMap {
+  connectionId       String
+  externalLocationId String
+  warehouseId        Int
+  connection         ChannelConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@id([connectionId, externalLocationId])
+  @@index([warehouseId])
+}
+
+model ChannelEvent {
+  id            String             @id @default(uuid())
+  connectionId  String
+  externalId    String
+  direction     String             @default("IN")
+  topic         String
+  payload       Json
+  status        ChannelEventStatus @default(RECEIVED)
+  error         String?
+  attempts      Int                @default(0)
+  runAfter      DateTime           @default(now())
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  connection    ChannelConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, direction, externalId])
+  @@index([status, runAfter])
+}
+
+model ChannelLink {
+  connectionId String
+  kind         ChannelLinkKind
+  externalId   String
+  localId      Int
+  connection   ChannelConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@id([connectionId, kind, externalId])
+  @@index([kind, localId])
+}

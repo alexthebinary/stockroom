@@ -19,9 +19,10 @@ interface Env {
   ANTHROPIC_API_KEY?: string;
   MAIL_SECRET?: string;
   MAIL_URL?: string;
+  CHANNEL_SECRET_KEY?: string;
 }
 
-const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", "TYPESAFE_API_KEY", "AUTO_TOKEN", "NOTIFY_URL", "ANTHROPIC_API_KEY", "MAIL_SECRET", "MAIL_URL"] as const;
+const PASSED = ["DATABASE_URL", "APP_VERSION", "CLARIFY_URL", "CLARIFY_SECRET", "TYPESAFE_API_KEY", "AUTO_TOKEN", "NOTIFY_URL", "ANTHROPIC_API_KEY", "MAIL_SECRET", "MAIL_URL", "CHANNEL_SECRET_KEY"] as const;
 
 async function sendMail(request: Request, env: Env): Promise<Response> {
   const supplied = request.headers.get("x-mail-secret");

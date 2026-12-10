@@ -1,0 +1,56 @@
+import { DomainError } from "@pi/domain";
+import { ZodError } from "zod";
+import { inTx, type Db } from "../db";
+import { FULFILLMENT_TOPIC } from "./outbox";
+import { applyShopifyEvent, ParkChannelEvent } from "./shopify/orders";
+import { pushShopifyEvent } from "./shopify/push";
+
+export async function drainChannelEvents(db: Db) {
+  for (let count = 0; count < 20; count++) {
+    const processed = await inTx(db, async (tx) => {
+      const [job] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT e.id FROM "ChannelEvent" e
+        JOIN "ChannelConnection" c ON c.id = e."connectionId"
+        WHERE e.status IN ('RECEIVED', 'FAILED') AND e."runAfter" <= NOW()
+          AND c.enabled AND c.kind = 'SHOPIFY'
+          AND (e.direction <> 'OUT' OR e.topic <> ${FULFILLMENT_TOPIC} OR NOT EXISTS (
+            SELECT 1 FROM "ChannelEvent" earlier
+             WHERE earlier."connectionId" = e."connectionId" AND earlier.direction = 'OUT' AND earlier.topic = e.topic
+               AND earlier.status <> 'DONE'
+               AND earlier.payload->>'orderId' = e.payload->>'orderId'
+               AND (earlier.payload->>'sequence')::integer < (e.payload->>'sequence')::integer
+          ))
+        ORDER BY e."runAfter", e."createdAt", e.id
+        LIMIT 1 FOR UPDATE OF e SKIP LOCKED`;
+      if (!job) return false;
+      const event = await tx.channelEvent.findUniqueOrThrow({ where: { id: job.id }, include: { connection: true } });
+      await tx.$executeRaw`SAVEPOINT channel_work`;
+      try {
+        let warning: string | undefined;
+        if (event.direction === "OUT") await pushShopifyEvent(tx, event.connection, event);
+        else warning = await applyShopifyEvent(tx, event.connection, event);
+        await tx.channelEvent.update({
+          where: { id: event.id },
+          data: { status: warning ? "PARKED" : "DONE", error: warning ?? null, attempts: { increment: 1 } },
+        });
+      } catch (error) {
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT channel_work`;
+        const park = error instanceof ParkChannelEvent || error instanceof ZodError ||
+          (error instanceof DomainError && !/on hand and costed|not enough stock/i.test(error.message));
+        const message = error instanceof ZodError
+          ? error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")
+          : error instanceof Error ? error.message : "Channel processing failed";
+        const delay = Math.min(3_600_000, 1000 * 2 ** Math.min(12, event.attempts));
+        await tx.channelEvent.update({
+          where: { id: event.id },
+          data: {
+            status: park ? "PARKED" : "FAILED", error: message.slice(0, 1000),
+            attempts: { increment: 1 }, runAfter: new Date(Date.now() + delay),
+          },
+        });
+      }
+      return true;
+    }, { timeout: 60_000 });
+    if (!processed) return;
+  }
+}

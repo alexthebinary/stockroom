@@ -210,3 +210,20 @@ export type PendingReturns = {
 };
 export type ReceiveReturnLine = { lineId: number; qty: number; serials?: string[] };
 export type IssueVendorReturnLine = { lineId: number; qty: number };
+
+export type SalesChannel = {
+  id: string;
+  kind: "SHOPIFY";
+  shopDomain: string;
+  clientId: string;
+  enabled: boolean;
+  defaultWarehouseId: number | null;
+};
+export type SalesChannelLocation = { id: string; name: string; warehouseId: number | null };
+export type SalesChannelEvent = {
+  id: string;
+  topic: string;
+  status: "RECEIVED" | "DONE" | "PARKED" | "FAILED";
+  error: string | null;
+  createdAt: string;
+};

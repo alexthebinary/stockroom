@@ -13,6 +13,7 @@ import { JOB_LABEL } from "../../lib/profile";
 import type { Setup, Vendor, Warehouse } from "../../lib/types";
 import { formatAccount, postingAccountOptions, type PostingAccount, useAccountAssignments } from "./accountAssignments";
 import { CompaniesPanel, TestCompanyNotice, useCompanies } from "./Companies";
+import { SalesChannels } from "./SalesChannels";
 import { TransactionMap } from "./TransactionMap";
 import { VendorImport } from "./VendorImport";
 
@@ -24,6 +25,7 @@ const SETTINGS_TABS = [
   { value: "accounts", label: "Accounts" },
   { value: "txmap", label: "Transaction map" },
   { value: "company", label: "Company" },
+  { value: "channels", label: "Sales channels" },
 ];
 
 const JOB_STATUS: Record<Profile["job"], string> = {
@@ -37,7 +39,7 @@ const accountTypeLabel = (type: string) => type.charAt(0) + type.slice(1).toLowe
 export function Settings() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "";
-  const active = ["places", "accounts", "txmap", "company"].includes(tab) ? tab : "team";
+  const active = SETTINGS_TABS.some(({ value }) => value === tab) ? tab : "team";
   return (
     <div className="pi-pilot">
       <PageHeader title="Settings" subtitle="Team, places, accounts, posting rules and company." />
@@ -61,6 +63,9 @@ export function Settings() {
         </PageTabPanel>
         <PageTabPanel value="company" className="tab-fade">
           <Company />
+        </PageTabPanel>
+        <PageTabPanel value="channels" className="tab-fade">
+          {active === "channels" ? <SalesChannels /> : null}
         </PageTabPanel>
       </PageTabs>
     </div>

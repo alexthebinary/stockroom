@@ -30,7 +30,7 @@ export function goTo(screen: string): Navigation {
   return SCREENS[screen as keyof typeof SCREENS];
 }
 
-export const HELP_PAGES = ["index", "getting-started", "items", "receive", "bills-payables", "vendor-credits", "reports", "settings", "sales", "catalog-spreadsheet"] as const;
+export const HELP_PAGES = ["index", "getting-started", "items", "receive", "bills-payables", "vendor-credits", "reports", "settings", "sales", "sales-channels", "catalog-spreadsheet"] as const;
 // Source runs from src/ai; the production bundle runs from dist.
 const helpRoot = [resolve(import.meta.dirname, "../../../../docs/help"), resolve(import.meta.dirname, "../../../docs/help")].find((p) => existsSync(resolve(p, "index.md")));
 export function readWiki(page: string): string {

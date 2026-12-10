@@ -1,4 +1,5 @@
 import { DomainError, issueCost, State, type SerialState } from "@pi/domain";
+import { enqueueStock } from "./channels/outbox";
 import type { Tx } from "./db";
 import { transition } from "./transition";
 
@@ -35,6 +36,7 @@ async function bump(tx: Tx, itemId: number, warehouseId: number, onHand: number,
     const what = onHand < 0 ? `${-onHand} unit(s) on hand` : `${-held} held unit(s)`;
     throw new DomainError(`Not enough stock: this needs ${what} of item ${itemId} at warehouse ${warehouseId}`, 400);
   }
+  if (onHand !== 0) await enqueueStock(tx, itemId, warehouseId);
 }
 
 async function record(
