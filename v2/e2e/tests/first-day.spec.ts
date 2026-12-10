@@ -160,7 +160,7 @@ test("fresh install to a paid bill, with the books proved sound", async ({ brows
 
   // ── A beta tester pins a note on the page, with a screenshot ──
   await page.getByRole("button", { name: "Feedback", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Mark something on this page" }).click();
+  await page.getByRole("menuitem", { name: "Mark on this page" }).click();
   // The page's own h1 is visually hidden now, so pin the visible "Reports" tab: the note is labelled by what is under the pin.
   const reportsTab = (await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Reports" }).boundingBox())!;
   await page.mouse.click(reportsTab.x + reportsTab.width / 2, reportsTab.y + reportsTab.height / 2);

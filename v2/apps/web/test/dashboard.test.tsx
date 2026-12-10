@@ -86,7 +86,7 @@ test("FeedbackLayer marks the KPI under its overlay and submits the element anch
   const kpi = screen.getByRole("link", { name: /We owe/ });
   vi.spyOn(kpi, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 160, 80));
   fireEvent.click(screen.getByRole("button", { name: "Feedback" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Mark something on this page" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Mark on this page" }));
   const overlay = container.querySelector(".fb-overlay")!;
   Object.defineProperty(document, "elementsFromPoint", {
     configurable: true, value: vi.fn(() => [overlay, within(kpi).getByText("We owe"), kpi]),

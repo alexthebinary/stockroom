@@ -184,14 +184,22 @@ describe("Shopify channel", () => {
 
   it("pushes a shipment with trimmed tracking and debounces absolute stock through the outbox", async () => {
     const db = testDb();
-    const calls = { stock: [] as Record<string, unknown>[], fulfillment: [] as Record<string, unknown>[] };
+    const calls = { stock: [] as Record<string, unknown>[], fulfillment: [] as Record<string, unknown>[], order: [] as string[] };
     graph.mockImplementation(async (query: string, variables: Record<string, unknown>) => {
       const pageInfo = { hasNextPage: false };
       if (query.includes("query ChannelVariant")) return {
-        productVariants: { pageInfo, nodes: [{ id: "gid://shopify/ProductVariant/42", sku: "SAMPLE-WIDGET", inventoryItem: { id: inventoryItemId } }] },
+        // Not yet stocked at the location: Shopify would ignore the quantity, so the push must stock it first.
+        productVariants: { pageInfo, nodes: [{ id: "gid://shopify/ProductVariant/42", sku: "SAMPLE-WIDGET", inventoryItem: { id: inventoryItemId, inventoryLevel: null } }] },
       };
+      if (query.includes("inventoryActivate")) {
+        expect(query).toContain("@idempotent(key: $key)");
+        expect(variables).toMatchObject({ item: inventoryItemId, location: locationId });
+        calls.order.push("activate");
+        return { inventoryActivate: { userErrors: [] } };
+      }
       if (query.includes("inventorySetQuantities")) {
         expect(query).toContain("@idempotent(key: $key)");
+        calls.order.push("set");
         calls.stock.push(variables);
         return { inventorySetQuantities: { userErrors: [] } };
       }
@@ -238,6 +246,7 @@ describe("Shopify channel", () => {
       name: "available", reason: "correction", referenceDocumentUri: expect.any(String),
       quantities: [{ inventoryItemId, locationId, quantity: balance.onHand - balance.reserved, changeFromQuantity: null }],
     } }]);
+    expect(calls.order).toEqual(["activate", "set"]);
     await expectBooksSound();
   });
 });

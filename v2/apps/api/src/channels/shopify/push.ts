@@ -30,11 +30,13 @@ async function pushStock(tx: Tx, connection: ChannelConnection, event: ChannelEv
     throw new ParkChannelEvent("The stock item's Shopify variant or warehouse mapping is no longer active");
   }
   const { productVariants } = await client.graph<{
-    productVariants: Connection<{ id: string; sku: string; inventoryItem: { id: string } }>;
+    productVariants: Connection<{ id: string; sku: string; inventoryItem: { id: string; inventoryLevel: { id: string } | null } }>;
   }>(
-    `query ChannelVariant($query: String!) {
-      productVariants(first: 50, query: $query) { nodes { id sku inventoryItem { id } } pageInfo { hasNextPage } }
-    }`, { query: `sku:${JSON.stringify(item.sku)}` },
+    `query ChannelVariant($query: String!, $location: ID!) {
+      productVariants(first: 50, query: $query) {
+        nodes { id sku inventoryItem { id inventoryLevel(locationId: $location) { id } } } pageInfo { hasNextPage }
+      }
+    }`, { query: `sku:${JSON.stringify(item.sku)}`, location: shopifyGid("Location", locationId) },
   );
   const variants = productVariants.nodes.filter((variant) => variant.sku === item.sku);
   if (productVariants.pageInfo.hasNextPage || variants.length !== 1 ||
@@ -43,6 +45,17 @@ async function pushStock(tx: Tx, connection: ChannelConnection, event: ChannelEv
   }
   const stock = await tx.stockBalance.findUnique({ where: { itemId_warehouseId: { itemId, warehouseId } } });
   const quantity = stock ? stock.onHand - stock.reserved : 0;
+  // Shopify ignores a quantity set at a location where the product is not stocked, without an error.
+  // Stock it there first, but only when there is something to sell, so empty warehouses add no levels.
+  if (!variants[0]!.inventoryItem.inventoryLevel) {
+    if (quantity <= 0) return;
+    const activated = await client.graph<{ inventoryActivate: MutationResult }>(
+      `mutation ChannelActivate($item: ID!, $location: ID!, $key: String!) {
+        inventoryActivate(inventoryItemId: $item, locationId: $location) @idempotent(key: $key) { userErrors { message } }
+      }`, { item: variants[0]!.inventoryItem.id, location: shopifyGid("Location", locationId), key: `activate:${revision}` },
+    );
+    checkMutation(activated.inventoryActivate);
+  }
   const data = await client.graph<{ inventorySetQuantities: MutationResult }>(
     `mutation ChannelStock($input: InventorySetQuantitiesInput!, $key: String!) {
       inventorySetQuantities(input: $input) @idempotent(key: $key) { userErrors { message } }

@@ -85,7 +85,7 @@ async function captureTab(): Promise<string> {
 }
 
 /**
- * Beta feedback on every screen: a tab on the right edge; "Mark something"
+ * Beta feedback on every screen: a tab on the right edge; "Mark on this page"
  * drops a pin on what you tap and opens a note. Pins come back on the page
  * they were left on.
  */
@@ -237,7 +237,7 @@ export function FeedbackLayer({ inShell }: { inShell: boolean }) {
         {slot ? <Portal target={slot}>{trigger}</Portal> : trigger}
         <Menu.Dropdown>
           <Menu.Item leftSection={<IconMapPin size={18} />} onClick={() => setPicking(true)}>
-            Mark something on this page
+            Mark on this page
           </Menu.Item>
           <Menu.Item leftSection={<IconMessageReport size={18} />} onClick={() => setShowPins(!showPins)}>
             <Group gap="xs" wrap="nowrap">
