@@ -5,7 +5,8 @@ import type { Tx } from "../../db";
 import type { ChannelConnection, ChannelEvent } from "../../generated/prisma/client";
 import { createSalesOrder, invoiceSalesOrder, payCustomerInvoice, salesTotals } from "../../routes/sales";
 import { lockOrder } from "../../sales-state";
-import { shopifyGid } from "./client";
+import { clientFor, shopifyGid } from "./client";
+import { getFulfillmentOrders } from "./fulfillment-orders";
 
 const money = z.string().regex(/^\d{1,8}(\.\d{1,2})?$/).transform((value) => Math.round(Number(value) * 100));
 const id = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().regex(/^[1-9]\d*$/)]);
@@ -48,6 +49,31 @@ function orderGid(order: { id?: string | number; admin_graphql_api_id?: string }
   if (order.admin_graphql_api_id) return order.admin_graphql_api_id;
   if (order.id) return shopifyGid("Order", order.id);
   throw new ParkChannelEvent("The Shopify order ID is missing");
+}
+
+async function salesWarehouse(tx: Tx, connection: ChannelConnection, orderId: string, locationId: string | number | null | undefined) {
+  const fulfillmentOrders = await getFulfillmentOrders(clientFor(connection), orderId, "import");
+  if (!fulfillmentOrders) throw new ParkChannelEvent("The Shopify order could not be found");
+  if (fulfillmentOrders.pageInfo.hasNextPage) throw new ParkChannelEvent("The Shopify order has too many fulfillment assignments to check");
+  if (!fulfillmentOrders.nodes.length && locationId == null) {
+    if (!connection.defaultWarehouseId) throw new ParkChannelEvent("No Shopify location or default warehouse is configured");
+    return connection.defaultWarehouseId;
+  }
+
+  const assignedLocations = fulfillmentOrders.nodes.length
+    ? fulfillmentOrders.nodes.filter(({ status }) => status !== "CANCELLED").map(({ assignedLocation }) => assignedLocation.location?.id)
+    : [shopifyGid("Location", locationId!)];
+  if (!assignedLocations.length) throw new ParkChannelEvent("Shopify has no active fulfillment assignment for this order");
+  const mappings = await tx.channelLocationMap.findMany({ where: { connectionId: connection.id } });
+  const warehouses = new Set<number>();
+  for (const location of new Set(assignedLocations)) {
+    if (!location) throw new ParkChannelEvent("A Shopify fulfillment assignment is missing its location");
+    const mapping = mappings.find(({ externalLocationId }) => externalLocationId === location);
+    if (!mapping) throw new ParkChannelEvent(`Unmapped Shopify location ${location}. Choose a warehouse for this location.`);
+    warehouses.add(mapping.warehouseId);
+  }
+  if (warehouses.size > 1) throw new ParkChannelEvent("Shopify assigned this order to more than one warehouse. Review where it should ship from.");
+  return [...warehouses][0]!;
 }
 
 async function resolveCustomer(tx: Tx, connectionId: string, order: z.infer<typeof paidOrder>) {
@@ -119,15 +145,6 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
   if (order.currency && order.currency !== (company?.currency ?? "USD")) {
     throw new ParkChannelEvent(`Shopify order currency ${order.currency} differs from the company currency`);
   }
-  let warehouseId = connection.defaultWarehouseId;
-  if (order.location_id != null) {
-    const externalLocationId = shopifyGid("Location", order.location_id);
-    const location = await tx.channelLocationMap.findUnique({ where: { connectionId_externalLocationId: { connectionId, externalLocationId } } });
-    if (!location) throw new ParkChannelEvent(`Unmapped Shopify location: ${externalLocationId}`);
-    warehouseId = location.warehouseId;
-  }
-  if (!warehouseId) throw new ParkChannelEvent("No Shopify location or default warehouse is configured");
-
   const indexed = new Map<string, { itemId: number; qtyOrdered: number; unitPriceCents: number }>();
   const variantIds = new Map<string, number>();
   for (const line of order.line_items) {
@@ -182,6 +199,7 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
   if (totals.totalCents !== order.total_price) {
     throw new ParkChannelEvent("Shopify's order total does not match the items, shipping and tax. Review the order before importing it.");
   }
+  const warehouseId = await salesWarehouse(tx, connection, externalId, order.location_id);
   const customerId = await resolveCustomer(tx, connectionId, order);
   const salesOrder = await createSalesOrder(tx, actor, {
     customerId, warehouseId, notes: `Shopify ${order.name || externalId}`.slice(0, 2000), lines, shippingCents, taxRatePct: taxRateBps / 100,
