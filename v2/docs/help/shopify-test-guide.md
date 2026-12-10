@@ -13,7 +13,7 @@ We have a Shopify test store with fake products and a test payment gateway. A te
 - Warehouses: **MAIN** (mapped to Shopify's *Shop location*) and **SHOW** (mapped to *My Custom Location*).
 - Items and SKUs, the same in both apps: `01-007-000158` XAG P150Max Drone, `02-005-00085` P150 Controller, `09-017-00069` XAG CM13600S Charger, `14-007-00339` Hub Reduction Motor.
 
-In the Shopify test company, steps 1 to 3 below are done. Open **Settings > Sales channels**, choose **Test connection** to see it work, and start at step 4. To place orders in step 5 you need staff access to the test store's Shopify admin: ask Alex.
+In the Shopify test company, steps 1 to 3 below are done. Open **Settings > Sales channels**, choose **Test connection** to see it work, and start at step 4. To place orders in step 5 you use the test store's Shopify admin: you have been invited as a store administrator (an email from Shopify; accept it within 7 days and set up a passkey or two-step sign-in). Then open `https://admin.shopify.com/store/profitdoctor-dev`.
 
 To try a fresh connection of your own, create a new test company in **Settings > Companies** (it starts empty) and follow every step.
 
