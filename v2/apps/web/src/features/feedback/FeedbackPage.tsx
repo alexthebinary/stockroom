@@ -13,10 +13,11 @@ import { usePhone } from "../../lib/phone";
 import { ClarifyChat } from "./ClarifyChat";
 import { feedbackNoteLink, KIND_LABEL, kindPill, type Note } from "./FeedbackLayer";
 import { Questions, RecordGroups, type TeamQuestion } from "./Questions";
+import { Guides } from "./Guides";
 import { Suggestions } from "./Suggestions";
 
 const STATUS_LABEL = { OPEN: "Open", DONE: "Done", WONTFIX: "Won't fix" } as const;
-type Tab = keyof typeof STATUS_LABEL | "ATTENTION" | "QUESTIONS" | "DESIGN";
+type Tab = keyof typeof STATUS_LABEL | "ATTENTION" | "QUESTIONS" | "DESIGN" | "GUIDES";
 type FeedbackNote = Note & { turns?: { role: string; content: string }[] };
 
 /** Open notes still waiting on an answer or a confirmed spec. */
@@ -48,6 +49,7 @@ export function FeedbackPage() {
     { value: "ATTENTION", label: `Needs attention${waiting.length ? ` (${waiting.length})` : ""}` },
     { value: "QUESTIONS", label: `Questions for Serhii${openQuestions ? ` (${openQuestions})` : ""}` },
     { value: "DESIGN", label: "Operations & logic" },
+    { value: "GUIDES", label: "Test guides" },
     ...Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label })),
   ];
   const ai = useQuery({ queryKey: ["ai-clarify"], queryFn: () => get<{ clarify: boolean }>("/ai/status") });
@@ -80,7 +82,7 @@ export function FeedbackPage() {
           {openQuestions === 1 ? "1 question for Serhii is waiting for an answer." : `${openQuestions} questions for Serhii are waiting for an answer.`}
         </AlertBanner>
       ) : null}
-      {status === "QUESTIONS" ? <Questions /> : status === "DESIGN" ? <Suggestions /> : (
+      {status === "QUESTIONS" ? <Questions /> : status === "DESIGN" ? <Suggestions /> : status === "GUIDES" ? <Guides /> : (
         <RecordGroups
           label="Feedback notes"
           rows={rows}

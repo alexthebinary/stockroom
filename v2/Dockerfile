@@ -23,6 +23,8 @@ COPY scripts/tsconfig.api-runtime.json scripts/
 RUN npm run build:runtime -w @pi/api
 
 FROM build-deps AS web
+# The Feedback page's Test guides tab imports help pages at build time.
+COPY docs/help docs/help
 COPY apps/web apps/web
 ARG APP_VERSION=dev
 RUN VITE_APP_VERSION=$APP_VERSION npm run build -w @pi/web
