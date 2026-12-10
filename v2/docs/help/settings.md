@@ -1,6 +1,6 @@
 # Settings and chart of accounts
 
-Settings has Team, Warehouses & vendors, Accounts, Transaction map and Company tabs. Team lists people and their jobs (Warehouse, Accounting or Admin); Remove deactivates a profile. People add themselves from Who's working? The avatar menu's Switch person returns there. Warehouses & vendors lists warehouses, supplier/carrier kinds and payment terms; Add in setup opens Setup where more vendors can be added. Company contains company settings.
+Settings has Team, Warehouses & vendors, Accounts, Transaction map and Company tabs. Team lists people and their jobs (Warehouse, Accounting or Admin); Remove deactivates a profile. People add themselves from Who's working? The avatar menu's Switch person returns there. Warehouses & vendors lists warehouses, supplier/carrier kinds and payment terms; Add a vendor like a warehouse, with the form under the Vendors list: Name, Kind (Supplier or Freight carrier), Terms (days) and an optional Email, then Add vendor. Paste rows adds many vendors at once. Company contains company settings.
 
 Accounts shows Account assignment and Chart of accounts. The Code, Name and type fields add a posting account. Header accounts only total children; entries use active non-header accounts. Account assignment maps the meaning of a posting line to an account. Changing an assignment affects new entries only. Existing entries retain their original accounts.
 

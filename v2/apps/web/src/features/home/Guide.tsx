@@ -190,7 +190,7 @@ export function Guide() {
             <b>Team.</b> People and their jobs: Warehouse, Accounting, or Admin. Remove deactivates a profile. People add themselves from Who's working. The avatar menu has Switch person and Appearance (Match this device, Light, or Dark). An admin also has Switch company… there. Admin and Accounting open Settings and About from the top bar, the tablet rail or More on phones. Feedback is in the avatar menu.
           </List.Item>
           <List.Item>
-            <b>Warehouses and vendors.</b> Add a warehouse with a short code and a name. Vendors are suppliers or carriers, with payment terms. Those terms set a vendor bill's due date. More vendors are added from Add in setup on this tab.
+            <b>Warehouses and vendors.</b> Add a warehouse with a short code and a name. Vendors are suppliers or carriers, with payment terms. Those terms set a vendor bill's due date. Add a vendor the same way: a name, supplier or carrier, terms in days and an optional email, then Add vendor. Paste rows to add many at once.
           </List.Item>
           <List.Item>
             <b>Chart of accounts and account assignment.</b> Accounts has both. Code, name, and type add a posting account. A header account only totals its children. Entries use active posting accounts. Account assignment maps each posting role to an account. Inventory roles start on 1200 Inventory Asset and can use any active asset posting account.

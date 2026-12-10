@@ -1,6 +1,5 @@
-import { Button, Group, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Button, Group, NumberInput, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconArrowRight } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertBanner, Card } from "../../components/Card";
@@ -146,6 +145,28 @@ function Places() {
       setBusy(false);
     }
   };
+  const blankVendor = { name: "", kind: "SUPPLIER" as Vendor["kind"], paymentTermsDays: 30, email: "" };
+  const [vendor, setVendor] = useState(blankVendor);
+  const [vendorBusy, setVendorBusy] = useState(false);
+  const [vendorFailed, setVendorFailed] = useState("");
+  const vendorErrors = useBlurErrors();
+  const addVendor = async () => {
+    if (vendorBusy || !vendorErrors.submit(Boolean(vendor.name.trim()))) return;
+    setVendorBusy(true);
+    setVendorFailed("");
+    try {
+      const created = await post<Vendor>("/vendors", { ...vendor, name: vendor.name.trim(), email: vendor.email.trim() || undefined });
+      setVendor(blankVendor);
+      vendorErrors.reset();
+      toastOk(`${created.name} added`);
+      await queryClient.invalidateQueries({ queryKey: ["vendors"] });
+    } catch (error) {
+      setVendorFailed(error instanceof Error ? error.message : String(error));
+      toastErr(error);
+    } finally {
+      setVendorBusy(false);
+    }
+  };
   const warehouses = useQuery({ queryKey: ["warehouses"], queryFn: () => get<Warehouse[]>("/warehouses") });
   const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => get<Vendor[]>("/vendors") });
 
@@ -192,7 +213,7 @@ function Places() {
               })}
             />
           )}
-          <form noValidate onSubmit={(e) => { e.preventDefault(); void addWarehouse(); }}>
+          <form aria-label="Add a warehouse" noValidate onSubmit={(e) => { e.preventDefault(); void addWarehouse(); }}>
             <Stack gap="sm">
               {failed ? (
                 <AlertBanner tone="error" action={null}>
@@ -233,14 +254,10 @@ function Places() {
         title="Vendors"
         subtitle="Suppliers and freight carriers."
         action={
-          <Group gap="sm">
-            <VendorImport onApplied={() => queryClient.invalidateQueries({ queryKey: ["vendors"] })} />
-            <Link className="pi-card-link" to="/setup">
-              Add in setup <IconArrowRight size={15} aria-hidden="true" />
-            </Link>
-          </Group>
+          <VendorImport onApplied={() => queryClient.invalidateQueries({ queryKey: ["vendors"] })} />
         }
       >
+        <Stack gap="md">
         {vendors.error ? (
           <Problem error={vendors.error} retry={vendors.refetch} />
         ) : vendors.isLoading ? (
@@ -250,7 +267,7 @@ function Places() {
             label="Vendors"
             rows={vendors.data ?? []}
             rowKey={(v) => v.id}
-            empty="No vendors yet. Paste rows or add them from setup."
+            empty="No vendors yet. Add one below, or paste rows."
             columns={vendorColumns}
             selectable={{
               filename: "vendors.csv",
@@ -266,6 +283,56 @@ function Places() {
             })}
           />
         )}
+        <form aria-label="Add a vendor" noValidate onSubmit={(e) => { e.preventDefault(); void addVendor(); }}>
+          <Stack gap="sm">
+            {vendorFailed ? (
+              <AlertBanner tone="error" action={null}>
+                <strong>The vendor was not added.</strong> {vendorFailed} Nothing was saved; fix it and press Add vendor again.
+              </AlertBanner>
+            ) : null}
+            <Group align="flex-end" wrap="wrap" gap="sm">
+              <TextInput
+                label="Name"
+                withAsterisk
+                placeholder="e.g. Acme Robotics"
+                value={vendor.name}
+                onChange={(e) => setVendor({ ...vendor, name: e.currentTarget.value })}
+                onBlur={vendorErrors.blur("name")}
+                error={vendorErrors.show("name", vendor.name.trim() ? null : "Type the vendor name.")}
+                style={{ flex: "1 1 200px" }}
+              />
+              <Select
+                label="Kind"
+                value={vendor.kind}
+                allowDeselect={false}
+                data={[{ value: "SUPPLIER", label: "Supplier" }, { value: "CARRIER", label: "Freight carrier" }]}
+                onChange={(kind) => setVendor({ ...vendor, kind: (kind ?? "SUPPLIER") as Vendor["kind"] })}
+                w={{ base: "100%", xs: 160 }}
+              />
+              <NumberInput
+                label="Terms (days)"
+                min={0}
+                max={365}
+                allowDecimal={false}
+                value={vendor.paymentTermsDays}
+                onChange={(v) => setVendor({ ...vendor, paymentTermsDays: Number(v) || 0 })}
+                w={{ base: "100%", xs: 120 }}
+              />
+              <TextInput
+                label="Email"
+                type="email"
+                placeholder="Optional"
+                value={vendor.email}
+                onChange={(e) => setVendor({ ...vendor, email: e.currentTarget.value })}
+                style={{ flex: "1 1 200px" }}
+              />
+              <Button type="submit" loading={vendorBusy}>
+                Add vendor
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+        </Stack>
       </Card>
     </Stack>
   );

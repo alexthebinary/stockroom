@@ -131,10 +131,19 @@ test("Settings Team, Places, Accounts, and Company tabs render card surfaces and
   expect(vendorTable.getByText("Summit Components")).toBeTruthy();
   expect(vendorTable.getByText("Carrier")).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("textbox", { name: /Code/ }), { target: { value: "EAST" } });
-  fireEvent.change(screen.getByRole("textbox", { name: /Name/ }), { target: { value: "East warehouse" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add warehouse" }));
+  const whForm = within(screen.getByRole("form", { name: "Add a warehouse" }));
+  fireEvent.change(whForm.getByRole("textbox", { name: /Code/ }), { target: { value: "EAST" } });
+  fireEvent.change(whForm.getByRole("textbox", { name: /Name/ }), { target: { value: "East warehouse" } });
+  fireEvent.click(whForm.getByRole("button", { name: "Add warehouse" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/warehouses", expect.objectContaining({ method: "POST" })));
+
+  // Vendors are added the same way as warehouses (feedback #73)
+  const vendorForm = within(screen.getByRole("form", { name: "Add a vendor" }));
+  fireEvent.change(vendorForm.getByRole("textbox", { name: /Name/ }), { target: { value: "Acme Robotics" } });
+  fireEvent.click(vendorForm.getByRole("button", { name: "Add vendor" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/vendors", expect.objectContaining({ method: "POST" })));
+  const vendorPost = fetch.mock.calls.find(([url, init]) => url === "/api/vendors" && init?.method === "POST");
+  expect(JSON.parse(String(vendorPost?.[1]?.body))).toMatchObject({ name: "Acme Robotics", kind: "SUPPLIER", paymentTermsDays: 30 });
 
   // Accounts tab
   fireEvent.click(screen.getByRole("tab", { name: "Accounts" }));
