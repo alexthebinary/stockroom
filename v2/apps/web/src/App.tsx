@@ -33,6 +33,7 @@ const SalesOrders = pick(() => import("./features/sales/Sales"), "SalesOrders");
 const NewSalesReturn = pick(() => import("./features/sales/Returns"), "NewSalesReturn");
 const SalesReturnDetail = pick(() => import("./features/sales/Returns"), "SalesReturnDetail");
 const SalesReturns = pick(() => import("./features/sales/Returns"), "SalesReturns");
+const CustomerRefundDetail = pick(() => import("./features/sales/Refunds"), "CustomerRefundDetail");
 const ReceiveWizard = pick(() => import("./features/receive/ReceiveWizard"), "ReceiveWizard");
 const Stocktake = pick(() => import("./features/stocktake/Stocktake"), "Stocktake");
 const LabelSheet = pick(() => import("./features/labels/LabelSheet"), "LabelSheet");
@@ -120,6 +121,7 @@ function Screens({ profile, required, pathname }: { profile: boolean; required: 
         <Route path="/sales/invoices/:id" element={<InvoiceDetail />} />
         <Route path="/sales/returns" element={<SalesReturns />} />
         <Route path="/sales/returns/:id" element={<SalesReturnDetail />} />
+        <Route path="/sales/refunds/:id" element={<CustomerRefundDetail />} />
         <Route path="/orders" element={<Orders />} />
         <Route path="/orders/new" element={<NewOrder />} />
         <Route path="/orders/:id" element={<OrderDetail />} />

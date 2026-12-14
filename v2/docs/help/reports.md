@@ -13,3 +13,5 @@ Inventory contains Stock value, showing on-hand quantities, held quantities, ave
 Bundles shows each bundle and the cost of its components. Inventory movement shows stock movements (including Transfer out and Transfer in) and the running balance, with period (7d, 30d, Month, Quarter), date range, item search, Type, Brand and Category filters.
 
 Bills, Unpaid shows vendor aging. Invoices, Unpaid shows customer aging. A past-due row shows how late it is (1–30, 31–60, 61–90 or 90+ days). Open a bill or invoice to record payments. The assistant can navigate to Reports or either Unpaid tab. The assistant cannot read totals, diagnose a specific entry or run a report against your company records.
+
+In Journal entries and Inventory movement, the transaction number opens its source document in a new browser tab: receipts open the warehouse receipt, sales shipments open their warehouse issue (WH-OUT), customer refunds open the refund (CR) page, and bills, invoices, returns, transfers and adjustments open their own pages. Bundle shipments have no page yet.

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
-import { expectBooksSound, ok, sampleCompany, testDb } from "./helpers";
+import { expectBooksSound, legacyShip, ok, sampleCompany, testDb } from "./helpers";
 
 async function sale({ qty = 4, unitCostCents = 500, shippingCents = 200, taxRatePct = 10, ship = false } = {}) {
   const { admin, ids } = await sampleCompany();
@@ -300,6 +300,38 @@ describe("Customer refunds", () => {
     expect(aging.customers).toMatchObject([{ customer: { id: customer.id }, totalCents: 0, invoices: [{ openCents: -700 }, { openCents: 700 }] }]);
     expect(await testDb().customerRefund.count()).toBe(1);
     await expectBooksSound();
+  });
+
+  it("gives a refund its own document and links journal refunds and shipments to their documents (Q21, Q22)", async () => {
+    const { admin, customer, invoice, route } = await paidSaleWithCredit();
+    const refund = ok(await admin.post(`${route}/refunds`, { amountCents: 500, memo: "Cheque 12" })).body;
+    const page = ok(await admin.get(`/api/customer-refunds/${refund.id}`)).body;
+    expect(page).toMatchObject({
+      number: refund.number, status: "POSTED", amountCents: 500, memo: "Cheque 12",
+      customer: { id: customer.id, name: "Returns customer" },
+      requestedInvoice: { id: invoice.id, number: invoice.number },
+      allocations: [{ invoiceId: invoice.id, amountCents: 500, invoice: { number: invoice.number } }],
+      entries: [{ number: expect.any(String), reversesId: null }],
+    });
+    const refunds = ok(await admin.get(`/api/journal?sourceType=CUSTOMER_REFUND&sourceId=${refund.id}`)).body;
+    expect(refunds.map((e: { sourceUrl: string }) => e.sourceUrl)).toEqual([`/sales/refunds/${refund.id}`]);
+    expect((await admin.get("/api/customer-refunds/999999")).status).toBe(404);
+
+    // Orders from before strict bill-and-hold (#68) posted a shipment entry; live books still hold them.
+    const c = await sampleCompany();
+    const item = ok(await c.admin.post("/api/items", { sku: "SHIP-1", name: "Ship item" })).body;
+    const buyer = ok(await c.admin.post("/api/customers", { name: "Ship customer" })).body;
+    ok(await c.admin.post("/api/adjustments", { itemId: item.id, warehouseId: c.ids.warehouse, qty: 2, unitCostCents: 500, reason: "Initial stock" }));
+    const order = ok(await c.admin.post("/api/sales-orders", {
+      customerId: buyer.id, warehouseId: c.ids.warehouse, lines: [{ itemId: item.id, qtyOrdered: 2, unitPriceCents: 1200 }],
+    })).body;
+    await testDb().salesOrder.update({ where: { id: order.id }, data: { billAndHold: false } });
+    ok(await legacyShip(c.admin, order.id));
+    const shipments = ok(await c.admin.get("/api/journal?event=SALES_SHIPPED")).body as { memo: string; sourceUrl: string }[];
+    expect(shipments).toHaveLength(1);
+    const issue = shipments[0]!.memo.split(" · ")[0]!;
+    expect(issue).toMatch(/^WH-OUT-\d+$/);
+    expect(shipments[0]!.sourceUrl).toBe(`/items?tab=shipments&issue=${issue}`);
   });
 
   it("can consume credit from more than one invoice on a single refund", async () => {

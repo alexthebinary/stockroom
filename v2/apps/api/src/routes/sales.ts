@@ -945,9 +945,17 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
 
   app.get("/api/customer-refunds/:id", async (request) => {
     const { id } = parse(idParam, request.params);
-    const refund = await db.customerRefund.findUnique({ where: { id }, include: { allocations: refundAllocations } });
+    const refund = await db.customerRefund.findUnique({
+      where: { id },
+      include: { allocations: refundAllocations, customer: { select: { id: true, name: true } } },
+    });
     if (!refund) throw notFound("Customer refund");
-    return refund;
+    const requestedInvoice = refund.requestedInvoiceId == null ? null
+      : await db.customerInvoice.findUnique({ where: { id: refund.requestedInvoiceId }, select: { id: true, number: true } });
+    const entries = await db.journalEntry.findMany({
+      where: { sourceType: "CUSTOMER_REFUND", sourceId: id }, select: { id: true, number: true, reversesId: true }, orderBy: { id: "asc" },
+    });
+    return { ...refund, requestedInvoice, entries };
   });
 
   app.post("/api/customer-refunds/:id/void", async (request) => {

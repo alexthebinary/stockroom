@@ -240,7 +240,7 @@ function RefundRow({ refund, onInvoiceClick }: { refund: CustomerRefund; onInvoi
   return (
     <Group justify="space-between" gap="xs">
       <Stack gap={4}>
-        <Text>Refund {refund.number} · {formatDate(refund.refundedAt)} · {refund.method}</Text>
+        <Text>Refund <Anchor component={Link} to={`/sales/refunds/${refund.id}`} onClick={onInvoiceClick}>{refund.number}</Anchor> · {formatDate(refund.refundedAt)} · {refund.method}</Text>
         {refund.allocations?.length ? (
           <Group gap="xs">{refund.allocations.map(({ invoice }) => (
             <Anchor key={invoice.id} size="sm" component={Link} to={`/sales/invoices/${invoice.id}`} onClick={onInvoiceClick}>{invoice.number}</Anchor>

@@ -98,17 +98,15 @@ export function registerAccounting(app: FastifyInstance, { db }: Deps) {
       skip: q.skip,
     });
     // Each entry links to the document behind it (#72). Payments open their bill or invoice;
-    // adjustments, opening stock and bundle shipments carry their document number in the memo.
+    // adjustments, opening stock, sales shipments and bundle shipments carry their document number in the memo.
     const idsOf = (type: string) => entries.filter((entry) => entry.sourceType === type).map((entry) => entry.sourceId);
-    const [payments, customerPayments, refunds, credits] = await Promise.all([
+    const [payments, customerPayments, credits] = await Promise.all([
       db.payment.findMany({ where: { id: { in: idsOf("PAYMENT") } }, select: { id: true, billId: true } }),
       db.customerPayment.findMany({ where: { id: { in: idsOf("CUSTOMER_PAYMENT") } }, select: { id: true, invoiceId: true } }),
-      db.customerRefund.findMany({ where: { id: { in: idsOf("CUSTOMER_REFUND") } }, select: { id: true, requestedInvoiceId: true } }),
       db.vendorCredit.findMany({ where: { id: { in: idsOf("VENDOR_CREDIT") } }, select: { id: true, billId: true } }),
     ]);
     const billByPayment = new Map(payments.map((payment) => [payment.id, payment.billId]));
     const invoiceByPayment = new Map(customerPayments.map((payment) => [payment.id, payment.invoiceId]));
-    const invoiceByRefund = new Map(refunds.map((refund) => [refund.id, refund.requestedInvoiceId]));
     const billByCredit = new Map(credits.map((credit) => [credit.id, credit.billId]));
     const docInMemo = (memo: string | null) => memo?.match(/^(?:Opening stock )?([A-Z]+(?:-[A-Z]+)*-\d+)\b/)?.[1];
     const sourceUrl = (entry: (typeof entries)[number]): string | null => {
@@ -121,9 +119,14 @@ export function registerAccounting(app: FastifyInstance, { db }: Deps) {
         case "RECEIPT": return `/receipts/${id}`;
         case "CUSTOMER_INVOICE": return `/sales/invoices/${id}`;
         case "CUSTOMER_PAYMENT": return or(invoiceByPayment.get(id), (invoice) => `/sales/invoices/${invoice}`);
-        case "CUSTOMER_REFUND": return or(invoiceByRefund.get(id), (invoice) => `/sales/invoices/${invoice}`);
+        // Q22: a customer refund has its own document page.
+        case "CUSTOMER_REFUND": return `/sales/refunds/${id}`;
         case "SALES_RETURN": return `/sales/returns/${id}`;
-        case "SALES_SHIP": return `/sales/orders/${id}`;
+        // Q21: a sales shipment opens its warehouse issue (WH-OUT), as Inventory Movement does.
+        case "SALES_SHIP": {
+          const doc = docInMemo(entry.memo);
+          return doc?.startsWith("WH-OUT-") ? `/items?tab=shipments&issue=${encodeURIComponent(doc)}` : `/sales/orders/${id}`;
+        }
         case "TRANSFER": return `/transfers/${id}`;
         case "ADJUSTMENT": case "OPENING": {
           const doc = docInMemo(entry.memo);
