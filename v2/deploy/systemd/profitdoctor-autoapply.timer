@@ -1,8 +1,8 @@
 [Unit]
-Description=Check for missed Profit.Doctor feedback every six hours
+Description=Check for missed Profit.Doctor feedback every twelve hours
 
 [Timer]
-OnCalendar=*-*-* 00/6:00:00
+OnCalendar=*-*-* 00/12:00:00
 Persistent=true
 
 [Install]
