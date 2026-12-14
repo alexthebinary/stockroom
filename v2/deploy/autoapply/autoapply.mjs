@@ -7,7 +7,7 @@ import { initStateDir, loadConfig } from "./config.mjs";
 import { run } from "./run.mjs";
 import { createJournal } from "./journal.mjs";
 import { createFeedback } from "./feedback.mjs";
-import { preflight } from "./preflight.mjs";
+import { preflight, warmUp } from "./preflight.mjs";
 import { eligible } from "./intake.mjs";
 import { triage, triageAnswer, review } from "./model.mjs";
 import { implementNote } from "./implement.mjs";
@@ -85,6 +85,7 @@ export async function main({ cfg, runner = run, fetchImpl = fetch, sleep = (ms) 
     result.failed.push({ id: note.id, reason });
   };
   try {
+    await warmUp({ cfg, fetchImpl, sleep });
     const answered = await questions.answered();
     const answerRows = answered.ok && Array.isArray(answered.row) ? answered.row : null;
     if (answerRows) {

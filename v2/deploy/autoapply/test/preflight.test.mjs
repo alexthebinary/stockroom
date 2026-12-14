@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { preflight } from "../preflight.mjs";
+import { preflight, warmUp } from "../preflight.mjs";
 
 const SHA = "a3f40a8d0000000000000000000000000000000";
 const result = (stdout = "", code = 0) => ({ code, stdout, stderr: "" });
@@ -96,4 +96,20 @@ test("retired lane settings fail closed", async () => {
   const h = fixture();
   const out = await preflight({ ...h, cfg: { ...cfg, implLane: "local" } });
   assert.deepEqual(out, { ok: false, reason: "AUTO_IMPL_LANE must be claude or codex" });
+});
+
+test("warmUp polls health until the sleeping app answers, waiting between tries", async () => {
+  const replies = [() => { throw new Error("waking"); }, () => new Response("starting", { status: 503 }), () => new Response(JSON.stringify({ ok: true, build: "x" }))];
+  const waits = [];
+  const ok = await warmUp({ cfg, fetchImpl: async () => replies.shift()(), sleep: async (ms) => { waits.push(ms); }, waitMs: 5 });
+  assert.equal(ok, true);
+  assert.deepEqual(waits, [5, 5]);
+  assert.equal(replies.length, 0);
+});
+
+test("warmUp gives up after its attempts without throwing", async () => {
+  let calls = 0;
+  const ok = await warmUp({ cfg, fetchImpl: async () => { calls++; return new Response("{}", { status: 500 }); }, sleep: async () => {}, attempts: 3 });
+  assert.equal(ok, false);
+  assert.equal(calls, 3);
 });

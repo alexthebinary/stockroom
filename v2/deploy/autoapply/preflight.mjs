@@ -1,6 +1,25 @@
 /** Nothing is claimed unless the app is healthy on the deploy tip and the implementation lane is ready. */
 export const UNDEPLOYED_GRACE_MIN = 30;
 
+/**
+ * The app sleeps after 15 min idle and its first request can fail or outrun a read's timeout while the
+ * container and database wake (six such runs halted the job on 2026-12-13). Poll /api/health until it
+ * answers, so the reads that follow meet a warm app. Returns false if it never answers; the run goes on
+ * and fails at preflight as before.
+ */
+export async function warmUp({ cfg, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), attempts = 6, waitMs = 15_000 }) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetchImpl(`${cfg.api}/api/health`, { signal: AbortSignal.timeout(45_000) });
+      if (response.ok && (await response.json())?.ok) return true;
+    } catch {
+      // asleep or waking
+    }
+    if (attempt < attempts) await sleep(waitMs);
+  }
+  return false;
+}
+
 export async function preflight({ cfg, journal, runner, fetchImpl = fetch, now = Date.now }) {
   const halted = journal.halted();
   if (halted) return { ok: false, reason: `halted (${halted})` };
