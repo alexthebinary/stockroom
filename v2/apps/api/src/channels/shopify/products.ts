@@ -36,6 +36,37 @@ export async function findVariantsBySku(client: Client, sku: string): Promise<Sh
   return productVariants.nodes.filter((variant) => variant.sku === sku);
 }
 
+/**
+ * Batched SKU lookup: one Shopify search per 50 SKUs instead of one per item, so listing candidates for a
+ * large catalogue stays fast and inside Shopify's rate limit. Falls back to one query per SKU for a chunk
+ * whose results overflow a page.
+ */
+export async function findVariantsBySkus(client: Client, skus: string[]): Promise<Map<string, ShopifyVariantMatch[]>> {
+  const found = new Map<string, ShopifyVariantMatch[]>(skus.map((sku) => [sku, []]));
+  for (let start = 0; start < skus.length; start += 50) {
+    const chunk = skus.slice(start, start + 50);
+    const { productVariants } = await client.graph<{
+      productVariants: { nodes: ShopifyVariantMatch[]; pageInfo?: { hasNextPage: boolean } };
+    }>(
+      `query ChannelLinkSkus($query: String!) {
+        productVariants(first: 250, query: $query) {
+          nodes { id sku product { id } inventoryItem { id } }
+          pageInfo { hasNextPage }
+        }
+      }`,
+      { query: chunk.map((sku) => `sku:${JSON.stringify(sku)}`).join(" OR ") },
+    );
+    if (productVariants.pageInfo?.hasNextPage) {
+      for (const sku of chunk) found.set(sku, await findVariantsBySku(client, sku));
+      continue;
+    }
+    for (const variant of productVariants.nodes) {
+      if (variant.sku !== null && found.has(variant.sku)) found.get(variant.sku)!.push(variant);
+    }
+  }
+  return found;
+}
+
 async function resolveLinkedVariant(client: Client, externalIds: string[], sku: string): Promise<{ variantId: string; productId: string }> {
   const variantGid = externalIds.find((id) => id.startsWith("gid://shopify/ProductVariant/"));
   if (variantGid) {
@@ -103,8 +134,9 @@ export async function pushProductCreate(
   event: ChannelEvent,
   client: Client,
 ): Promise<{ park: string } | void> {
-  const { itemId, unconfirmed } = productCreatePayload.parse(event.payload);
-  if (unconfirmed) throw new ParkChannelEvent(UNCONFIRMED_CREATE_ERROR);
+  // `unconfirmed` marks a create whose outcome was lost. Only a person's Retry (after checking Shopify, as the
+  // park reason asks) runs it again: the SKU lookup below links the product if Shopify made it, else creates it.
+  const { itemId } = productCreatePayload.parse(event.payload);
 
   const item = await tx.item.findUnique({
     where: { id: itemId },

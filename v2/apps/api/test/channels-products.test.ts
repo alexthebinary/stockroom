@@ -261,29 +261,47 @@ describe("Shopify products sync and creation", () => {
     expect(await db.channelEvent.count({ where: { connectionId, topic: "stock.push" } })).toBe(1);
   });
 
-  it("parks an unknown outcome on create and does not call create again on retry", async () => {
+  it("parks an unknown outcome on create; a Retry links the product Shopify made, or creates it once if Shopify has none", async () => {
     const db = testDb();
-    const item = ok(await sample.admin.post("/api/items", { sku: "TIMEOUT-1", name: "Uncertain Item", priceCents: 3000 })).body;
-    graph.mockResolvedValueOnce({ productVariants: { nodes: [] } })
-      .mockRejectedValueOnce(new Error("Shopify connection lost after sending"));
+    const made = ok(await sample.admin.post("/api/items", { sku: "TIMEOUT-1", name: "Uncertain Item", priceCents: 3000 })).body;
+    const lost = ok(await sample.admin.post("/api/items", { sku: "TIMEOUT-2", name: "Lost Item", priceCents: 3100 })).body;
+    const created: string[] = [];
+    let attempt = 0;
+    graph.mockImplementation(async (query: string, variables: Record<string, unknown>) => {
+      if (query.includes("query ChannelLinkSku")) {
+        // After the lost reply, Shopify really has TIMEOUT-1; TIMEOUT-2 never reached it.
+        const hit = attempt > 0 && variables.query === `sku:${JSON.stringify("TIMEOUT-1")}`;
+        return { productVariants: { nodes: hit ? [{ id: "gid://shopify/ProductVariant/501", sku: "TIMEOUT-1", product: { id: "gid://shopify/Product/50" }, inventoryItem: { id: "gid://shopify/InventoryItem/51" } }] : [] } };
+      }
+      if (query.includes("mutation ChannelProductCreate")) {
+        const sku = (variables.input as { variants: { sku: string }[] }).variants[0]!.sku;
+        if (attempt === 0) throw new Error("Shopify connection lost after sending");
+        created.push(sku);
+        return { productSet: { userErrors: [], product: { id: "gid://shopify/Product/60", variants: { nodes: [{ id: "gid://shopify/ProductVariant/601", sku, inventoryItem: { id: "gid://shopify/InventoryItem/61" } }] } } } };
+      }
+      if (query.includes("mutation ChannelActivate")) return { inventoryActivate: { userErrors: [] } };
+      throw new Error(`Unexpected Shopify query: ${query}`);
+    });
 
-    ok(await sample.admin.post(`/api/channels/${connectionId}/products`, { itemIds: [item.id] }));
+    ok(await sample.admin.post(`/api/channels/${connectionId}/products`, { itemIds: [made.id, lost.id] }));
+    await drainChannelEvents(db);
+    const parked = await db.channelEvent.findMany({ where: { connectionId, externalId: { in: [`product-create:${made.id}`, `product-create:${lost.id}`] } }, orderBy: { externalId: "asc" } });
+    expect(parked.map((e) => [e.status, e.error?.includes("may have created")])).toEqual([["PARKED", true], ["PARKED", true]]);
+
+    // The parked events never run again on their own.
+    await drainChannelEvents(db);
+    expect(created).toEqual([]);
+
+    attempt = 1;
+    for (const event of parked) ok(await sample.admin.post(`/api/channels/${connectionId}/events/${event.id}/retry`));
     await drainChannelEvents(db);
 
-    const parked = await db.channelEvent.findFirstOrThrow({ where: { connectionId, externalId: `product-create:${item.id}` } });
-    expect(parked.status).toBe("PARKED");
-    expect(parked.error).toContain("may have created");
-    expect(parked.attempts).toBe(1);
-    expect(graph).toHaveBeenCalledTimes(2);
-
-    ok(await sample.admin.post(`/api/channels/${connectionId}/events/${parked.id}/retry`));
-    await drainChannelEvents(db);
-
-    const retried = await db.channelEvent.findUniqueOrThrow({ where: { id: parked.id } });
-    expect(retried.status).toBe("PARKED");
-    expect(retried.error).toContain("may have created");
-    expect(retried.attempts).toBe(2);
-    expect(graph).toHaveBeenCalledTimes(2);
+    expect(created).toEqual(["TIMEOUT-2"]);
+    expect(await db.channelLink.findFirst({ where: { connectionId, kind: "ITEM", localId: made.id } }))
+      .toMatchObject({ externalId: "gid://shopify/ProductVariant/501" });
+    expect(await db.channelLink.findFirst({ where: { connectionId, kind: "ITEM", localId: lost.id } }))
+      .toMatchObject({ externalId: "gid://shopify/ProductVariant/601" });
+    for (const event of parked) expect((await db.channelEvent.findUniqueOrThrow({ where: { id: event.id } })).status).toBe("DONE");
   });
 
   it("lists only eligible unlinked candidates and excludes inactive, sample, bundle, unpriced, already-linked, and Shopify-matched items", async () => {
@@ -299,11 +317,17 @@ describe("Shopify products sync and creation", () => {
     }));
     await db.channelLink.create({ data: { connectionId, kind: "ITEM", externalId: "gid://shopify/ProductVariant/888", localId: linked.id } });
 
-    graph.mockImplementation(async (_query: string, vars: { query: string }) => {
-      if (vars.query === `sku:${JSON.stringify("IN-SHOPIFY")}`) {
-        return { productVariants: { nodes: [{ id: "gid://shopify/ProductVariant/999", sku: "IN-SHOPIFY" }] } };
-      }
-      return { productVariants: { nodes: [] } };
+    graph.mockImplementation(async (query: string, vars: { query: string }) => {
+      // One batched search for every unlinked SKU, not one call per item.
+      expect(query).toContain("query ChannelLinkSkus");
+      return {
+        productVariants: {
+          nodes: vars.query.includes(JSON.stringify("IN-SHOPIFY"))
+            ? [{ id: "gid://shopify/ProductVariant/999", sku: "IN-SHOPIFY" }, { id: "gid://shopify/ProductVariant/998", sku: "IN-SHOPIFY-2" }]
+            : [],
+          pageInfo: { hasNextPage: false },
+        },
+      };
     });
 
     const res = await app.inject({
@@ -313,6 +337,7 @@ describe("Shopify products sync and creation", () => {
     });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toEqual([{ id: eligible.id, sku: "ELIG-1", name: "Eligible Item", priceCents: 2500 }]);
+    expect(graph).toHaveBeenCalledTimes(1);
     expect(res.json().some((r: { id: number }) => r.id === unpriced.id)).toBe(false);
     expect(await db.channelLink.findFirst({ where: { connectionId, kind: "ITEM", localId: shopifyMatched.id } }))
       .toMatchObject({ externalId: "gid://shopify/ProductVariant/999" });

@@ -6,7 +6,7 @@ import { inTx, Prisma, type Db } from "../db";
 import { parse } from "../http";
 import { enqueueProductCreate, enqueueStock } from "./outbox";
 import { clientFor, encryptShopifySecret, SHOP_DOMAIN, shopLocations, shopName, shopifySecret, subscribeShopify, verifyShopifyHmac } from "./shopify/client";
-import { findVariantsBySku } from "./shopify/products";
+import { findVariantsBySku, findVariantsBySkus } from "./shopify/products";
 import { drainChannelEvents } from "./worker";
 
 export const CHANNEL_WEBHOOK_PATH = "/api/channels/:company/:connectionId/webhook";
@@ -226,9 +226,10 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
     if (!unlinked.length) return [];
 
     const client = clientFor(connection);
+    const bySku = await findVariantsBySkus(client, unlinked.map((item) => item.sku));
     const candidates: { id: number; sku: string; name: string; priceCents: number }[] = [];
     for (const item of unlinked) {
-      const matches = await findVariantsBySku(client, item.sku);
+      const matches = bySku.get(item.sku) ?? [];
       if (matches.length === 1) {
         const key = { connectionId: connection.id, kind: "ITEM" as const, externalId: matches[0]!.id };
         await db.channelLink.upsert({
