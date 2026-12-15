@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Deps } from "../app";
 import { audit } from "../audit";
 import { addBarcode, lookupCode } from "../catalog";
+import { enqueueProductUpdate } from "../channels/outbox";
 import { inTx } from "../db";
 import type { Item } from "../generated/prisma/client";
 import { actorOf, idParam, notFound, parse } from "../http";
@@ -189,6 +190,7 @@ export function registerCatalog(app: FastifyInstance, { db }: Deps) {
       if (Object.keys(changes).length === 0) return { ...current, rowHash: rowHash(current) };
 
       const item = await tx.item.update({ where: { id }, data });
+      if ("name" in changes || "priceCents" in changes) await enqueueProductUpdate(tx, id);
       await audit(tx, actorOf(request), "item.updated", "Item", id, { changes });
       return { ...item, rowHash: rowHash(item) };
     });

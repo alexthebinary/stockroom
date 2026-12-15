@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
 import { audit } from "../audit";
+import { enqueueProductUpdate } from "../channels/outbox";
 import { currentCompanyId } from "../companies";
 import { inTx, type Tx } from "../db";
 import type { Prisma } from "../generated/prisma/client";
@@ -102,6 +103,9 @@ export function registerItemsBatch(app: FastifyInstance, { db }: Deps) {
         const item = write.action === "item.created"
           ? await createItem(tx, write.data)
           : await tx.item.update({ where: { id: write.id }, data: write.data });
+        if (write.action === "item.updated" && ("name" in write.changes || "priceCents" in write.changes)) {
+          await enqueueProductUpdate(tx, item.id);
+        }
         write.row.id = item.id;
         const changes = write.action === "item.updated" ? write.changes : Object.fromEntries(
           Object.entries(write.data).filter(([, value]) => value !== undefined).map(([key, value]) => [key, [null, value]]),

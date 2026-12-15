@@ -4,6 +4,8 @@ import type { Prisma, Tx } from "../db";
 export const STOCK_TOPIC = "stock.push";
 export const FULFILLMENT_TOPIC = "order.fulfill";
 export const REFUND_TOPIC = "order.refund";
+export const PRODUCT_UPDATE_TOPIC = "product.update";
+export const PRODUCT_CREATE_TOPIC = "product.create";
 export type ShipmentTracking = { number: string; company?: string; url?: string };
 
 export async function enqueueShopifyRefund(tx: Tx, connectionId: string, orderId: string, localOrderId: number) {
@@ -13,6 +15,62 @@ export async function enqueueShopifyRefund(tx: Tx, connectionId: string, orderId
     create: { ...key, topic: REFUND_TOPIC, payload: { orderId, localOrderId } },
     update: {},
   });
+}
+
+export async function enqueueProductUpdate(tx: Tx, itemId: number) {
+  const connections = await tx.channelConnection.findMany({
+    where: { enabled: true, kind: "SHOPIFY", links: { some: { kind: "ITEM", localId: itemId } } },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  for (const connection of connections) {
+    const externalId = `product:${itemId}`;
+    const key = { connectionId: connection.id, direction: "OUT", externalId };
+    const payload = { itemId, revision: randomUUID() };
+    const runAfter = new Date(Date.now() + 750);
+    await tx.channelEvent.upsert({
+      where: { connectionId_direction_externalId: key },
+      create: { ...key, topic: PRODUCT_UPDATE_TOPIC, payload, runAfter },
+      update: { payload, status: "RECEIVED", error: null, attempts: 0, runAfter },
+    });
+  }
+}
+
+export async function enqueueProductCreate(tx: Tx, connectionId: string, itemIds: number[]): Promise<{ queued: number }> {
+  const uniqueIds = [...new Set(itemIds)];
+  if (!uniqueIds.length) return { queued: 0 };
+  const [items, links, existingEvents] = await Promise.all([
+    tx.item.findMany({
+      where: { id: { in: uniqueIds }, isActive: true, isSample: false, isBundle: false, priceCents: { not: null } },
+      select: { id: true, sku: true },
+      orderBy: { id: "asc" },
+    }),
+    tx.channelLink.findMany({
+      where: { connectionId, kind: "ITEM", localId: { in: uniqueIds } },
+      select: { localId: true },
+    }),
+    tx.channelEvent.findMany({
+      where: { connectionId, direction: "OUT", externalId: { in: uniqueIds.map((id) => `product-create:${id}`) } },
+      select: { externalId: true, status: true },
+    }),
+  ]);
+  const linkedIds = new Set(links.map((l) => l.localId));
+  const eventByExternalId = new Map(existingEvents.map((e) => [e.externalId, e.status]));
+  let queued = 0;
+  for (const item of items) {
+    if (!item.sku.trim() || linkedIds.has(item.id)) continue;
+    const externalId = `product-create:${item.id}`;
+    const existingStatus = eventByExternalId.get(externalId);
+    if (existingStatus && existingStatus !== "DONE") continue;
+    const key = { connectionId, direction: "OUT", externalId };
+    await tx.channelEvent.upsert({
+      where: { connectionId_direction_externalId: key },
+      create: { ...key, topic: PRODUCT_CREATE_TOPIC, payload: { itemId: item.id }, runAfter: new Date() },
+      update: { topic: PRODUCT_CREATE_TOPIC, payload: { itemId: item.id }, status: "RECEIVED", error: null, attempts: 0, runAfter: new Date() },
+    });
+    queued += 1;
+  }
+  return { queued };
 }
 
 export async function enqueueStock(tx: Tx, itemId: number, warehouseId: number, connectionId?: string) {

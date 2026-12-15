@@ -4,8 +4,9 @@ import { z } from "zod";
 import { currentCompanyId, MAIN, type Companies } from "../companies";
 import { inTx, Prisma, type Db } from "../db";
 import { parse } from "../http";
-import { enqueueStock } from "./outbox";
+import { enqueueProductCreate, enqueueStock } from "./outbox";
 import { clientFor, encryptShopifySecret, SHOP_DOMAIN, shopLocations, shopName, shopifySecret, subscribeShopify, verifyShopifyHmac } from "./shopify/client";
+import { findVariantsBySku } from "./shopify/products";
 import { drainChannelEvents } from "./worker";
 
 export const CHANNEL_WEBHOOK_PATH = "/api/channels/:company/:connectionId/webhook";
@@ -210,6 +211,45 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
     return { ok: true };
   });
 
+  app.get("/api/channels/:connectionId/products/candidates", async (request) => {
+    const connection = await shopifyConnection(request);
+    const [items, links] = await Promise.all([
+      db.item.findMany({
+        where: { isActive: true, isSample: false, isBundle: false, priceCents: { not: null } },
+        select: { id: true, sku: true, name: true, priceCents: true },
+        orderBy: { sku: "asc" },
+      }),
+      db.channelLink.findMany({ where: { connectionId: connection.id, kind: "ITEM" }, select: { localId: true } }),
+    ]);
+    const linkedIds = new Set(links.map((l) => l.localId));
+    const unlinked = items.filter((item) => item.sku.trim().length > 0 && !linkedIds.has(item.id));
+    if (!unlinked.length) return [];
+
+    const client = clientFor(connection);
+    const candidates: { id: number; sku: string; name: string; priceCents: number }[] = [];
+    for (const item of unlinked) {
+      const matches = await findVariantsBySku(client, item.sku);
+      if (matches.length === 1) {
+        const key = { connectionId: connection.id, kind: "ITEM" as const, externalId: matches[0]!.id };
+        await db.channelLink.upsert({
+          where: { connectionId_kind_externalId: key },
+          create: { ...key, localId: item.id },
+          update: { localId: item.id },
+        });
+      } else if (matches.length === 0) {
+        candidates.push({ id: item.id, sku: item.sku, name: item.name, priceCents: item.priceCents! });
+      }
+    }
+    return candidates;
+  });
+
+  app.post("/api/channels/:connectionId/products", async (request) => {
+    const connection = await shopifyConnection(request);
+    if (!connection.enabled) throw new DomainError("The channel is disabled", 409);
+    const { itemIds } = parse(z.object({ itemIds: z.array(z.number().int().positive()).min(1).max(500) }), request.body);
+    return inTx(db, (tx) => enqueueProductCreate(tx, connection.id, itemIds));
+  });
+
   app.post("/api/channels/:connectionId/push-stock", async (request) => {
     const connection = await shopifyConnection(request);
     if (!connection.enabled) throw new DomainError("The channel is disabled", 409);
@@ -220,11 +260,7 @@ export function registerChannels(app: FastifyInstance, db: Db, main: Db, compani
     let linked = 0;
     for (const item of items) {
       if (!item.sku) continue;
-      const { productVariants } = await client.graph<{ productVariants: { nodes: { id: string; sku: string | null }[] } }>(
-        `query ChannelLinkSku($query: String!) { productVariants(first: 5, query: $query) { nodes { id sku } } }`,
-        { query: `sku:${JSON.stringify(item.sku)}` },
-      );
-      const matches = productVariants.nodes.filter((variant) => variant.sku === item.sku);
+      const matches = await findVariantsBySku(client, item.sku);
       if (matches.length !== 1) continue;
       const key = { connectionId: connection.id, kind: "ITEM" as const, externalId: matches[0]!.id };
       await db.channelLink.upsert({ where: { connectionId_kind_externalId: key }, create: { ...key, localId: item.id }, update: { localId: item.id } });

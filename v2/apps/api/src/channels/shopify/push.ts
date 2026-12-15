@@ -2,10 +2,11 @@ import { State } from "@pi/domain";
 import { z } from "zod";
 import { Prisma, type Db, type Tx } from "../../db";
 import type { ChannelConnection, ChannelEvent } from "../../generated/prisma/client";
-import { FULFILLMENT_TOPIC, REFUND_TOPIC, STOCK_TOPIC } from "../outbox";
+import { FULFILLMENT_TOPIC, PRODUCT_CREATE_TOPIC, PRODUCT_UPDATE_TOPIC, REFUND_TOPIC, STOCK_TOPIC } from "../outbox";
 import { checkMutation, clientFor, shopifyGid } from "./client";
 import { getFulfillmentOrders } from "./fulfillment-orders";
 import { cancelShopifySale, lockShopifyCancellation, ParkChannelEvent, readShopifyRefund, shopifyCancellationPayment } from "./orders";
+import { pushProductCreate, pushProductUpdate } from "./products";
 
 const stockPayload = z.object({
   itemId: z.number().int(), warehouseId: z.number().int(), locationId: z.string(), revision: z.uuid(),
@@ -268,10 +269,12 @@ async function pushRefund(db: Db, tx: Tx, event: ChannelEvent, client: Client) {
   await finish(refund.id);
 }
 
-export function pushShopifyEvent(db: Db, tx: Tx, connection: ChannelConnection, event: ChannelEvent) {
+export function pushShopifyEvent(db: Db, tx: Tx, connection: ChannelConnection, event: ChannelEvent): Promise<Date | { park: string } | void> {
   const client = clientFor(connection);
   if (event.topic === STOCK_TOPIC) return pushStock(tx, connection, event, client);
   if (event.topic === FULFILLMENT_TOPIC) return pushFulfillment(db, tx, connection, event, client);
+  if (event.topic === PRODUCT_UPDATE_TOPIC) return pushProductUpdate(tx, connection, event, client);
+  if (event.topic === PRODUCT_CREATE_TOPIC) return pushProductCreate(tx, connection, event, client);
   if (event.topic === REFUND_TOPIC) return pushRefund(db, tx, event, client);
   throw new ParkChannelEvent(`Unsupported Shopify push: ${event.topic}`);
 }

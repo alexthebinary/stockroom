@@ -1,22 +1,26 @@
-import { Button, Group, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { AlertBanner, Card } from "../../components/Card";
 import { DataTable, type Column } from "../../components/DataTable";
 import { useBlurErrors } from "../../components/form";
 import { StatusPill } from "../../components/StatusPill";
-import { Loading, Problem, toastErr, toastOk } from "../../components/ui";
+import { Loading, Money, plural, Problem, toastErr, toastOk } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
 import type { SalesChannel, SalesChannelEvent, SalesChannelLocation, Warehouse } from "../../lib/types";
 
+export type ProductCandidate = { id: number; sku: string; name: string; priceCents: number };
+
 const channelKey = ["sales-channels"];
 const locationsKey = (id: string) => [...channelKey, id, "locations"];
+const candidatesKey = (id: string) => [...channelKey, id, "product-candidates"];
 const channelPath = (id: string) => `/channels/${encodeURIComponent(id)}`;
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 const topics: Record<string, string> = {
   "orders/paid": "Order paid", "orders/cancelled": "Order cancelled",
   "refunds/create": "Refund received", "stock.push": "Stock update", "order.fulfill": "Shipment update",
+  "product.update": "Product update", "product.create": "New product",
 };
 const statuses = {
   RECEIVED: { tone: "OPEN", label: "Waiting" },
@@ -140,8 +144,12 @@ function ChannelDetails({ channel, warehouses }: { channel: SalesChannel; wareho
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [queuedNotice, setQueuedNotice] = useState("");
   const locationQueryKey = locationsKey(channel.id);
+  const candidateQueryKey = candidatesKey(channel.id);
   const locations = useQuery({ queryKey: locationQueryKey, queryFn: () => get<SalesChannelLocation[]>(`${path}/locations`), retry: false });
+  const candidates = useQuery({ queryKey: candidateQueryKey, queryFn: () => get<ProductCandidate[]>(`${path}/products/candidates`), retry: false });
   const events = useQuery({ queryKey: [...channelKey, channel.id, "events"], queryFn: () => get<SalesChannelEvent[]>(`${path}/events`), refetchInterval: 5000 });
 
   async function run(action: string, work: () => Promise<string>) {
@@ -195,6 +203,10 @@ function ChannelDetails({ channel, warehouses }: { channel: SalesChannel; wareho
     { key: "retry", label: "Actions", srOnly: true, action: true, render: retry },
   ];
 
+  const candidateRows = candidates.data ?? [];
+  const selectedIds = candidateRows.filter((row) => picked.has(row.id)).map((row) => row.id);
+  const allPicked = candidateRows.length > 0 && selectedIds.length === candidateRows.length;
+
   return (
     <>
       <Card title="Shop actions">
@@ -210,11 +222,90 @@ function ChannelDetails({ channel, warehouses }: { channel: SalesChannel; wareho
             }); }}>Subscribe webhooks</Button>
             <Button variant="default" loading={busy === "stock"} disabled={!channel.enabled || (busy !== null && busy !== "stock")} onClick={() => { void run("stock", async () => {
               const { queued } = await post<{ queued: number }>(`${path}/push-stock`);
-              await events.refetch();
+              await Promise.all([events.refetch(), candidates.refetch()]);
               return queued ? "Stock updates queued" : "No linked stock at mapped locations";
             }); }}>Push all stock</Button>
           </Group>
           {failure && <AlertBanner tone="error" action={null}>{failure}</AlertBanner>}
+        </Stack>
+      </Card>
+      <Card
+        title="Create products in Shopify"
+        subtitle="New products start as Draft, so they are not for sale until you publish them in Shopify. Add photos and descriptions in Shopify."
+      >
+        <Stack gap="sm">
+          {queuedNotice && <AlertBanner tone="ok" action={null}>{queuedNotice}</AlertBanner>}
+          {candidates.error ? <Problem error={candidates.error} retry={candidates.refetch} /> : candidates.isLoading ? <Loading /> : candidateRows.length === 0 ? (
+            <Text size="sm" c="dimmed">All active, priced items with a SKU are already in Shopify.</Text>
+          ) : (
+            <>
+              <Table.ScrollContainer minWidth={420}>
+                <Table aria-label="Items ready to create in Shopify">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th w={44}>
+                        <Checkbox
+                          size="md"
+                          aria-label="Select all items"
+                          checked={allPicked}
+                          indeterminate={selectedIds.length > 0 && !allPicked}
+                          onChange={() => setPicked(allPicked ? new Set() : new Set(candidateRows.map((row) => row.id)))}
+                        />
+                      </Table.Th>
+                      <Table.Th scope="col">SKU</Table.Th>
+                      <Table.Th scope="col">Name</Table.Th>
+                      <Table.Th scope="col" ta="right">Price</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {candidateRows.map((row) => (
+                      <Table.Tr key={row.id}>
+                        <Table.Td>
+                          <Checkbox
+                            size="md"
+                            aria-label={`Select ${row.sku}`}
+                            checked={picked.has(row.id)}
+                            onChange={() => setPicked((cur) => {
+                              const next = new Set(cur);
+                              if (next.has(row.id)) next.delete(row.id);
+                              else next.add(row.id);
+                              return next;
+                            })}
+                          />
+                        </Table.Td>
+                        <Table.Td style={{ fontFamily: "var(--font-mono)" }}>{row.sku}</Table.Td>
+                        <Table.Td>{row.name}</Table.Td>
+                        <Table.Td ta="right"><Money cents={row.priceCents} /></Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+                <Text size="sm" c="dimmed">
+                  {selectedIds.length ? `${selectedIds.length} selected` : "Tick items to create as Draft products in Shopify."}
+                </Text>
+                <Button
+                  loading={busy === "create-products"}
+                  disabled={selectedIds.length === 0 || !channel.enabled || (busy !== null && busy !== "create-products")}
+                  onClick={() => {
+                    void run("create-products", async () => {
+                      const { queued } = await post<{ queued: number }>(`${path}/products`, { itemIds: selectedIds });
+                      setPicked(new Set());
+                      const notice = queued
+                        ? `Queued ${plural(queued, "draft product")} for Shopify. Results appear under Recent Shopify events.`
+                        : "Selected items are already linked or queued.";
+                      setQueuedNotice(notice);
+                      await Promise.all([events.refetch(), candidates.refetch()]);
+                      return notice;
+                    });
+                  }}
+                >
+                  Create draft products
+                </Button>
+              </Group>
+            </>
+          )}
         </Stack>
       </Card>
       <Card title="Location map" subtitle="Choose which warehouse supplies each Shopify location.">

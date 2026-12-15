@@ -43,9 +43,13 @@ export async function drainChannelEvents(db: Db) {
       await tx.$executeRaw`SAVEPOINT channel_work`;
       try {
         let parkReason: string | undefined;
-        let runAfter: Date | void = undefined;
-        if (event.direction === "OUT") runAfter = await pushShopifyEvent(db, tx, event.connection, event);
-        else parkReason = await applyShopifyEvent(tx, event.connection, event);
+        let runAfter: Date | undefined;
+        const result = event.direction === "OUT"
+          ? await pushShopifyEvent(db, tx, event.connection, event)
+          : await applyShopifyEvent(tx, event.connection, event);
+        if (result instanceof Date) runAfter = result;
+        else if (typeof result === "string") parkReason = result;
+        else if (result && "park" in result) parkReason = result.park;
         await tx.channelEvent.update({
           where: { id: event.id },
           data: runAfter

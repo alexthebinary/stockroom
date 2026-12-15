@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Deps } from "../app";
 import { audit } from "../audit";
+import { enqueueProductUpdate } from "../channels/outbox";
 import type { Db, Tx } from "../db";
 import { inTx } from "../db";
 import { actorOf, idParam, notFound, parse } from "../http";
@@ -121,7 +122,10 @@ export function registerBundles(app: FastifyInstance, { db }: Deps) {
         await tx.bundleComponent.deleteMany({ where: { bundleId: id } });
         await tx.bundleComponent.createMany({ data: body.components.map((c) => ({ bundleId: id, componentId: c.itemId, qty: c.qty })) });
       }
+      const nameChanged = body.name !== undefined && body.name !== bundle.name;
+      const priceChanged = body.priceCents !== undefined && body.priceCents !== bundle.priceCents;
       await tx.item.update({ where: { id }, data: { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.priceCents !== undefined ? { priceCents: body.priceCents } : {}) } });
+      if (nameChanged || priceChanged) await enqueueProductUpdate(tx, id);
       await audit(tx, actor, "bundle.updated", "Item", id, body);
     });
     return bundleDetail(db, id);

@@ -55,11 +55,17 @@ Other reasons you may see under **Needs review**:
 
 **Failed** is different: it means a temporary problem (Shopify did not answer, for example). Profit.Doctor tries again by itself.
 
+## 8. Create a draft product
+
+Add an item in Profit.Doctor with a SKU and a sale price that does not exist in Shopify yet. In **Settings > Sales channels**, under **Create products in Shopify**, tick the item and choose **Create draft products**.
+
+**Check in Shopify:** Products shows the new product with status **Draft**, your item's name, SKU, price and tracked inventory at your mapped locations. It stays hidden from buyers until you add photos or a description and publish it in Shopify.
+
 ## What is safe
 
 - If Shopify sends the same order twice, only one sales order is created.
 - A message that does not come from your Shopify shop is refused.
-- Stock in Shopify is only changed by **Push all stock** and by stock movements in Profit.Doctor for linked items. Your Shopify products, prices and descriptions are never changed.
+- Descriptions, photos and publishing stay in Shopify. Stock, product title and variant price for linked items are updated from Profit.Doctor, and new products created from Profit.Doctor start as **Draft**.
 
 ## When you are done
 
