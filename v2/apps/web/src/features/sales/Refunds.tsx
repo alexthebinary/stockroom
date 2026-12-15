@@ -8,6 +8,7 @@ import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButto
 import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
+import { refundMethodLabel } from "./refundMethods";
 
 type InvoiceLink = { id: number; number: string };
 export type CustomerRefundDocument = {
@@ -61,7 +62,7 @@ export function CustomerRefundDetail() {
         <Group gap="xs"><StatusPill status={r.status} /></Group>
         <div className="pi-kpis">
           <KpiCard label="Refunded" value={usd(r.amountCents)} />
-          <KpiCard label="Method" value={r.method} />
+          <KpiCard label="Method" value={refundMethodLabel(r.method)} />
           <KpiCard label="Invoices" value={r.allocations.length} />
         </div>
         <Stack gap={4}>

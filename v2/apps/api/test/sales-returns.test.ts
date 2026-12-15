@@ -302,6 +302,18 @@ describe("Customer refunds", () => {
     await expectBooksSound();
   });
 
+  it("saves the method and memo the refund form sends, and no memo when none is typed (q35)", async () => {
+    const { refundPayload } = await import("../../web/src/features/sales/refundMethods.ts");
+    const { admin, customer, route } = await paidSaleWithCredit();
+    const withMemo = ok(await admin.post(`${route}/refunds`, refundPayload(300, "CARD", "  Visa ending 4242 ", randomUUID()))).body;
+    const page = ok(await admin.get(`/api/customer-refunds/${withMemo.id}`)).body;
+    expect(page).toMatchObject({ method: "CARD", memo: "Visa ending 4242" });
+    const noMemo = ok(await admin.post(`/api/customers/${customer.id}/refunds`, refundPayload(200, "WALLET", "   ", randomUUID()))).body;
+    expect(ok(await admin.get(`/api/customer-refunds/${noMemo.id}`)).body).toMatchObject({ method: "WALLET", memo: null });
+    const history = ok(await admin.get(route)).body.refunds;
+    expect(history).toEqual(expect.arrayContaining([expect.objectContaining({ id: withMemo.id, method: "CARD" })]));
+  });
+
   it("gives a refund its own document and links journal refunds and shipments to their documents (Q21, Q22)", async () => {
     const { admin, customer, invoice, route } = await paidSaleWithCredit();
     const refund = ok(await admin.post(`${route}/refunds`, { amountCents: 500, memo: "Cheque 12" })).body;

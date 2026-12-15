@@ -18,6 +18,7 @@ import { StatusPill } from "../../components/StatusPill";
 import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post, put } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
+import { REFUND_METHODS, canRecordRefund, refundMethodLabel, refundPayload } from "./refundMethods";
 import { returnableUnits, useReturnableInvoice } from "./Returns";
 
 const addressFields = [
@@ -180,23 +181,27 @@ function CustomerBook({ opened, onClose, defaultCustomerId }: { opened: boolean;
   );
 }
 
-function RefundForm({ route, creditCents }: { route: string; creditCents: number }) {
+export function RefundForm({ route, creditCents }: { route: string; creditCents: number }) {
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState<number | string>("");
+  const [method, setMethod] = useState<string | null>(null);
+  const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
   const actionId = useRef<string | null>(null);
   const submitting = useRef(false);
   const cents = Math.round(Number(amount) * 100);
-  const canRefund = cents > 0 && cents <= creditCents;
+  const canRefund = canRecordRefund(cents, creditCents, method);
   const save = async () => {
     if (!canRefund || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     try {
       actionId.current ??= crypto.randomUUID();
-      const refund = await post<CustomerRefund>(route, { amountCents: cents, actionId: actionId.current });
+      const refund = await post<CustomerRefund>(route, refundPayload(cents, method, memo, actionId.current));
       actionId.current = null;
       setAmount("");
+      setMethod(null);
+      setMemo("");
       toastOk(`${refund.number} recorded`);
       await queryClient.invalidateQueries();
     } catch (error) {
@@ -212,6 +217,10 @@ function RefundForm({ route, creditCents }: { route: string; creditCents: number
       <Group align="flex-end">
         <NumberInput label="Refund amount $" value={amount} min={0} max={creditCents / 100} decimalScale={2} hideControls disabled={busy}
           onChange={(value) => { actionId.current = null; setAmount(value); }} />
+        <Select label="Refund method" withAsterisk placeholder="Choose how it was paid" allowDeselect={false} disabled={busy}
+          data={REFUND_METHODS} value={method} onChange={(value) => { actionId.current = null; setMethod(value); }} />
+        <TextInput label="Memo" placeholder="e.g. Visa ending 4242" maxLength={300} disabled={busy} value={memo}
+          onChange={(e) => { actionId.current = null; setMemo(e.currentTarget.value); }} />
         <HoldToConfirmButton onConfirm={save} disabled={!canRefund} busy={busy} confirmed="Recording…">
           Hold to record refund
         </HoldToConfirmButton>
@@ -240,7 +249,7 @@ function RefundRow({ refund, onInvoiceClick }: { refund: CustomerRefund; onInvoi
   return (
     <Group justify="space-between" gap="xs">
       <Stack gap={4}>
-        <Text>Refund <Anchor component={Link} to={`/sales/refunds/${refund.id}`} onClick={onInvoiceClick}>{refund.number}</Anchor> · {formatDate(refund.refundedAt)} · {refund.method}</Text>
+        <Text>Refund <Anchor component={Link} to={`/sales/refunds/${refund.id}`} onClick={onInvoiceClick}>{refund.number}</Anchor> · {formatDate(refund.refundedAt)} · {refundMethodLabel(refund.method)}</Text>
         {refund.allocations?.length ? (
           <Group gap="xs">{refund.allocations.map(({ invoice }) => (
             <Anchor key={invoice.id} size="sm" component={Link} to={`/sales/invoices/${invoice.id}`} onClick={onInvoiceClick}>{invoice.number}</Anchor>
@@ -263,7 +272,7 @@ function RefundRow({ refund, onInvoiceClick }: { refund: CustomerRefund; onInvoi
   );
 }
 
-function CustomerCashHistory({ payments, refunds = [], onInvoiceClick }: {
+export function CustomerCashHistory({ payments, refunds = [], onInvoiceClick }: {
   payments: CustomerPayment[]; refunds?: CustomerRefund[]; onInvoiceClick?: () => void;
 }) {
   if (!payments.length && !refunds.length) return null;
