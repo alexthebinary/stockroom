@@ -1,10 +1,11 @@
+import { State } from "@pi/domain";
 import { z } from "zod";
-import type { Db, Tx } from "../../db";
+import { Prisma, type Db, type Tx } from "../../db";
 import type { ChannelConnection, ChannelEvent } from "../../generated/prisma/client";
-import { FULFILLMENT_TOPIC, STOCK_TOPIC } from "../outbox";
+import { FULFILLMENT_TOPIC, REFUND_TOPIC, STOCK_TOPIC } from "../outbox";
 import { checkMutation, clientFor, shopifyGid } from "./client";
 import { getFulfillmentOrders } from "./fulfillment-orders";
-import { ParkChannelEvent } from "./orders";
+import { cancelShopifySale, lockShopifyCancellation, ParkChannelEvent, readShopifyRefund, shopifyCancellationPayment } from "./orders";
 
 const stockPayload = z.object({
   itemId: z.number().int(), warehouseId: z.number().int(), locationId: z.string(), revision: z.uuid(),
@@ -14,6 +15,11 @@ const shipmentPayload = z.object({
   lines: z.array(z.object({ sku: z.string(), quantity: z.number().int().positive() })).min(1),
   tracking: z.object({ number: z.string(), company: z.string().optional(), url: z.string().optional() }).optional(),
 });
+const refundPayload = z.object({
+  orderId: z.string(), localOrderId: z.number().int(),
+  send: z.union([z.literal("pending"), z.object({ refundId: z.string() })]).optional(),
+});
+const unconfirmedRefund = "Shopify may have refunded this order. Check it in Shopify before retrying";
 type Connection<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean } };
 type Client = ReturnType<typeof clientFor>;
 type MutationResult = { userErrors: { message: string }[] };
@@ -182,9 +188,90 @@ async function pushFulfillment(db: Db, tx: Tx, connection: ChannelConnection, ev
   await tx.channelLink.upsert({ where: { connectionId_kind_externalId: key }, create: { ...key, localId: localOrderId }, update: {} });
 }
 
+async function pushRefund(db: Db, tx: Tx, event: ChannelEvent, client: Client) {
+  const { orderId, localOrderId, send } = refundPayload.parse(event.payload);
+  const order = await lockShopifyCancellation(tx, localOrderId);
+  if (order.lifecycle === State.soLifecycle.CANCELED) return;
+  const payment = shopifyCancellationPayment(order, orderId);
+  if (!payment) throw new ParkChannelEvent("The linked Shopify invoice is no longer posted");
+  const finish = (reason: string) => cancelShopifySale(tx, localOrderId, { payment, reason });
+  if (send && send !== "pending") return finish(send.refundId);
+
+  let shopify: Awaited<ReturnType<typeof readShopifyRefund>>;
+  try {
+    shopify = await readShopifyRefund(client, orderId);
+  } catch (error) {
+    if (send === "pending") throw new ParkChannelEvent(unconfirmedRefund);
+    throw error;
+  }
+  const { netPayment, currency, sales, refunds } = shopify;
+  if (netPayment.isZero()) return finish("refunded in Shopify");
+  if (send === "pending") throw new ParkChannelEvent(unconfirmedRefund);
+
+  // A cancelled line can disappear from the suggested refund. Use the
+  // remaining balance on each original charge and reconcile it to net payment.
+  const money = ({ amountSet }: (typeof sales)[number]) => {
+    const { amount, currencyCode } = amountSet.presentmentMoney;
+    if (currencyCode !== currency) throw new ParkChannelEvent("Shopify payment transactions have different currencies");
+    return new Prisma.Decimal(amount);
+  };
+  const transactions = sales.flatMap((sale) => {
+    const remaining = refunds.filter(({ parentTransaction }) => parentTransaction?.id === sale.id)
+      .reduce((amount, refunded) => amount.minus(money(refunded)), money(sale));
+    if (remaining.lt(0)) throw new ParkChannelEvent("Shopify has refunded more than the original transaction amount");
+    return remaining.isZero() ? [] : [{
+      orderId, parentId: sale.id, kind: "REFUND", gateway: sale.gateway!, amount: remaining.toFixed(),
+    }];
+  });
+  const total = transactions.reduce((sum, { amount }) => sum.plus(amount), new Prisma.Decimal(0));
+  if (!transactions.length || !total.equals(netPayment)) {
+    throw new ParkChannelEvent("Shopify's original payment transactions do not match the amount still paid");
+  }
+
+  const saveSend = (state?: z.infer<typeof refundPayload>["send"]) => db.channelEvent.update({
+    where: { id: event.id },
+    data: { payload: { orderId, localOrderId, ...(state && { send: state }) } },
+  });
+  // Keep the send record even if the worker loses its transaction or Shopify's reply.
+  await saveSend("pending");
+  type RefundResult = MutationResult & { refund: {
+    id: string;
+    transactions: { nodes: { status: string }[]; pageInfo: { hasNextPage: boolean } };
+  } | null };
+  let result: RefundResult;
+  try {
+    const { refundCreate } = await client.graph<{ refundCreate: RefundResult }>(
+      `mutation ChannelRefund($input: RefundInput!, $key: String!) {
+        refundCreate(input: $input) @idempotent(key: $key) {
+          refund { id transactions(first: 100) { nodes { status } pageInfo { hasNextPage } } }
+          userErrors { message }
+        }
+      }`, {
+        key: event.id,
+        input: { orderId, currency, notify: true, shipping: { fullRefund: true }, transactions },
+      },
+    );
+    result = refundCreate;
+  } catch {
+    throw new ParkChannelEvent(unconfirmedRefund);
+  }
+  if (!result?.refund && result?.userErrors.length) {
+    await saveSend();
+    throw new ParkChannelEvent(result.userErrors.map(({ message }) => message).join("; "));
+  }
+  const refund = result?.refund;
+  if (!refund?.id || result.userErrors.length || refund.transactions.pageInfo.hasNextPage ||
+      refund.transactions.nodes.length !== transactions.length || refund.transactions.nodes.some(({ status }) => status !== "SUCCESS")) {
+    throw new ParkChannelEvent(unconfirmedRefund);
+  }
+  await saveSend({ refundId: refund.id });
+  await finish(refund.id);
+}
+
 export function pushShopifyEvent(db: Db, tx: Tx, connection: ChannelConnection, event: ChannelEvent) {
   const client = clientFor(connection);
   if (event.topic === STOCK_TOPIC) return pushStock(tx, connection, event, client);
   if (event.topic === FULFILLMENT_TOPIC) return pushFulfillment(db, tx, connection, event, client);
+  if (event.topic === REFUND_TOPIC) return pushRefund(db, tx, event, client);
   throw new ParkChannelEvent(`Unsupported Shopify push: ${event.topic}`);
 }

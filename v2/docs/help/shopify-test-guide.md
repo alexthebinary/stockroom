@@ -41,17 +41,17 @@ Open the sales order. In the **Shipment** card, type the **Tracking number** and
 
 **Check in Shopify:** the order shows **Fulfilled**, with the tracking number and a tracking link. Shopify also emails the buyer its shipping confirmation, with the tracking if you entered it. Sales channels shows an *order.fulfill* event marked **Done**.
 
-## 7. Refund (what "Needs review" means)
+## 7. Cancel an unshipped order and check refunds
 
-In Shopify, refund the order. Sales channels shows a *refunds/create* event marked **Needs review**, with the reason *"Review the Shopify refund against the original invoice, inventory return and customer credit."*
+Place another paid test order and check that Profit.Doctor has recorded the invoice and payment. Cancel the order in Shopify before shipping any items. Confirm in Shopify that the full payment including shipping went back to the test card. In Profit.Doctor, the sales order should be **Canceled** and the invoice and payment should be **Void**. If Shopify refunds the card during cancellation, Profit.Doctor only needs to void its own records. Manual or gift-card payments and cancellations after shipping go to **Needs review**.
 
-**Needs review** means Profit.Doctor received the event but did not post anything, on purpose, because it needs a person's decision. Refunds are not posted automatically yet: was the item returned to stock or not, a full or partial refund, a credit or money back? Make the return or credit yourself in Profit.Doctor (Sales > Returns) the way you normally would.
+To test a standalone refund, refund the order you shipped in step 6. Sales channels shows a *refunds/create* event marked **Needs review**. Review the original invoice, payment and any returned stock, then record the return or credit under **Sales > Returns**.
 
 Other reasons you may see under **Needs review**:
 
 - *Unknown SKU*: the Shopify product's SKU is not on any item. Add the item (or fix the SKU), then choose **Retry** on that event.
 - *Unmapped Shopify location*: an order came from a location with no warehouse. Map it, then **Retry**.
-- *The Shopify order has a posted invoice* (a cancellation): cancel or credit it yourself after checking the payment.
+- *Shopify may have refunded this order*: check the refund in Shopify before choosing **Retry**.
 
 **Failed** is different: it means a temporary problem (Shopify did not answer, for example). Profit.Doctor tries again by itself.
 

@@ -1,18 +1,19 @@
 import { DomainError } from "@pi/domain";
 import { ZodError } from "zod";
 import { inTx, type Db } from "../db";
-import { FULFILLMENT_TOPIC } from "./outbox";
+import { FULFILLMENT_TOPIC, REFUND_TOPIC } from "./outbox";
 import { applyShopifyEvent, ParkChannelEvent } from "./shopify/orders";
 import { pushShopifyEvent } from "./shopify/push";
 
 export async function drainChannelEvents(db: Db) {
   for (let count = 0; count < 20; count++) {
     const processed = await inTx(db, async (tx) => {
-      const [job] = await tx.$queryRaw<{ id: string }[]>`
+      const [regularJob] = await tx.$queryRaw<{ id: string }[]>`
         SELECT e.id FROM "ChannelEvent" e
         JOIN "ChannelConnection" c ON c.id = e."connectionId"
         WHERE e.status IN ('RECEIVED', 'FAILED') AND e."runAfter" <= NOW()
           AND c.enabled AND c.kind = 'SHOPIFY'
+          AND (e.direction <> 'OUT' OR e.topic <> ${REFUND_TOPIC})
           AND (e.direction <> 'OUT' OR e.topic <> ${FULFILLMENT_TOPIC} OR NOT EXISTS (
             SELECT 1 FROM "ChannelEvent" earlier
              WHERE earlier."connectionId" = e."connectionId" AND earlier.direction = 'OUT' AND earlier.topic = e.topic
@@ -22,8 +23,23 @@ export async function drainChannelEvents(db: Db) {
           ))
         ORDER BY e."runAfter", e."createdAt", e.id
         LIMIT 1 FOR UPDATE OF e SKIP LOCKED`;
+      // Refunds use a transaction advisory lock so they can commit the send
+      // marker independently on the event row before calling Shopify.
+      const job = regularJob ?? (await tx.$queryRaw<{ id: string }[]>`
+        SELECT e.id FROM "ChannelEvent" e
+        JOIN "ChannelConnection" c ON c.id = e."connectionId"
+        WHERE e.status IN ('RECEIVED', 'FAILED') AND e."runAfter" <= NOW()
+          AND c.enabled AND c.kind = 'SHOPIFY' AND e.direction = 'OUT' AND e.topic = ${REFUND_TOPIC}
+        ORDER BY e."runAfter", e."createdAt", e.id
+        LIMIT 1`)[0];
       if (!job) return false;
+      if (!regularJob) {
+        const [claim] = await tx.$queryRaw<{ locked: boolean }[]>`
+          SELECT pg_try_advisory_xact_lock(hashtextextended(${`channel-refund:${job.id}`}, 0)) AS locked`;
+        if (!claim?.locked) return false;
+      }
       const event = await tx.channelEvent.findUniqueOrThrow({ where: { id: job.id }, include: { connection: true } });
+      if (!regularJob && (!event.connection.enabled || !["RECEIVED", "FAILED"].includes(event.status) || event.runAfter > new Date())) return true;
       await tx.$executeRaw`SAVEPOINT channel_work`;
       try {
         let parkReason: string | undefined;

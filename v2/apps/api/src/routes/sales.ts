@@ -573,6 +573,117 @@ export async function payCustomerInvoice(tx: Tx, actor: string, id: number, body
   return payment;
 }
 
+export async function voidCustomerPayment(tx: Tx, actor: string, id: number, reason: string) {
+  // The caller holds the invoice lock, which also serializes posting a payment.
+  const payment = await tx.customerPayment.findUniqueOrThrow({ where: { id } });
+  const entry = await tx.journalEntry.findFirst({
+    where: { sourceType: "CUSTOMER_PAYMENT", sourceId: id, event: "CUSTOMER_PAYMENT", reversesId: null },
+    select: { id: true },
+  });
+  if (!entry) throw new DomainError(`${payment.number} has no entry to reverse`, 409);
+  await transition({
+    machine: "payment",
+    to: State.payment.VOID,
+    label: payment.number,
+    apply: async (sources, to) => (await tx.customerPayment.updateMany({
+      where: { id, status: { in: sources } }, data: { status: to },
+    })).count,
+    current: async () => (await tx.customerPayment.findUnique({ where: { id }, select: { status: true } }))?.status ?? null,
+  });
+  await reverseEntry(tx, entry.id, actor);
+  await tx.customerInvoice.update({ where: { id: payment.invoiceId }, data: { paidCents: { decrement: payment.amountCents } } });
+  await audit(tx, actor, "customerPayment.voided", "CustomerPayment", id, { invoiceId: payment.invoiceId, reason });
+}
+
+export async function voidCustomerInvoice(tx: Tx, actor: string, id: number) {
+  const [locked] = await tx.$queryRaw<{ salesOrderId: number | null }[]>`SELECT "salesOrderId" FROM "CustomerInvoice" WHERE "id" = ${id} FOR UPDATE`;
+  if (!locked) throw notFound("Invoice");
+  if (locked.salesOrderId) await lockOrder(tx, locked.salesOrderId);
+  const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: true } } } });
+  if (invoice.paidCents > 0 || await tx.customerPayment.count({ where: { invoiceId: id, status: State.payment.POSTED } })) {
+    throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
+  }
+  if (await tx.salesReturn.findFirst({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { id: true } })) {
+    throw new DomainError(`${invoice.number} has a posted sales return. Void the return first.`, 409);
+  }
+  await transition({
+    machine: "customerInvoice",
+    to: State.customerInvoice.VOID,
+    from: [State.customerInvoice.POSTED],
+    label: invoice.number,
+    apply: async (sources, to) => (await tx.customerInvoice.updateMany({
+      where: { id, status: { in: sources } },
+      data: { status: to, voidedAt: new Date(), voidedBy: actor },
+    })).count,
+    current: async () => (await tx.customerInvoice.findUnique({ where: { id }, select: { status: true } }))?.status ?? null,
+  });
+  const entry = await tx.journalEntry.findFirst({ where: { sourceType: "CUSTOMER_INVOICE", sourceId: id, event: "INVOICE_POSTED", reversesId: null } });
+  if (!entry) throw new DomainError(`${invoice.number} has no entry to reverse`, 409);
+  await reverseEntry(tx, entry.id, actor);
+  const costEntries = await tx.journalEntry.findMany({
+    where: { sourceType: "CUSTOMER_INVOICE", sourceId: id, event: "INVOICE_COSTED", reversesId: null, reversedBy: null },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  for (const costEntry of costEntries) await reverseEntry(tx, costEntry.id, actor);
+  const so = invoice.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: invoice.salesOrderId }, select: { id: true, number: true, warehouseId: true, billAndHold: true } }) : null;
+  const restored: { itemId: number; soLineId: number; amountCents: number }[] = [];
+  for (const line of invoice.lines) {
+    if (!line.salesOrderLineId) continue;
+    if (so?.billAndHold && line.itemId) {
+      const alreadyShipped = await undoOwnedInvoice({ tx, actor }, {
+        itemId: line.itemId, warehouseId: so.warehouseId, docNumber: invoice.number,
+        counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
+      }, line.salesOrderLineId, line.qty, line.cogsCents, line.custodialStock);
+      await tx.customerInvoiceStock.updateMany({ where: { invoiceLineId: line.id }, data: { qtyRemaining: 0 } });
+      await tx.salesOrderLine.update({
+        where: { id: line.salesOrderLineId },
+        data: {
+          qtyInvoiced: { decrement: line.qty },
+          qtyCosted: { decrement: line.qtyCosted },
+          cogsCents: { decrement: line.cogsCents },
+          preInvoiceShippedQty: { increment: alreadyShipped },
+        },
+      });
+      continue;
+    }
+    const soLine = await tx.salesOrderLine.findUniqueOrThrow({ where: { id: line.salesOrderLineId } });
+    let qtyCosted = soLine.qtyCosted - line.qtyCosted;
+    let cogsCents = soLine.cogsCents - line.cogsCents;
+    const qtyInvoiced = soLine.qtyInvoiced - line.qty;
+    const target = Math.min(soLine.qtyShipped, Math.max(0, qtyInvoiced));
+    // Legacy shipments could expense units without recording their cost on the invoice.
+    if (qtyCosted > target) {
+      const remain = target === 0 ? 0 : costOfShippedUnits(
+        { qtyShipped: soLine.qtyShipped, shippedValueCents: soLine.shippedValueCents, qtyCosted: 0, cogsCents: 0 },
+        target,
+      );
+      const restore = Math.max(0, cogsCents - remain);
+      if (restore > 0) restored.push({ itemId: soLine.itemId, soLineId: soLine.id, amountCents: restore });
+      qtyCosted = target;
+      cogsCents -= restore;
+    }
+    await tx.salesOrderLine.update({ where: { id: soLine.id }, data: { qtyInvoiced, qtyCosted, cogsCents } });
+  }
+  if (so && restored.length > 0) {
+    await postEntry(tx, {
+      event: "INVOICE_UNCOSTED",
+      date: new Date(),
+      sourceType: "CUSTOMER_INVOICE",
+      sourceId: invoice.id,
+      actor,
+      memo: `${invoice.number} void · ${so.number}`,
+      lines: restored.flatMap((l) => [
+        { role: "inventoryOutbound" as const, amountCents: l.amountCents, itemId: l.itemId, soLineId: l.soLineId },
+        { role: "cogs" as const, amountCents: l.amountCents, itemId: l.itemId, soLineId: l.soLineId },
+      ]),
+    });
+  }
+  if (so) await refreshSalesOrder(tx, so.id);
+  await audit(tx, actor, "invoice.voided", "CustomerInvoice", id);
+  return tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+}
+
 export function registerSales(app: FastifyInstance, { db }: Deps) {
   app.get("/api/customers", async () => db.customer.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }));
 
@@ -823,95 +934,7 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
 
   app.post("/api/customer-invoices/:id/void", async (request) => {
     const { id } = parse(idParam, request.params);
-    const actor = actorOf(request);
-    return inTx(db, async (tx) => {
-      const [locked] = await tx.$queryRaw<{ salesOrderId: number | null }[]>`SELECT "salesOrderId" FROM "CustomerInvoice" WHERE "id" = ${id} FOR UPDATE`;
-      if (!locked) throw notFound("Invoice");
-      if (locked.salesOrderId) await lockOrder(tx, locked.salesOrderId);
-      const invoice = await tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: { include: { custodialStock: true } } } });
-      if (invoice.paidCents > 0 || await tx.customerPayment.count({ where: { invoiceId: id, status: State.payment.POSTED } })) {
-        throw new DomainError(`${invoice.number} has a payment, so it can't be voided`, 409);
-      }
-      if (await tx.salesReturn.findFirst({ where: { invoiceId: id, status: State.salesReturn.POSTED }, select: { id: true } })) {
-        throw new DomainError(`${invoice.number} has a posted sales return. Void the return first.`, 409);
-      }
-      await transition({
-        machine: "customerInvoice",
-        to: State.customerInvoice.VOID,
-        from: [State.customerInvoice.POSTED],
-        label: invoice.number,
-        apply: async (sources, to) => (await tx.customerInvoice.updateMany({
-          where: { id, status: { in: sources } },
-          data: { status: to, voidedAt: new Date(), voidedBy: actor },
-        })).count,
-        current: async () => (await tx.customerInvoice.findUnique({ where: { id }, select: { status: true } }))?.status ?? null,
-      });
-      const entry = await tx.journalEntry.findFirst({ where: { sourceType: "CUSTOMER_INVOICE", sourceId: id, event: "INVOICE_POSTED", reversesId: null } });
-      if (!entry) throw new DomainError(`${invoice.number} has no entry to reverse`, 409);
-      await reverseEntry(tx, entry.id, actor);
-      const costEntries = await tx.journalEntry.findMany({
-        where: { sourceType: "CUSTOMER_INVOICE", sourceId: id, event: "INVOICE_COSTED", reversesId: null, reversedBy: null },
-        select: { id: true },
-        orderBy: { id: "asc" },
-      });
-      for (const costEntry of costEntries) await reverseEntry(tx, costEntry.id, actor);
-      const so = invoice.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: invoice.salesOrderId }, select: { id: true, number: true, warehouseId: true, billAndHold: true } }) : null;
-      const restored: { itemId: number; soLineId: number; amountCents: number }[] = [];
-      for (const line of invoice.lines) {
-        if (!line.salesOrderLineId) continue;
-        if (so?.billAndHold && line.itemId) {
-          const alreadyShipped = await undoOwnedInvoice({ tx, actor }, {
-            itemId: line.itemId, warehouseId: so.warehouseId, docNumber: invoice.number,
-            counter: { type: "CUSTOMER_INVOICE", id: invoice.id },
-          }, line.salesOrderLineId, line.qty, line.cogsCents, line.custodialStock);
-          await tx.customerInvoiceStock.updateMany({ where: { invoiceLineId: line.id }, data: { qtyRemaining: 0 } });
-          await tx.salesOrderLine.update({
-            where: { id: line.salesOrderLineId },
-            data: {
-              qtyInvoiced: { decrement: line.qty },
-              qtyCosted: { decrement: line.qtyCosted },
-              cogsCents: { decrement: line.cogsCents },
-              preInvoiceShippedQty: { increment: alreadyShipped },
-            },
-          });
-          continue;
-        }
-        const soLine = await tx.salesOrderLine.findUniqueOrThrow({ where: { id: line.salesOrderLineId } });
-        let qtyCosted = soLine.qtyCosted - line.qtyCosted;
-        let cogsCents = soLine.cogsCents - line.cogsCents;
-        const qtyInvoiced = soLine.qtyInvoiced - line.qty;
-        const target = Math.min(soLine.qtyShipped, Math.max(0, qtyInvoiced));
-        // Legacy shipments could expense units without recording their cost on the invoice.
-        if (qtyCosted > target) {
-          const remain = target === 0 ? 0 : costOfShippedUnits(
-            { qtyShipped: soLine.qtyShipped, shippedValueCents: soLine.shippedValueCents, qtyCosted: 0, cogsCents: 0 },
-            target,
-          );
-          const restore = Math.max(0, cogsCents - remain);
-          if (restore > 0) restored.push({ itemId: soLine.itemId, soLineId: soLine.id, amountCents: restore });
-          qtyCosted = target;
-          cogsCents -= restore;
-        }
-        await tx.salesOrderLine.update({ where: { id: soLine.id }, data: { qtyInvoiced, qtyCosted, cogsCents } });
-      }
-      if (so && restored.length > 0) {
-        await postEntry(tx, {
-          event: "INVOICE_UNCOSTED",
-          date: new Date(),
-          sourceType: "CUSTOMER_INVOICE",
-          sourceId: invoice.id,
-          actor,
-          memo: `${invoice.number} void · ${so.number}`,
-          lines: restored.flatMap((l) => [
-            { role: "inventoryOutbound" as const, amountCents: l.amountCents, itemId: l.itemId, soLineId: l.soLineId },
-            { role: "cogs" as const, amountCents: l.amountCents, itemId: l.itemId, soLineId: l.soLineId },
-          ]),
-        });
-      }
-      if (so) await refreshSalesOrder(tx, so.id);
-      await audit(tx, actor, "invoice.voided", "CustomerInvoice", id);
-      return tx.customerInvoice.findUniqueOrThrow({ where: { id }, include: { lines: true } });
-    });
+    return inTx(db, (tx) => voidCustomerInvoice(tx, actorOf(request), id));
   });
 
   app.post("/api/customer-invoices/:id/payments", async (request) => {

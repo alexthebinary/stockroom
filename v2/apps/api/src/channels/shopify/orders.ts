@@ -1,10 +1,11 @@
 import { State } from "@pi/domain";
 import { z } from "zod";
 import { audit } from "../../audit";
-import type { Tx } from "../../db";
+import { Prisma, type Tx } from "../../db";
 import type { ChannelConnection, ChannelEvent } from "../../generated/prisma/client";
-import { createSalesOrder, invoiceSalesOrder, payCustomerInvoice, salesTotals } from "../../routes/sales";
+import { createSalesOrder, invoiceSalesOrder, payCustomerInvoice, salesTotals, voidCustomerInvoice, voidCustomerPayment } from "../../routes/sales";
 import { lockOrder } from "../../sales-state";
+import { enqueueShopifyRefund } from "../outbox";
 import { clientFor, shopifyGid } from "./client";
 import { getFulfillmentOrders } from "./fulfillment-orders";
 
@@ -15,6 +16,7 @@ const discountAllocations = z.array(z.object({ amount: money })).default([]);
 const discountCents = (allocations: { amount: number }[]) => allocations.reduce((sum, { amount }) => sum + amount, 0);
 const MAX_CENTS = 2_147_483_647;
 const orderIdFields = { id: id.optional(), admin_graphql_api_id: z.string().regex(/^gid:\/\/shopify\/Order\/[1-9]\d*$/).optional() };
+const cancellation = z.object({ ...orderIdFields, financial_status: z.string().nullish() });
 const paidOrder = z.object({
   ...orderIdFields,
   name: optionalText,
@@ -44,6 +46,90 @@ const paidOrder = z.object({
 });
 
 export class ParkChannelEvent extends Error {}
+
+const shipped = "The Shopify order has already shipped";
+const reviewInvoice = "The Shopify order has a posted invoice. Review its payment and credit before cancelling";
+const shopifyActor = "Shopify";
+
+type Client = ReturnType<typeof clientFor>;
+type PresentmentMoney = { presentmentMoney: { amount: string; currencyCode: string } };
+type OrderTransaction = {
+  id: string; kind: string; status: string; manualPaymentGateway: boolean; gateway: string | null;
+  amountSet: PresentmentMoney; parentTransaction: { id: string } | null;
+};
+type RefundOrder = {
+  netPaymentSet: PresentmentMoney;
+  transactionsCount: { count: number } | null;
+  transactions: OrderTransaction[];
+};
+
+export async function readShopifyRefund(client: Client, orderId: string) {
+  const { order } = await client.graph<{ order: RefundOrder | null }>(
+    `query ChannelRefundOrder($id: ID!) {
+      order(id: $id) {
+        netPaymentSet { presentmentMoney { amount currencyCode } }
+        transactionsCount { count }
+        transactions(first: 100) {
+          id kind status manualPaymentGateway gateway
+          parentTransaction { id }
+          amountSet { presentmentMoney { amount currencyCode } }
+        }
+      }
+    }`, { id: orderId },
+  );
+  if (!order) throw new ParkChannelEvent("The linked Shopify order could not be found");
+  if (order.transactionsCount?.count !== order.transactions.length) {
+    throw new ParkChannelEvent("Shopify did not return all of the order's payment transactions");
+  }
+  const sales = order.transactions.filter(({ status, kind }) => status === "SUCCESS" && (kind === "SALE" || kind === "CAPTURE"));
+  const unsupported = sales.find(({ manualPaymentGateway, gateway }) => manualPaymentGateway !== false || !gateway || gateway.toLowerCase() === "gift_card");
+  if (unsupported) {
+    throw new ParkChannelEvent(`The Shopify order has a posted invoice paid through ${unsupported.gateway || "an unknown gateway"}. Review the cancellation payment in Shopify.`);
+  }
+  if (order.transactions.some(({ kind, status }) => kind === "REFUND" && (status === "PENDING" || status === "AWAITING_RESPONSE"))) {
+    throw new ParkChannelEvent("A Shopify refund is still pending. Check it in Shopify before retrying");
+  }
+  const { amount, currencyCode } = order.netPaymentSet.presentmentMoney;
+  const refunds = order.transactions.filter(({ status, kind }) => status === "SUCCESS" && kind === "REFUND");
+  return { sales, refunds, netPayment: new Prisma.Decimal(amount), currency: currencyCode };
+}
+
+type CancellationPayment = { id: number; invoiceId: number };
+
+export async function lockShopifyCancellation(tx: Tx, id: number) {
+  // Match the payment and invoice-void routes' invoice-then-order lock order.
+  await tx.$queryRaw`SELECT id FROM "CustomerInvoice" WHERE "salesOrderId" = ${id} ORDER BY id FOR UPDATE`;
+  await lockOrder(tx, id);
+  return tx.salesOrder.findUniqueOrThrow({
+    where: { id },
+    include: { lines: true, invoices: { where: { status: State.customerInvoice.POSTED }, include: {
+      payments: { where: { status: State.payment.POSTED } },
+      salesReturns: { where: { status: State.salesReturn.POSTED }, select: { id: true } },
+    } } },
+  });
+}
+
+export function shopifyCancellationPayment(order: Awaited<ReturnType<typeof lockShopifyCancellation>>, orderId: string) {
+  if (order.lines.some(({ qtyShipped }) => qtyShipped > 0)) throw new ParkChannelEvent(shipped);
+  const [invoice] = order.invoices;
+  if (!invoice) return;
+  const [payment] = invoice.payments;
+  if (order.invoices.length !== 1 || invoice.payments.length !== 1 || invoice.salesReturns.length ||
+      !payment || payment.method !== "SHOPIFY" || payment.memo !== orderId ||
+      payment.amountCents !== invoice.paidCents || invoice.paidCents !== invoice.totalCents) {
+    throw new ParkChannelEvent(reviewInvoice);
+  }
+  return payment;
+}
+
+export async function cancelShopifySale(tx: Tx, orderId: number, refund?: { payment: CancellationPayment; reason: string }) {
+  if (refund) {
+    await voidCustomerPayment(tx, shopifyActor, refund.payment.id, refund.reason);
+    await voidCustomerInvoice(tx, shopifyActor, refund.payment.invoiceId);
+  }
+  await tx.salesOrder.update({ where: { id: orderId }, data: { lifecycle: State.soLifecycle.CANCELED } });
+  await audit(tx, shopifyActor, "so.cancelled", "SalesOrder", orderId);
+}
 
 function orderGid(order: { id?: string | number; admin_graphql_api_id?: string }) {
   if (order.admin_graphql_api_id) return order.admin_graphql_api_id;
@@ -99,7 +185,7 @@ async function resolveCustomer(tx: Tx, connectionId: string, order: z.infer<type
 }
 
 export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, event: ChannelEvent): Promise<string | undefined> {
-  const actor = "Shopify";
+  const actor = shopifyActor;
   const connectionId = connection.id;
   if (event.topic === "refunds/create") {
     throw new ParkChannelEvent("Review the Shopify refund against the original invoice, inventory return and customer credit");
@@ -114,22 +200,33 @@ export async function applyShopifyEvent(tx: Tx, connection: ChannelConnection, e
   const cancellationKey = { connectionId, externalOrderId: externalId };
   if (event.topic === "orders/cancelled") {
     // Take the same order lock as shipping before recording the cancellation.
-    if (link) await lockOrder(tx, link.localId);
+    const order = link && await lockShopifyCancellation(tx, link.localId);
     await tx.channelOrderCancellation.upsert({
       where: { connectionId_externalOrderId: cancellationKey },
       create: { ...cancellationKey, salesOrderId: link?.localId },
       update: { salesOrderId: link?.localId },
     });
-    if (!link) return;
-    const order = await tx.salesOrder.findUniqueOrThrow({ where: { id: link.localId }, include: { lines: true, invoices: true } });
-    if (order.lifecycle === State.soLifecycle.CANCELED) return;
-    // Return the review reason so the worker commits the cancellation marker.
-    if (order.lines.some((line) => line.qtyShipped > 0)) return "The Shopify order has already shipped";
-    if (order.invoices.some((invoice) => invoice.status === State.customerInvoice.POSTED)) {
-      return "The Shopify order has a posted invoice. Review its payment and credit before cancelling";
+    if (!order || order.lifecycle === State.soLifecycle.CANCELED) return;
+    let refund: { payment: CancellationPayment; reason: string } | undefined;
+    try {
+      const payment = shopifyCancellationPayment(order, externalId);
+      if (payment) {
+        const shopify = await readShopifyRefund(clientFor(connection), externalId);
+        const { financial_status } = cancellation.parse(event.payload);
+        if (financial_status === "refunded" || financial_status === "voided" ||
+            shopify.netPayment.isZero()) {
+          refund = { payment, reason: "refunded in Shopify" };
+        } else {
+          if (!shopify.sales.length) return "Shopify did not return an eligible card or wallet payment";
+          await enqueueShopifyRefund(tx, connectionId, externalId, order.id);
+          return;
+        }
+      }
+    } catch (error) {
+      // Commit the shipping block even if Shopify cannot be checked right now.
+      return error instanceof Error ? error.message : "The Shopify payment could not be checked";
     }
-    await tx.salesOrder.update({ where: { id: order.id }, data: { lifecycle: State.soLifecycle.CANCELED } });
-    await audit(tx, actor, "so.cancelled", "SalesOrder", order.id);
+    await cancelShopifySale(tx, order.id, refund);
     return;
   }
   if (await tx.channelOrderCancellation.findUnique({ where: { connectionId_externalOrderId: cancellationKey } })) {

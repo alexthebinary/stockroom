@@ -383,8 +383,13 @@ describe("Shopify channel", () => {
     expect((await deliver()).statusCode).toBe(200);
     await waitEvent("webhook-one");
     const order = await db.salesOrder.findFirstOrThrow({ where: { createdBy: "Shopify" } });
+    graph.mockResolvedValueOnce({ order: {
+      netPaymentSet: { presentmentMoney: { amount: "24.15", currencyCode: "USD" } },
+      transactionsCount: { count: 1 },
+      transactions: [{ kind: "SALE", status: "SUCCESS", gateway: "manual", manualPaymentGateway: true }],
+    } });
     expect((await cancel()).statusCode).toBe(200);
-    expect((await waitEvent("cancelled", "PARKED")).error).toContain("posted invoice");
+    expect((await waitEvent("cancelled", "PARKED")).error).toContain("paid through manual");
     const shipment = await app.inject({
       method: "POST", url: `/api/sales-orders/${order.id}/ship`,
       headers: { "x-profile": String(sample.profiles.admin.id) }, payload: {},

@@ -3,7 +3,17 @@ import type { Prisma, Tx } from "../db";
 
 export const STOCK_TOPIC = "stock.push";
 export const FULFILLMENT_TOPIC = "order.fulfill";
+export const REFUND_TOPIC = "order.refund";
 export type ShipmentTracking = { number: string; company?: string; url?: string };
+
+export async function enqueueShopifyRefund(tx: Tx, connectionId: string, orderId: string, localOrderId: number) {
+  const key = { connectionId, direction: "OUT", externalId: `refund:${orderId}` };
+  await tx.channelEvent.upsert({
+    where: { connectionId_direction_externalId: key },
+    create: { ...key, topic: REFUND_TOPIC, payload: { orderId, localOrderId } },
+    update: {},
+  });
+}
 
 export async function enqueueStock(tx: Tx, itemId: number, warehouseId: number, connectionId?: string) {
   const locations = await tx.channelLocationMap.findMany({
