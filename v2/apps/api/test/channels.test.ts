@@ -445,6 +445,7 @@ describe("Shopify channel", () => {
     await drainChannelEvents(db);
     expect((await waitEvent(externalId)).attempts).toBe(2);
     for (const index of [1, 3]) expect(graph.mock.calls[index]?.[1].fulfillment).not.toHaveProperty("trackingInfo");
+    for (const index of [1, 3]) expect(graph.mock.calls[index]?.[1].fulfillment).toHaveProperty("notifyCustomer", true);
   });
 
   it("parks an unconfirmed Shopify send and does not resend it on retry", async () => {
@@ -535,7 +536,7 @@ describe("Shopify channel", () => {
     const shipment = await waitEvent(`shipment:${ship.json().docNumber}`);
     await waitEvent(`${sample.ids.widget}:${locationId}`);
     expect(calls.fulfillment).toEqual([{ fulfillment: {
-      notifyCustomer: false, trackingInfo: { number: "123abc", company: "UPS", url: "https://example.test/track" },
+      notifyCustomer: true, trackingInfo: { number: "123abc", company: "UPS", url: "https://example.test/track" },
       lineItemsByFulfillmentOrder: [{
         fulfillmentOrderId: "gid://shopify/FulfillmentOrder/4",
         fulfillmentOrderLineItems: [{ id: "gid://shopify/FulfillmentOrderLineItem/5", quantity: 2 }],

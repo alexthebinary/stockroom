@@ -39,7 +39,7 @@ Within a few seconds:
 
 Open the sales order. In the **Shipment** card, type the **Tracking number** and the **Carrier** (optional, but this is what the customer sees), then hold **Hold to ship remaining**.
 
-**Check in Shopify:** the order shows **Fulfilled**, with the tracking number and a tracking link. Sales channels shows an *order.fulfill* event marked **Done**.
+**Check in Shopify:** the order shows **Fulfilled**, with the tracking number and a tracking link. Shopify also emails the buyer its shipping confirmation, with the tracking if you entered it. Sales channels shows an *order.fulfill* event marked **Done**.
 
 ## 7. Refund (what "Needs review" means)
 

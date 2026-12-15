@@ -162,7 +162,7 @@ async function pushFulfillment(db: Db, tx: Tx, connection: ChannelConnection, ev
       const data = await client.graph<{ fulfillmentCreateV2: typeof result }>(
         `mutation ChannelFulfill($fulfillment: FulfillmentV2Input!) {
           fulfillmentCreateV2(fulfillment: $fulfillment) { fulfillment { id } userErrors { message } }
-        }`, { fulfillment: { lineItemsByFulfillmentOrder, ...(tracking && { trackingInfo: tracking }), notifyCustomer: false } },
+        }`, { fulfillment: { lineItemsByFulfillmentOrder, ...(tracking && { trackingInfo: tracking }), notifyCustomer: true } },
       );
       result = data.fulfillmentCreateV2;
     } catch {
