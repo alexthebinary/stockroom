@@ -314,6 +314,19 @@ describe("Customer refunds", () => {
     expect(history).toEqual(expect.arrayContaining([expect.objectContaining({ id: withMemo.id, method: "CARD" })]));
   });
 
+  it("lists all customer refunds newest first with customer and allocation invoices (q36)", async () => {
+    const { admin, customer, invoice, route } = await paidSaleWithCredit();
+    const first = ok(await admin.post(`${route}/refunds`, { amountCents: 300 })).body;
+    const second = ok(await admin.post(`${route}/refunds`, { amountCents: 200 })).body;
+    const list = ok(await admin.get("/api/customer-refunds")).body;
+    expect(list.map((r: { id: number }) => r.id)).toEqual([second.id, first.id]);
+    expect(list[0]).toMatchObject({
+      number: second.number, status: "POSTED", amountCents: 200, method: expect.any(String),
+      customer: { id: customer.id, name: "Returns customer" },
+      allocations: [{ invoiceId: invoice.id, invoice: { number: invoice.number } }],
+    });
+  });
+
   it("gives a refund its own document and links journal refunds and shipments to their documents (Q21, Q22)", async () => {
     const { admin, customer, invoice, route } = await paidSaleWithCredit();
     const refund = ok(await admin.post(`${route}/refunds`, { amountCents: 500, memo: "Cheque 12" })).body;

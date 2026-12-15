@@ -943,6 +943,11 @@ export function registerSales(app: FastifyInstance, { db }: Deps) {
     return inTx(db, (tx) => recordRefund(tx, actorOf(request), invoice.customerId, id, body));
   });
 
+  app.get("/api/customer-refunds", async () => db.customerRefund.findMany({
+    include: { allocations: refundAllocations, customer: { select: { id: true, name: true } } },
+    orderBy: [{ refundedAt: "desc" }, { id: "desc" }],
+  }));
+
   app.get("/api/customer-refunds/:id", async (request) => {
     const { id } = parse(idParam, request.params);
     const refund = await db.customerRefund.findUnique({

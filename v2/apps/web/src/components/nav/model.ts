@@ -6,6 +6,7 @@ export type NavKey =
   | "salesOrders"
   | "invoices"
   | "salesReturns"
+  | "salesRefunds"
   | "orders"
   | "bills"
   | "items"
@@ -23,6 +24,7 @@ export const NAV: Record<NavKey, NavItem> = {
   salesOrders: { key: "salesOrders", label: "Sales", to: "/sales/orders" },
   invoices: { key: "invoices", label: "Invoices", to: "/sales/invoices" },
   salesReturns: { key: "salesReturns", label: "Returns", to: "/sales/returns" },
+  salesRefunds: { key: "salesRefunds", label: "Refunds", to: "/sales/refunds" },
   orders: { key: "orders", label: "Purchases", to: "/orders" },
   bills: { key: "bills", label: "Bills", to: "/bills" },
   items: { key: "items", label: "Stock", to: "/items" },
@@ -43,11 +45,11 @@ export const TABS: Record<Job, NavKey[]> = {
 /** Everything this job can open. The phone's More list is whatever is not a tab. */
 export const RAIL: Record<Job, NavKey[]> = {
   CLERK: ["home", "receive", "stocktake", "items", "salesOrders", "orders"],
-  ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "items", "reports", "receive", "settings", "guide", "feedback"],
-  ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "orders", "bills", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
+  ACCOUNTING: ["home", "salesOrders", "invoices", "salesReturns", "salesRefunds", "orders", "bills", "items", "reports", "receive", "settings", "guide", "feedback"],
+  ADMIN: ["home", "salesOrders", "invoices", "salesReturns", "salesRefunds", "orders", "bills", "receive", "items", "stocktake", "reports", "settings", "guide", "feedback"],
 };
 
-const SALES: NavKey[] = ["salesOrders", "invoices", "salesReturns"];
+const SALES: NavKey[] = ["salesOrders", "invoices", "salesReturns", "salesRefunds"];
 const PURCHASES: NavKey[] = ["orders", "bills"];
 const WAREHOUSE: NavKey[] = ["items", "receive", "stocktake"];
 const AFTER_WAREHOUSE: NavKey[] = ["reports", "settings", "guide"];

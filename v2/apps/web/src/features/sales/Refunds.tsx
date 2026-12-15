@@ -4,9 +4,12 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { KpiCard } from "../../components/Card";
 import { DataTable } from "../../components/DataTable";
+import { matchesListSearch } from "../../components/ListToolbar";
 import { HoldToConfirmButton } from "../../components/kitchen/HoldToConfirmButton";
+import { PageTabPanel, PageTabs, usePageTab } from "../../components/PageTabs";
+import { PullToRefresh } from "../../components/PhoneList";
 import { StatusPill } from "../../components/StatusPill";
-import { formatDate, Loading, Money, PageHeader, Problem, toastErr, toastOk, usd } from "../../components/ui";
+import { formatDate, Loading, Money, PageHeader, plural, Problem, toastErr, toastOk, usd } from "../../components/ui";
 import { get, post } from "../../lib/api";
 import { refundMethodLabel } from "./refundMethods";
 
@@ -19,6 +22,84 @@ export type CustomerRefundDocument = {
   allocations: { invoiceId: number; amountCents: number; invoice: InvoiceLink }[];
   entries: { id: number; number: string; reversesId: number | null }[];
 };
+
+export type CustomerRefundSummary = Pick<CustomerRefundDocument, "id" | "number" | "status" | "amountCents" | "method" | "refundedAt" | "customer" | "allocations">;
+
+/** Tab + search filter of the refunds list: search matches refund number, customer and linked invoice numbers. */
+export function filterCustomerRefunds(docs: CustomerRefundSummary[], tab: string, search: string) {
+  return docs.filter((doc) =>
+    (tab === "all" || doc.status.toLowerCase() === tab)
+    && matchesListSearch(search, doc.number, doc.customer.name, ...doc.allocations.map((a) => a.invoice.number)));
+}
+
+/** All customer refunds, newest first (q36). Built like the Returns list. */
+export function CustomerRefunds() {
+  const [search, setSearch] = useState("");
+  const refunds = useQuery({ queryKey: ["customer-refunds"], queryFn: () => get<CustomerRefundSummary[]>("/customer-refunds") });
+  const tabs = [
+    { value: "all", label: "All" },
+    { value: "posted", label: "Posted" },
+    { value: "void", label: "Void" },
+  ].map((tab) => ({
+    ...tab,
+    count: refunds.data?.filter((doc) => tab.value === "all" || doc.status.toLowerCase() === tab.value).length,
+  }));
+  const selection = usePageTab(tabs, "all");
+  const rows = refunds.data && filterCustomerRefunds(refunds.data, selection.value, search);
+  return (
+    <div className="pi-pilot">
+    <PullToRefresh onRefresh={refunds.refetch}>
+    <Stack gap="md">
+      <PageHeader title="Refunds" subtitle={refunds.data ? `${plural(refunds.data.length, "refund")}. Money paid back to customers.` : "Money paid back to customers."} />
+      <section className="pi-bills-list">
+      <PageTabs tabs={tabs} {...selection} label="Refund views">
+      {(viewSwitch) => refunds.error || !rows ? (
+        <>
+          {viewSwitch}
+          <PageTabPanel value={selection.value} className="tab-fade">
+            {refunds.error ? <Problem error={refunds.error} retry={() => void refunds.refetch()} /> : <Loading />}
+          </PageTabPanel>
+        </>
+      ) : (
+        <DataTable
+          variant="card"
+          id="customer-refunds"
+          tabPanel={selection.value}
+          listToolbar={{
+            label: "Filter refunds",
+            viewSwitch,
+            search: { label: "Search refunds", placeholder: "Refund number, customer or invoice", value: search, onChange: setSearch },
+            count: { shown: rows.length, total: refunds.data?.length, noun: "refund" },
+            clear: search ? () => setSearch("") : undefined,
+          }}
+          label="Customer refunds"
+          rows={rows}
+          rowKey={(doc) => doc.id}
+          to={(doc) => `/sales/refunds/${doc.id}`}
+          empty={search.trim() ? "No refunds match this search." : selection.value !== "all" ? "No refunds in this view." : "No refunds yet. Open a customer or a paid invoice with credit to refund it."}
+          columns={[
+            { key: "number", label: "Refund", primary: true, strong: true, render: (doc) => doc.number },
+            { key: "date", label: "Date", render: (doc) => formatDate(doc.refundedAt) },
+            { key: "customer", label: "Customer", render: (doc) => doc.customer.name },
+            { key: "method", label: "Method", render: (doc) => refundMethodLabel(doc.method) },
+            { key: "status", label: "Status", render: (doc) => doc.status },
+            { key: "amount", label: "Amount", align: "right", render: (doc) => <Money cents={doc.amountCents} /> },
+          ]}
+          phoneGroup={(doc) => ({ key: doc.customer.id, label: doc.customer.name })}
+          phone={(doc, grouped) => ({
+            title: grouped ? doc.number : `${doc.number} · ${doc.customer.name}`,
+            meta: <span>{formatDate(doc.refundedAt)} · {refundMethodLabel(doc.method)}</span>,
+            aside: <><Money cents={doc.amountCents} /><StatusPill status={doc.status} /></>,
+          })}
+        />
+      )}
+      </PageTabs>
+      </section>
+    </Stack>
+    </PullToRefresh>
+    </div>
+  );
+}
 
 /** Customer refund document (Q22): who was refunded, how much, from which invoice credit, and its journal entries. */
 export function CustomerRefundDetail() {
