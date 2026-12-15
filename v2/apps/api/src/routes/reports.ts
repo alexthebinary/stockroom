@@ -270,6 +270,51 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     return { orders: rows, totalUnits: rows.reduce((s, o) => s + o.units, 0), totalValueCents: rows.reduce((s, o) => s + o.valueCents, 0) };
   });
 
+  /** Units on open sales orders that have not shipped yet, oldest order first. Mirrors to-receive. */
+  app.get("/api/reports/to-ship", async () => {
+    const orders = await db.salesOrder.findMany({
+      where: { lifecycle: State.soLifecycle.OPEN, shippingStatus: { not: "SHIPPED" } },
+      include: { lines: true },
+      orderBy: { id: "asc" },
+    });
+    const [items, customers, warehouses] = await Promise.all([
+      db.item.findMany({ where: { id: { in: orders.flatMap((o) => o.lines.map((l) => l.itemId)) } } }),
+      db.customer.findMany({ where: { id: { in: orders.map((o) => o.customerId!).filter(Boolean) } } }),
+      db.warehouse.findMany({ where: { id: { in: orders.map((o) => o.warehouseId) } } }),
+    ]);
+    const now = Date.now();
+    const rows = orders
+      .map((o) => {
+        const lines = o.lines
+          .filter((l) => l.qtyOrdered - l.qtyReturnedFromCustody > l.qtyShipped)
+          .map((l) => {
+            const outstanding = l.qtyOrdered - l.qtyReturnedFromCustody - l.qtyShipped;
+            return {
+              lineId: l.id,
+              item: items.find((i) => i.id === l.itemId)!,
+              ordered: l.qtyOrdered - l.qtyReturnedFromCustody,
+              shipped: l.qtyShipped,
+              outstanding,
+              valueCents: outstanding * l.unitPriceCents,
+            };
+          });
+        return {
+          soId: o.id,
+          soNumber: o.number,
+          invoicingStatus: o.invoicingStatus,
+          customer: customers.find((c) => c.id === o.customerId) ?? null,
+          warehouse: warehouses.find((w) => w.id === o.warehouseId) ?? null,
+          orderedAt: o.createdAt,
+          days: Math.floor((now - o.createdAt.getTime()) / DAY),
+          lines,
+          units: lines.reduce((s, l) => s + l.outstanding, 0),
+          valueCents: lines.reduce((s, l) => s + l.valueCents, 0),
+        };
+      })
+      .filter((o) => o.lines.length > 0);
+    return { orders: rows, totalUnits: rows.reduce((s, o) => s + o.units, 0), totalValueCents: rows.reduce((s, o) => s + o.valueCents, 0) };
+  });
+
   /** What we owe, by vendor, aged by days past the due date. */
   app.get("/api/reports/ap-aging", async (request) => {
     const { asOf } = parse(z.object({ asOf: z.coerce.date().default(() => new Date()) }), request.query);

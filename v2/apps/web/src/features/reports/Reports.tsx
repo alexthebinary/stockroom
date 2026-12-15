@@ -71,6 +71,21 @@ type ToReceive = {
   totalUnits: number;
   totalValueCents: number;
 };
+type ToShip = {
+  orders: {
+    soId: number;
+    soNumber: string;
+    invoicingStatus: string;
+    customer: { id?: number; name: string } | null;
+    warehouse: { id: number; code: string; name: string } | null;
+    days: number;
+    units: number;
+    valueCents: number;
+    lines: { lineId: number; item: { name: string; sku: string }; ordered: number; shipped: number; outstanding: number }[];
+  }[];
+  totalUnits: number;
+  totalValueCents: number;
+};
 type Held = {
   poId: number;
   poNumber: string;
@@ -257,6 +272,7 @@ const REPORT_TABS = {
   journal: { label: "Journal entries", description: "Every posted transaction with its debit and credit lines.", component: Journal },
   held: { label: "Awaiting bill", description: "Stock counted at the dock waiting for its vendor bill.", component: HeldStock },
   toReceive: { label: "To receive", description: "Open purchase orders with units not yet delivered.", component: ToReceiveReport },
+  toShip: { label: "To ship", description: "Open sales orders with units not yet shipped.", component: ToShipReport },
   reorder: { label: "Reorder", description: "Items at or below minimum stock levels.", component: ReorderReport },
   stock: { label: "Stock value", description: "Owned stock valuation compared with inventory ledger postings.", component: StockValue },
   margin: { label: "Margin", description: "Compare item prices, margins, and costs.", component: Margin },
@@ -267,7 +283,7 @@ const REPORT_TABS = {
 type ReportTab = keyof typeof REPORT_TABS;
 const REPORT_CATEGORIES: { value: string; label: string; tabs: ReportTab[] }[] = [
   { value: "accounting", label: "Accounting", tabs: ["books", "tb", "journal"] },
-  { value: "purchases", label: "Purchases", tabs: ["held", "toReceive", "reorder"] },
+  { value: "purchases", label: "Purchases", tabs: ["held", "toReceive", "toShip", "reorder"] },
   { value: "inventory", label: "Inventory", tabs: ["stock", "margin", "bundles", "movement"] },
 ];
 
@@ -1440,6 +1456,90 @@ function ToReceiveReport() {
                 <StatusPill status={o.billingStatus} />
               </>
             ),
+          })}
+        />
+      </ReportSection>
+    </Stack>
+  );
+}
+
+/** Sold, not yet shipped. Each order opens its sales order page. */
+function ToShipReport() {
+  const filters = useReportFilters("toShip", { q: "", warehouse: "" });
+  const data = useQuery({ queryKey: ["to-ship"], queryFn: () => get<ToShip>("/reports/to-ship") });
+  if (data.error) return <Problem error={data.error} retry={() => data.refetch()} />;
+  if (!data.data) return <Loading />;
+  const warehouses = [
+    ...new Map(
+      data.data.orders.flatMap((order) =>
+        order.warehouse ? [[String(order.warehouse.id), { value: String(order.warehouse.id), label: `${order.warehouse.name} (${order.warehouse.code})` }] as const] : [],
+      ),
+    ).values(),
+  ];
+  if (filters.values.warehouse && !warehouses.some((warehouse) => warehouse.value === filters.values.warehouse)) {
+    warehouses.push({ value: filters.values.warehouse, label: "Selected warehouse (no open orders)" });
+  }
+  const orders = data.data.orders.filter(
+    (order) =>
+      matches(filters.values.q, order.soNumber, order.customer?.name, ...order.lines.flatMap((line) => [line.item.sku, line.item.name])) &&
+      (!filters.values.warehouse || String(order.warehouse?.id) === filters.values.warehouse),
+  );
+  const totalUnits = orders.reduce((sum, order) => sum + order.units, 0);
+  const totalValue = orders.reduce((sum, order) => sum + order.valueCents, 0);
+
+  return (
+    <Stack gap="md">
+      <div className="pi-kpis">
+        <KpiCard label="Open orders" value={orders.length} />
+        <KpiCard label="Units to ship" value={totalUnits} />
+        <KpiCard label="Order value" value={usd(totalValue)} />
+      </div>
+      <ReportSection title="Orders to ship" subtitle="Oldest order first. Tap one to open it.">
+        <DataTable
+          id="report-to-ship"
+          listToolbar={{
+            label: "Filter orders to ship",
+            search: { label: "Search orders", placeholder: "Search order number, customer or item", value: filters.values.q, onChange: (value) => filters.set("q", value) },
+            count: { shown: orders.length, total: data.data.orders.length, noun: "order" },
+            clear: filters.active ? filters.clear : undefined,
+            filterCount: Number(Boolean(filters.values.warehouse)),
+            filters: <Select label="Warehouse" placeholder="All warehouses" data={warehouses} value={filters.values.warehouse || null} onChange={(value) => filters.set("warehouse", value ?? "")} clearable searchable maw={280} />,
+          }}
+          label="Orders to ship"
+          rows={orders}
+          rowKey={(o) => o.soId}
+          to={(o) => `/sales/orders/${o.soId}`}
+          empty={filters.active ? "Nothing matches these filters." : "Everything sold has shipped."}
+          columns={[
+            { key: "so", label: "Order", width: 120, primary: true, strong: true, render: (o) => o.soNumber },
+            { key: "customer", label: "Customer", width: 160, render: (o) => o.customer?.name ?? "—" },
+            { key: "items", label: "Outstanding", minWidth: 200, render: (o) => o.lines.map((l) => `${l.outstanding} × ${l.item.name}`).join(", ") },
+            { key: "wh", label: "Warehouse", width: 140, render: (o) => o.warehouse?.name ?? "—" },
+            {
+              key: "days",
+              label: "Ordered",
+              width: 115,
+              align: "right",
+              render: (o) => <StatusPill status={o.days > 14 ? "OVERDUE" : "OPEN"} label={`${o.days} ${o.days === 1 ? "day ago" : "days ago"}`} />,
+            },
+          ]}
+          phoneGroup={(o) => ({ key: o.customer?.id ?? "unassigned", label: o.customer?.name ?? "Customer not set" })}
+          phone={(o, grouped) => ({
+            title: grouped ? o.soNumber : `${o.soNumber} · ${o.customer?.name ?? "customer not set"}`,
+            meta: (
+              <>
+                {o.lines.map((l) => (
+                  <div key={l.lineId}>
+                    {l.outstanding} × {l.item.name}
+                    {l.shipped ? ` (${l.shipped} of ${l.ordered} already out)` : ""}
+                  </div>
+                ))}
+                <div>
+                  {o.warehouse?.name ?? "Warehouse"} · {o.days} {o.days === 1 ? "day ago" : "days ago"}
+                </div>
+              </>
+            ),
+            aside: <Money cents={o.valueCents} strong />,
           })}
         />
       </ReportSection>
