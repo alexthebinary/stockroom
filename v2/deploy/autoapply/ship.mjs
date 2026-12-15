@@ -46,6 +46,19 @@ async function live(cfg, fetchImpl, sha) {
   } catch { return { build, sound: false }; }
 }
 
+/**
+ * Live is the base, or an older build under it: preflight builds on a tip that was pushed but left
+ * undeployed past its grace period, and that tip ships with this release (2026-12-15: requiring
+ * live === base here dropped every accepted note for a day while live sat one push behind).
+ */
+async function liveUnder(cfg, runner, fetchImpl, base) {
+  const build = await liveBuild(cfg, fetchImpl);
+  if (build === short(base)) return true;
+  if (!build) return false;
+  const under = await git(runner, cfg.repo, "merge-base", "--is-ancestor", build, base);
+  return under.code === 0;
+}
+
 const healthy = (liveBuild, sha) => liveBuild.build === short(sha) && liveBuild.sound === true;
 const hasCredentials = (env) => env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID;
 
@@ -235,7 +248,7 @@ export async function ship({ runId, base, accepted, cfg, journal, feedback, runn
     manifest = prepare(prefix);
     journal.writeManifest(manifest);
     if (journal.halted()) return "HALTED";
-    if (remote !== base || await liveBuild(cfg, fetchImpl) !== short(base)) return "RETRY";
+    if (remote !== base || !(await liveUnder(cfg, runner, fetchImpl, base))) return "RETRY";
     if (!hasCredentials(cfg.cloudflareEnv())) return "no-credentials";
     const fastForward = await git(runner, cfg.repo, "merge-base", "--is-ancestor", base, manifest.candidate);
     if (fastForward.code !== 0) throw new Error("candidate is not a fast-forward of the live build");

@@ -15,7 +15,7 @@ const git = (repo, ...args) => execFileSync("git", ["-C", repo, "-c", "user.emai
 const short = (sha) => sha.slice(0, 7);
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 
-function harness(t) {
+function harness(t, { liveBehind = false } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "ship-"));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const origin = join(tmp, "origin.git");
@@ -31,6 +31,8 @@ function harness(t) {
   mkdirSync(join(repo, "v2/deploy/cloudflare"), { recursive: true });
   writeFileSync(join(repo, "v2/deploy/cloudflare/package.json"), "{}");
   git(repo, "add", "-A");
+  // liveBehind: a commit was pushed after the live build and never deployed.
+  const deployed = liveBehind ? commit("deployed") : null;
   const base = commit("base");
   git(repo, "push", "--quiet", "origin", "main");
   const accepted = [
@@ -48,7 +50,7 @@ function harness(t) {
   };
   mkdirSync(cfg.workDir);
   const state = {
-    build: short(base), sound: true,
+    build: short(deployed ?? base), sound: true,
     notes: accepted.map(({ note }) => ({ ...note })),
     posts: [], alerts: [], dispatches: [], outcomeStatuses: [], deploys: [], elapsed: 0,
   };
@@ -166,6 +168,25 @@ test("concurrent push", { timeout: 10_000 }, async (t) => {
   const result = await ship(h.args);
   assert.equal(result.outcome, "RETRY");
   assert.equal(h.originTip(), other);
+  assertReleased(h);
+});
+
+test("an undeployed tip under the candidate ships with it", { timeout: 10_000 }, async (t) => {
+  const h = harness(t, { liveBehind: true });
+  const result = await ship(h.args);
+  assert.equal(result.outcome, "SHIPPED");
+  assert.equal(h.originTip(), h.candidate);
+  assert.deepEqual(h.state.deploys, [{ sha: h.candidate, origin: h.candidate }]);
+  assertShipped(h);
+});
+
+test("a live build that is not under the tip retries without pushing", { timeout: 10_000 }, async (t) => {
+  const h = harness(t);
+  h.state.build = "0000000";
+  const result = await ship(h.args);
+  assert.equal(result.outcome, "RETRY");
+  assert.equal(h.originTip(), h.base);
+  assert.deepEqual(h.state.deploys, []);
   assertReleased(h);
 });
 
