@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { chat, type HelpResult } from "../ai/help";
+import { isScreenQuestion, screenGuide } from "../ai/screenGuides";
 import type { Deps } from "../app";
 import { parse, sendError } from "../http";
 
@@ -37,6 +38,10 @@ export function registerHelp(app: FastifyInstance, { db, helpModel, jevHelp }: D
         return sendError(reply, 429, "A lot of questions came from this device. Try again in a few minutes.");
       }
       const run = async (emit?: Parameters<typeof chat>[2]): Promise<HelpResult> => {
+        // "What should I do on this screen?" is answered from the screen's own guide, with no model call.
+        const guide = input.messages.length === 1 && isScreenQuestion(input.messages[0]!.content) ? screenGuide(input.route) : undefined;
+        // The person is already on that screen, so no Take me there link.
+        if (guide) return { reply: guide.answer, unanswered: false };
         // A first question that matches a documented topic gets its answer card at once; the rest go to the model.
         if (jevHelp && input.messages.length === 1) {
           const card = await jevHelp(input.messages[0]!.content, input.route);

@@ -11,7 +11,8 @@
     "test": "vitest run",
     "fresh": "tsx --env-file-if-exists=../../.env scripts/fresh.ts",
     "migrate": "prisma migrate deploy",
-    "generate": "prisma generate"
+    "generate": "prisma generate",
+    "help:stamp": "tsx scripts/help-stamp.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

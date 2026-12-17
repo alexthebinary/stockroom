@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
-import { chat, createCloudHelpModel, createLocalHelpModel, goTo, HELP_PAGES, helpSystem, readWiki, SCREENS, type HelpModel } from "../src/ai/help";
+import { chat, createCloudHelpModel, createLocalHelpModel, goTo, HELP_PAGES, helpSystem, MAX_HELP_PAGES, pickPages, readWiki, SCREENS, TESTER_GUIDES, type HelpModel } from "../src/ai/help";
 import { createHelpRateLimit } from "../src/routes/help";
 import { resetDb, testDb } from "./helpers";
 
@@ -15,19 +15,43 @@ describe("help wiki and navigation", () => {
   it("ships every indexed help page and no orphan pages", () => {
     const index = readWiki("index");
     const files = readdirSync(resolve(import.meta.dirname, "../../../docs/help")).map((p) => p.replace(/\.md$/, ""));
-    expect(files.sort()).toEqual([...HELP_PAGES].sort());
+    expect(files.sort()).toEqual([...HELP_PAGES, ...TESTER_GUIDES].sort());
     for (const page of HELP_PAGES.filter((p) => p !== "index")) {
       expect(index).toContain(`${page}.md`);
       expect(readWiki(page).length).toBeGreaterThan(200);
     }
     expect(() => readWiki("../../.env")).toThrow();
   });
-  it("includes the complete wiki without an echoable screen map", () => {
-    const prompt = helpSystem("/items");
-    for (const page of HELP_PAGES) expect(prompt).toContain(readWiki(page));
+  it("never gives the assistant the test store's password or test cards", () => {
+    for (const page of TESTER_GUIDES) {
+      expect(() => readWiki(page)).toThrow();
+      expect(readWiki("index")).not.toContain(`${page}.md`);
+    }
+    const everything = HELP_PAGES.map((page) => readWiki(page)).join("\n");
+    expect(everything).not.toMatch(/store password|4242 4242/i);
+  });
+  it("sends the index and the pages for the screen and question, not the whole wiki", () => {
+    const prompt = helpSystem("/items", ["How do I count stock on a shelf?"]);
+    expect(prompt).toContain(readWiki("index"));
+    expect(prompt).toContain(readWiki("items"));
+    expect(prompt).not.toContain(readWiki("bills-payables"));
+    expect(prompt.length).toBeLessThan(HELP_PAGES.map((page) => readWiki(page)).join("").length / 2);
     expect(prompt).not.toContain("Screens:");
     expect(prompt).not.toContain(JSON.stringify(SCREENS));
     expect(prompt).toContain("Never print screen keys");
+    expect(prompt).toContain("on the Stock screen");
+  });
+  it.each([
+    ["/settings?tab=channels", "How do I map Shopify locations?", "sales-channels"],
+    ["/", "How do I map Shopify locations to warehouses?", "sales-channels"],
+    ["/", "How do I refund a customer who has a credit?", "sales"],
+    ["/", "How do I post a vendor bill?", "bills-payables"],
+    ["/reports", "Which orders still need to ship?", "reports"],
+    ["/", "How do I change prices in Excel?", "catalog-spreadsheet"],
+  ])("on %s, %s brings in %s", (route, question, page) => {
+    const pages = pickPages(route, [question]);
+    expect(pages).toContain(page);
+    expect(pages.length).toBeLessThanOrEqual(MAX_HELP_PAGES);
   });
   it("links only to real static web routes", () => {
     const routes = readFileSync(resolve(import.meta.dirname, "../../web/src/App.tsx"), "utf8");
