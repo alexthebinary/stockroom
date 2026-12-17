@@ -8,14 +8,20 @@ import { get } from "../../lib/api";
 import "../feedback/feedback.css";
 import { streamHelp, type HelpMessage, type HelpResult } from "./stream";
 
+/** The path plus its tab, which names the screen. Other query values (searches, filters) stay on the device. */
+export function helpRoute(pathname: string, search: string): string {
+  const tab = new URLSearchParams(search).get("tab");
+  return `${pathname}${tab ? `?tab=${encodeURIComponent(tab)}` : ""}`.slice(0, 200);
+}
+
 type Turn = HelpMessage & { navigate?: HelpResult["navigate"] };
 const PAGE_NAMES: Record<string, string> = { "": "Home", receive: "Receive", orders: "Purchases", bills: "Bills", "sales/orders": "Sales", "sales/invoices": "Invoices", "sales/returns": "Returns", items: "Stock", reports: "Reports", settings: "Settings", guide: "About", feedback: "Feedback" };
 
-/** Route context is sent with each question; no company records or page contents are sent. */
+/** Route context (path and tab only) is sent with each question; no company records or page contents are sent. */
 /** Opens from its own button, or from anywhere with `window.dispatchEvent(new Event("pi:help"))`. */
 export function HelpPanel({ trigger = true }: { trigger?: boolean } = {}) {
   const status = useQuery({ queryKey: ["help-status"], queryFn: () => get<{ configured: boolean }>("/help/status"), staleTime: 5 * 60_000 });
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [opened, setOpened] = useState(false);
   useEffect(() => {
     const open = () => setOpened(true);
@@ -53,7 +59,7 @@ export function HelpPanel({ trigger = true }: { trigger?: boolean } = {}) {
     const controller = new AbortController();
     abort.current = controller;
     try {
-      const result = await streamHelp(history.slice(-6).map(({ role, content: text }) => ({ role, content: text.slice(0, 2000) })), pathname, controller.signal, (event) => {
+      const result = await streamHelp(history.slice(-6).map(({ role, content: text }) => ({ role, content: text.slice(0, 2000) })), helpRoute(pathname, search), controller.signal, (event) => {
         if (event.type === "text") setDraft((text) => text + event.text);
         else if (event.type === "status") setStage(event.text);
         else if (event.type === "reset") setDraft("");
