@@ -20,6 +20,7 @@ import { get, post, put } from "../../lib/api";
 import type { Item, Warehouse } from "../../lib/types";
 import { REFUND_METHODS, canRecordRefund, refundMethodLabel, refundPayload } from "./refundMethods";
 import { returnableUnits, useReturnableInvoice } from "./Returns";
+import { changeBundle, expandBundles, newBundlePick, pickableBundles, type BundlePick } from "./salesBundle";
 
 const addressFields = [
   ["line1", "Address line 1"], ["line2", "Address line 2"], ["city", "City"],
@@ -498,6 +499,41 @@ function priceDollars(cents: number | null, item: Item | undefined): number {
   return (cents ?? item?.priceCents ?? 0) / 100;
 }
 
+/** One bundle on a sales order: a single line with its own price, and the components it brings. */
+export function BundleLine({ pick, bundles, index, onChange, onRemove }: {
+  pick: BundlePick;
+  bundles: Item[];
+  index: number;
+  onChange: (next: BundlePick) => void;
+  onRemove: () => void;
+}) {
+  const bundle = bundles.find((b) => String(b.id) === pick.bundleId);
+  return (
+    <Stack gap={4} data-testid="bundle-line">
+      <div className="form-line" data-labelled="true">
+        <Select
+          label="Bundle" placeholder="Choose a bundle" searchable clearable
+          data={bundles.map((b) => ({ value: String(b.id), label: `${b.sku} · ${b.name}` }))} value={pick.bundleId}
+          onChange={(value) => onChange(changeBundle(pick, bundles, value))}
+          nothingFoundMessage="No bundle matches."
+        />
+        <NumberInput label="Qty" role="spinbutton" value={pick.qty} min={1} allowDecimal={false} hideControls inputMode="numeric" onChange={(v) => onChange({ ...pick, qty: Number(v) || 1 })} />
+        <NumberInput label="Bundle price $" role="spinbutton" value={pick.price} min={0} decimalScale={2} hideControls inputMode="decimal" onChange={(v) => onChange({ ...pick, price: Number(v) || 0 })} />
+        <ActionIcon className="form-line-remove" variant="subtle" color="ink" size={44} onClick={onRemove} aria-label={`Remove bundle ${index + 1}`}>
+          <IconTrash size={18} aria-hidden="true" />
+        </ActionIcon>
+      </div>
+      {bundle ? (
+        <Text size="sm" c="dimmed" component="ul" m={0} pl="md" aria-label="Included items">
+          {(bundle.components ?? []).map((c) => (
+            <li key={c.id}>{c.qty * pick.qty} × {c.sku} · {c.name}</li>
+          ))}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
 export function NewSalesOrder() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -510,6 +546,7 @@ export function NewSalesOrder() {
   const [warehouseId, setWarehouseId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState([{ itemId: null as string | null, qty: 1, price: 0 }]);
+  const [bundlePicks, setBundlePicks] = useState<BundlePick[]>([]);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [shipping, setShipping] = useState(0);
   const [taxRate, setTaxRate] = useState(0);
@@ -518,6 +555,7 @@ export function NewSalesOrder() {
   const form = useBlurErrors();
   const stacked = useMediaQuery("(max-width: 899px)") ?? false;
   const sellable = (items.data ?? []).filter((item) => !item.isBundle && item.trackingMode !== "SERIAL");
+  const bundles = pickableBundles(items.data ?? []);
   const applyPasted = (matched: PastedLine[]) => {
     const byId = new Map(sellable.map((item) => [item.id, item]));
     const incoming = matched.map((line) => ({
@@ -531,11 +569,25 @@ export function NewSalesOrder() {
       return [...(dropBlank ? current.slice(1) : current), ...incoming];
     });
   };
-  const subtotal = lines.reduce((s, l) => s + l.qty * Math.round(l.price * 100), 0);
+  const activePicks = bundlePicks.filter((p) => p.bundleId);
+  const plainLines = lines.filter((l) => l.itemId || bundlePicks.length === 0);
+  const subtotal = plainLines.reduce((s, l) => s + l.qty * Math.round(l.price * 100), 0)
+    + activePicks.reduce((s, p) => s + p.qty * Math.round(p.price * 100), 0);
   const shippingCents = Math.round(shipping * 100);
   const taxCents = Math.round(((subtotal + shippingCents) * Math.round(taxRate * 100)) / 10000);
   const named = Boolean(customerId) || customerName.trim().length > 0;
-  const valid = named && lines.every((l) => l.itemId);
+  const valid = named && plainLines.every((l) => l.itemId) && bundlePicks.every((p) => p.bundleId) && plainLines.length + bundlePicks.length > 0;
+  /** Plain lines plus bundle components; an item can appear once per order, so repeats are added up. */
+  const orderLines = () => {
+    const merged = new Map<number, { qtyOrdered: number; cents: number }>();
+    const add = (itemId: number, qty: number, unitCents: number) => {
+      const prev = merged.get(itemId) ?? { qtyOrdered: 0, cents: 0 };
+      merged.set(itemId, { qtyOrdered: prev.qtyOrdered + qty, cents: prev.cents + qty * unitCents });
+    };
+    for (const l of plainLines) add(Number(l.itemId), l.qty, Math.round(l.price * 100));
+    for (const l of expandBundles(activePicks, items.data ?? [])) add(l.itemId, l.qtyOrdered, l.unitPriceCents);
+    return [...merged.entries()].map(([itemId, v]) => ({ itemId, qtyOrdered: v.qtyOrdered, unitPriceCents: Math.round(v.cents / v.qtyOrdered) }));
+  };
   const loadError = customers.error ?? warehouses.error ?? items.error;
   const label = (i: number, text: string) => (stacked || i === 0 ? { label: text } : { "aria-label": `${text}, line ${i + 1}` });
   const save = async () => {
@@ -558,7 +610,7 @@ export function NewSalesOrder() {
         notes: notes || undefined,
         shippingCents,
         taxRatePct: taxRate,
-        lines: lines.map((l) => ({ itemId: Number(l.itemId), qtyOrdered: l.qty, unitPriceCents: Math.round(l.price * 100) })),
+        lines: orderLines(),
       });
       toastOk(`${order.number} created`);
       await queryClient.invalidateQueries();
@@ -612,10 +664,27 @@ export function NewSalesOrder() {
                 </ActionIcon>
               </div>
             ))}
+            {bundlePicks.map((pick, i) => (
+              <BundleLine
+                key={pick.key} pick={pick} bundles={bundles} index={i}
+                onChange={(next) => setBundlePicks(bundlePicks.map((p, j) => (j === i ? next : p)))}
+                onRemove={() => setBundlePicks(bundlePicks.filter((_, j) => j !== i))}
+              />
+            ))}
             <Group>
               <Button variant="light" onClick={() => setLines([...lines, { itemId: null, qty: 1, price: 0 }])}>Add line</Button>
               <Button variant="default" disabled={items.isLoading} onClick={() => setPasteOpen(true)}>Paste lines</Button>
             </Group>
+            {bundles.length > 0 ? (
+              <Select
+                label="Bundle" placeholder="Add a bundle to this order" searchable value={null}
+                data={bundles.map((b) => ({ value: String(b.id), label: `${b.sku} · ${b.name}` }))}
+                onChange={(value) => {
+                  const bundle = bundles.find((b) => String(b.id) === value);
+                  if (bundle) setBundlePicks([...bundlePicks, newBundlePick(bundle, `b${bundlePicks.length}-${bundle.id}-${Date.now()}`)]);
+                }}
+              />
+            ) : null}
           </Stack>
         </Card>
         <PasteLinesModal
