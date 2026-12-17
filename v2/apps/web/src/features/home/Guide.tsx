@@ -256,7 +256,7 @@ export function Guide() {
                   <span className="g-mock-title">Location map</span>
                   <span className="g-mock-row"><i>Shopify location</i>{arrow}<i>Warehouse</i></span>
                 </div>
-                <div><strong>Location map.</strong> Which warehouse supplies each Shopify location. Each warehouse can supply one location per connection. Paid orders ship from the warehouse mapped to Shopify's fulfilment assignment.</div>
+                <div><strong>Location map.</strong> Which warehouse supplies each Shopify location. Each warehouse can supply one location per connection. Paid orders ship from the warehouse mapped to Shopify's fulfilment assignment. See <Anchor href="#location-map">Location map, explained</Anchor> below.</div>
               </li>
               <li>
                 <div className="g-mock" aria-hidden="true">
@@ -266,6 +266,76 @@ export function Guide() {
                 <div><strong>Recent Shopify events.</strong> Every message in and out, refreshed every few seconds. Look here first when an order or a stock update is missing.</div>
               </li>
             </ol>
+
+            <h3 className="g-sub g-anchor" id="location-map">Location map, explained</h3>
+            <p className="g-lead-p">
+              Shopify keeps stock at <b>locations</b>, such as a warehouse, a store or a fulfilment partner. Profit.Doctor keeps it in <b>warehouses</b>.
+              The Location map says which is which, for each connected shop. It decides two things: where a paid order ships from, and which Shopify location shows a warehouse's stock.
+            </p>
+            <Figure wide caption="Example only. Each Shopify location points to one warehouse, and each warehouse to one location in that shop. Orders come in along the top arrow; available stock goes back out along the bottom one.">
+              <div className="g-locmap" role="table" aria-label="Example location map">
+                <div className="g-locmap-row g-locmap-head" role="row">
+                  <span role="columnheader">In Shopify</span><span role="columnheader" className="g-locmap-mid">What travels</span><span role="columnheader">In Profit.Doctor</span>
+                </div>
+                <div className="g-locmap-row" role="row">
+                  <span role="cell" className="g-locmap-end">Main location</span>
+                  <span role="cell" className="g-locmap-mid"><span className="g-locmap-arrow" data-dir="in">Paid orders</span><span className="g-locmap-arrow" data-dir="out">Available stock</span></span>
+                  <span role="cell" className="g-locmap-end" data-side="pd">Main warehouse</span>
+                </div>
+                <div className="g-locmap-row" role="row">
+                  <span role="cell" className="g-locmap-end">Retail store</span>
+                  <span role="cell" className="g-locmap-mid"><span className="g-locmap-arrow" data-dir="in">Paid orders</span><span className="g-locmap-arrow" data-dir="out">Available stock</span></span>
+                  <span role="cell" className="g-locmap-end" data-side="pd">Store stockroom</span>
+                </div>
+                <div className="g-locmap-row" role="row">
+                  <span role="cell" className="g-locmap-end">Fulfilment partner</span>
+                  <span role="cell" className="g-locmap-mid"><span className="g-locmap-none">Nothing until mapped</span></span>
+                  <span role="cell" className="g-locmap-end" data-side="none"><Tag tone="review">Not mapped</Tag></span>
+                </div>
+              </div>
+            </Figure>
+
+            <Facts items={[
+              ["One to one", "In one shop, a location maps to one warehouse and a warehouse to one location. Picking a warehouse that another location already uses is refused. A second shop has its own map."],
+              ["Clearing", "Clear the warehouse to remove a mapping. Updates to that location stop, and Shopify keeps the last quantity sent."],
+              ["Default warehouse", "Set on the shop's connection. Used only when Shopify gives an order no location at all."],
+            ]} />
+
+            <h4 className="g-sub-sm">Which warehouse a paid order ships from</h4>
+            <Figure caption="Profit.Doctor follows Shopify's own decision about where the order is fulfilled. It never picks a warehouse by stock level.">
+              <ol className="g-decide">
+                <li>
+                  <span className="g-decide-q">Has Shopify assigned the order to one or more locations?</span>
+                  <span className="g-decide-a"><Tag tone="money">Yes</Tag> Ship from the warehouse mapped to those locations. They must all map to the same warehouse.</span>
+                </li>
+                <li>
+                  <span className="g-decide-q">If not, does the order itself carry a location?</span>
+                  <span className="g-decide-a"><Tag tone="money">Yes</Tag> Ship from that location's warehouse.</span>
+                </li>
+                <li>
+                  <span className="g-decide-q">Neither?</span>
+                  <span className="g-decide-a"><Tag tone="money">Default</Tag> Ship from the shop's Default warehouse.</span>
+                </li>
+              </ol>
+              <div className="g-decide-stop">
+                <Tag tone="review">Needs review</Tag>
+                <span>The location is not mapped, the locations map to two different warehouses, or there is no location and no Default warehouse. Fix the map, then choose Retry on the event.</span>
+              </div>
+            </Figure>
+
+            <h4 className="g-sub-sm">How stock reaches Shopify</h4>
+            <Figure caption="Shopify's Available number at a location is replaced with Profit.Doctor's number for the mapped warehouse.">
+              <div className="g-formula" aria-label="Available equals on hand minus reserved">
+                <span>On hand at the warehouse</span><b aria-hidden="true">−</b><span>Reserved</span><b aria-hidden="true">=</b><span data-tone="money">Available at the Shopify location</span>
+              </div>
+            </Figure>
+            <Facts items={[
+              ["When it is sent", "When on hand changes at a mapped warehouse, when an item is linked to a Shopify product, and when you press Push all stock. Only items linked to the shop are sent."],
+              ["Mapping alone sends nothing", "After you map or change a location, press Push all stock so Shopify shows the right numbers there."],
+              ["Unmapped warehouse", "Its stock never reaches Shopify."],
+              ["New at a location", "If a product is not stocked at that location in Shopify yet, Profit.Doctor stocks it there only when at least one unit is available."],
+              ["Orders come first", "A stock update waits while a paid order for the same SKU is still being imported, so it never overwrites a sale."],
+            ]} />
 
             <Figure caption="Setting up a shop, in order.">
               <ol className="g-steps">
