@@ -12,17 +12,74 @@ import { createPo } from "../purchasing/po";
 
 
 /** The business document behind an on-hand movement, named as on the journal. */
-export function movementType(m: { register: string; counterType: string; qtyDelta: number }) {
+export function movementType(m: { register: string; counterType: string; qtyDelta: number; docNumber?: string }) {
   if (m.counterType === "OPENING") return "Opening stock";
   if (m.counterType === "RECLASS") return m.qtyDelta < 0 ? "Inventory reclassification – out" : "Inventory reclassification – in";
-  if (m.counterType === "VENDOR_CREDIT") return "Purchase return";
+  // A vendor return leaves the shelf on its warehouse issue (WH-OUT), like a sales shipment (#77).
+  if (m.counterType === "VENDOR_CREDIT") return m.docNumber?.startsWith("WH-OUT-") ? "Warehouse issue – vendor return" : "Purchase return";
   if (m.counterType === "BILL" || m.counterType === "PO") return m.qtyDelta < 0 ? "Receipt reversal" : "Warehouse receipt";
-  if (m.counterType === "SALES_ORDER") return "Sales shipment";
+  if (m.counterType === "SALES_ORDER") return "Warehouse issue";
   if (m.counterType === "SALES_RETURN") return m.qtyDelta > 0 ? "Sales return" : "Sales return void";
   if (m.counterType === "CUSTOMER_INVOICE") return m.qtyDelta < 0 ? "Sales invoice" : "Sales invoice void";
   if (m.counterType === "TRANSFER") return m.qtyDelta < 0 ? "Transfer out" : "Transfer in";
   if (m.register === "WH_OUT") return "Bundle shipped";
   return m.qtyDelta < 0 ? "Inventory adjustment – loss" : "Inventory adjustment – gain";
+}
+
+/**
+ * The inventory movement report follows the goods in the warehouse (#77). Under bill-and-hold a
+ * sales invoice moves units from on-hand into Customer Custodial and a vendor return moves them
+ * into Vendor Returns Pending Issue, but the units stay on the warehouse floor until a warehouse
+ * issue (WH-OUT) ships them. So the report counts on-hand plus those two outbound bins:
+ * - an invoice's own stock rows (on-hand into or out of custody) are not movements;
+ * - any other document that moves units between on-hand and an outbound bin nets to zero;
+ * - a warehouse issue out of an outbound bin is the outgoing movement. A shipment staged before
+ *   its invoice puts units into custody that already left, so a WH-OUT never counts a bin increase.
+ */
+const PHYSICAL_BUCKETS = ["ON_HAND", "CUSTODIAL", "RETURN_OUTBOUND"] as const;
+const OUTBOUND_BINS = ["CUSTODIAL", "RETURN_OUTBOUND"];
+const ISSUE_PREFIX = "WH-OUT-";
+type Movement = {
+  id: number; itemId: number; warehouseId: number; qtyDelta: number; bucket: string; register: string;
+  docNumber: string; counterType: string; counterId: number; createdAt: Date;
+};
+
+function physicalOpening(before: Date) {
+  const notInvoice = { not: "CUSTOMER_INVOICE" };
+  return [
+    { bucket: "ON_HAND", counterType: notInvoice, createdAt: { lt: before } },
+    { bucket: { in: OUTBOUND_BINS }, counterType: notInvoice, NOT: { docNumber: { startsWith: ISSUE_PREFIX } }, createdAt: { lt: before } },
+    { bucket: { in: OUTBOUND_BINS }, docNumber: { startsWith: ISSUE_PREFIX }, qtyDelta: { lt: 0 }, createdAt: { lt: before } },
+  ];
+}
+
+function physicalMovements(movements: Movement[]): Movement[] {
+  const counted = movements.filter((m) => m.counterType !== "CUSTOMER_INVOICE" &&
+    (m.bucket === "ON_HAND" || !m.docNumber.startsWith(ISSUE_PREFIX) || m.qtyDelta < 0));
+  // Merge each document's on-hand and outbound-bin rows for one item and warehouse; a transfer
+  // between them nets to zero and drops out. Rows that touch only one bucket stay as they are.
+  const key = (m: Movement) => `${m.docNumber}|${m.itemId}|${m.warehouseId}`;
+  const mixed = new Set<string>();
+  const seen = new Map<string, Set<string>>();
+  for (const m of counted) {
+    const k = key(m);
+    const kinds = seen.get(k) ?? new Set<string>();
+    kinds.add(m.bucket === "ON_HAND" ? "shelf" : "bin");
+    seen.set(k, kinds);
+    if (kinds.size > 1) mixed.add(k);
+  }
+  const merged = new Map<string, Movement>();
+  const out: Movement[] = [];
+  for (const m of counted) {
+    const k = key(m);
+    if (!mixed.has(k)) { out.push(m); continue; }
+    const first = merged.get(k);
+    if (first) { first.qtyDelta += m.qtyDelta; continue; }
+    const copy = { ...m };
+    merged.set(k, copy);
+    out.push(copy);
+  }
+  return out.filter((m) => m.qtyDelta !== 0);
 }
 
 export function registerReports(app: FastifyInstance, { db }: Deps) {
@@ -34,10 +91,16 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
     }), request.query);
     const endExclusive = new Date(to.getTime() + DAY);
     // Read opening totals and movements from the same snapshot during stock posting.
-    const [opening, movements] = await db.$transaction([
-      db.stockMovement.groupBy({ by: ["itemId"], orderBy: { itemId: "asc" }, where: { bucket: "ON_HAND", createdAt: { lt: from } }, _sum: { qtyDelta: true } }),
-      db.stockMovement.findMany({ where: { bucket: "ON_HAND", createdAt: { gte: from, lt: endExclusive } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
+    const [shelf, intoBins, issuedFromBins, periodMovements] = await db.$transaction([
+      ...physicalOpening(from).map((where) =>
+        db.stockMovement.groupBy({ by: ["itemId"], orderBy: { itemId: "asc" }, where, _sum: { qtyDelta: true } })),
+      db.stockMovement.findMany({ where: { bucket: { in: [...PHYSICAL_BUCKETS] }, createdAt: { gte: from, lt: endExclusive } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }),
     ], { isolationLevel: "RepeatableRead" });
+    const opening = new Map<number, number>();
+    for (const rows of [shelf, intoBins, issuedFromBins] as { itemId: number; _sum?: { qtyDelta: number | null } }[][]) {
+      for (const row of rows) opening.set(row.itemId, (opening.get(row.itemId) ?? 0) + (row._sum?.qtyDelta ?? 0));
+    }
+    const movements = physicalMovements(periodMovements as Movement[]);
     const items = await db.item.findMany({ where: { id: { in: [...new Set(movements.map((m) => m.itemId))] } } });
     const byId = new Map(items.map((item) => [item.id, item]));
     // Every movement links to the document behind it (#72): receipts open their receipt page,
@@ -72,7 +135,7 @@ export function registerReports(app: FastifyInstance, { db }: Deps) {
       if (m.register === "ADJ") return `/adjustments/${encodeURIComponent(m.docNumber)}`;
       return null;
     };
-    const balances = new Map(opening.map((row) => [row.itemId, row._sum?.qtyDelta ?? 0]));
+    const balances = opening;
     const rows = movements.map((movement) => {
       const item = byId.get(movement.itemId);
       const endingBalance = (balances.get(movement.itemId) ?? 0) + movement.qtyDelta;

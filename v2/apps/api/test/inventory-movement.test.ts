@@ -23,9 +23,9 @@ describe("inventory movement report: transaction column (feedback #32)", () => {
       ["Warehouse receipt", "WH-IN-00008", `/receipts/${receipt.id}`],
       ["Purchase return", "VC-00001", `/bills/${bill.id}`],
       ["Inventory adjustment – gain", "ADJ-00001", "/adjustments/ADJ-00001"],
-      ["Sales invoice", "INV-00001", "/sales/invoices/1"],
-      ["Sales shipment", "WH-OUT-00002", "/items?tab=shipments&issue=WH-OUT-00002"],
-      ["Purchase return", "WH-OUT-00003", "/items?tab=shipments&issue=WH-OUT-00003"],
+      // An invoice's own stock rows move units into customer custody, not out of the warehouse (#77).
+      ["Warehouse issue", "WH-OUT-00002", "/items?tab=shipments&issue=WH-OUT-00002"],
+      ["Warehouse issue – vendor return", "WH-OUT-00003", "/items?tab=shipments&issue=WH-OUT-00003"],
     ]);
   });
 });
