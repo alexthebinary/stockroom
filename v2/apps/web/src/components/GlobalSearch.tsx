@@ -35,7 +35,11 @@ function searchShortcut() {
   return /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
 }
 
+/** A typed question goes to Help as well as to the record search; it leads when it reads like a question. */
+const QUESTION = /\?\s*$|^(?:how|what|why|where|when|which|who|can|could|do|does|is|are|should)\b/i;
+
 const LABELS = {
+  help: "Ask Help",
   actions: "Go to",
   purchaseOrders: "Purchase orders",
   bills: "Bills",
@@ -69,12 +73,17 @@ export function GlobalSearch() {
     const hits = ACTIONS.filter((a) => !q || a.title.toLowerCase().includes(q) || a.words.includes(q));
     return hits.slice(0, q ? 4 : 6).map((a, i): Result => ({ type: "action", id: i, title: a.title, subtitle: a.subtitle, url: a.url }));
   }, [trimmed]);
+  const helpStatus = useQuery({ queryKey: ["help-status"], queryFn: () => get<{ configured: boolean }>("/help/status"), staleTime: 5 * 60_000, enabled: opened });
+  const canAsk = !!helpStatus.data?.configured;
   const groups = useMemo(() => {
     const found = ready && search.data
       ? (Object.keys(LABELS) as (keyof typeof LABELS)[]).flatMap((key) => search.data[key]?.length ? [{ key, results: search.data[key]! }] : [])
       : [];
-    return actions.length ? [{ key: "actions" as const, results: actions }, ...found] : found;
-  }, [ready, search.data, actions]);
+    const all = actions.length ? [{ key: "actions" as const, results: actions }, ...found] : found;
+    if (!canAsk || trimmed.length < 3) return all;
+    const ask = { key: "help" as const, results: [{ type: "help", id: 0, title: `Ask Help: “${trimmed}”`, subtitle: "Get an answer from the help pages", url: "" }] };
+    return QUESTION.test(trimmed) ? [ask, ...all] : [...all, ask];
+  }, [ready, search.data, actions, canAsk, trimmed]);
   const results = useMemo(() => groups.flatMap((group) => group.results), [groups]);
   const busy = trimmed.length >= 2 && (!ready || search.isFetching);
   const open = () => {
@@ -84,7 +93,8 @@ export function GlobalSearch() {
   };
   const choose = (result: Result) => {
     setOpened(false);
-    navigate(result.url);
+    if (result.type === "help") window.dispatchEvent(new CustomEvent("pi:help", { detail: { question: trimmed } }));
+    else navigate(result.url);
   };
 
   useEffect(() => {
@@ -137,7 +147,7 @@ export function GlobalSearch() {
                   if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length) {
                     event.preventDefault();
                     setSelected((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
-                  } else if (event.key === "Enter" && results[selected] && !busy) {
+                  } else if (event.key === "Enter" && results[selected] && (!busy || results[selected].type === "help")) {
                     event.preventDefault();
                     choose(results[selected]);
                   }
