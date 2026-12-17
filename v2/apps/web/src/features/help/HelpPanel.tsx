@@ -17,8 +17,14 @@ export function HelpPanel({ trigger = true }: { trigger?: boolean } = {}) {
   const status = useQuery({ queryKey: ["help-status"], queryFn: () => get<{ configured: boolean }>("/help/status"), staleTime: 5 * 60_000 });
   const { pathname } = useLocation();
   const [opened, setOpened] = useState(false);
+  const [asked, setAsked] = useState("");
   useEffect(() => {
-    const open = () => setOpened(true);
+    // A `CustomEvent("pi:help", { detail: { question } })`, as the search window sends, also asks the question.
+    const open = (event: Event) => {
+      setOpened(true);
+      const question = event instanceof CustomEvent && typeof event.detail?.question === "string" ? event.detail.question.trim() : "";
+      if (question) setAsked(question);
+    };
     window.addEventListener("pi:help", open);
     return () => window.removeEventListener("pi:help", open);
   }, []);
@@ -73,6 +79,11 @@ export function HelpPanel({ trigger = true }: { trigger?: boolean } = {}) {
       setStage("");
     }
   }
+  useEffect(() => {
+    if (!asked || !status.data?.configured || inFlight.current) return;
+    setAsked("");
+    void send(asked);
+  }, [asked, status.data?.configured, busy]);
   if (!status.data?.configured) return null;
   return (
     <>

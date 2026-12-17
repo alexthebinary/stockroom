@@ -53,3 +53,33 @@ test("the search window opens as a palette: field first, no title bar, actions l
   fireEvent.click(within(dialog).getByRole("button", { name: "Close search" }));
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+
+test("a typed question goes to Help: it leads the list and Enter hands it to the help panel", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(String(url).includes("/help/status") ? { configured: true } : {})));
+  const asked = vi.fn();
+  const listen = (event: Event) => asked((event as CustomEvent).detail);
+  window.addEventListener("pi:help", listen);
+  mount();
+  await act(async () => { fireEvent.keyDown(window, { key: "k", ctrlKey: true }); });
+  const dialog = await screen.findByRole("dialog", { name: "Search or go to" });
+  const field = within(dialog).getByRole("combobox", { name: "Search records" });
+  fireEvent.change(field, { target: { value: "how do I refund a customer?" } });
+  await vi.waitFor(() => expect(within(dialog).getAllByRole("option")[0].textContent).toContain("Ask Help: “how do I refund a customer?”"));
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(asked).toHaveBeenCalledWith({ question: "how do I refund a customer?" });
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  window.removeEventListener("pi:help", listen);
+});
+
+test("a plain search word puts Ask Help last, after the matches", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(String(url).includes("/help/status") ? { configured: true } : {})));
+  mount();
+  await act(async () => { fireEvent.keyDown(window, { key: "k", ctrlKey: true }); });
+  const dialog = await screen.findByRole("dialog", { name: "Search or go to" });
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Search records" }), { target: { value: "reorder" } });
+  await vi.waitFor(() => {
+    const options = within(dialog).getAllByRole("option");
+    expect(options[0].textContent).toContain("Reorder report");
+    expect(options.at(-1)!.textContent).toContain("Ask Help: “reorder”");
+  });
+});
