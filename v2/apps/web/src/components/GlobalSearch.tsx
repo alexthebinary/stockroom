@@ -1,11 +1,13 @@
-import { Box, Button, Group, Loader, Modal, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Box, Button, Loader, Modal, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconSearch } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { get } from "../lib/api";
+import { usePhone } from "../lib/phone";
 import { useProfile } from "../lib/profile";
+import "./global-search.css";
 
 type Result = { type: string; id: number; title: string; subtitle: string; url: string };
 type Results = Partial<Record<keyof typeof LABELS, Result[]>>;
@@ -46,6 +48,7 @@ const LABELS = {
 
 export function GlobalSearch() {
   const { profile } = useProfile();
+  const phone = usePhone();
   const navigate = useNavigate();
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState("");
@@ -114,49 +117,73 @@ export function GlobalSearch() {
         <span className="shell-search-label">Search</span>
         <kbd className="shell-search-kbd">{searchShortcut()}</kbd>
       </Button>
-      <Modal opened={opened} onClose={() => setOpened(false)} title="Search or go to" size="lg" yOffset="8dvh" padding="md"
+      {/* A command palette, not a form dialog: the field is the header, the page behind is blurred so it
+          doesn't compete, and the row picked by the arrow keys is marked the way the app marks "selected". */}
+      <Modal.Root opened={opened} onClose={() => setOpened(false)} size="lg" yOffset="10dvh" fullScreen={!!phone}
+        transitionProps={phone ? { transition: "fade", duration: 160 } : undefined}
         onEnterTransitionEnd={() => input.current?.focus()}>
-        <TextInput ref={input} data-autofocus placeholder="Search records or jump to an action…" aria-label="Search records"
-          leftSection={<IconSearch size={18} />} rightSection={busy ? <Loader size="xs" /> : undefined}
-          value={query} onChange={(event) => setQuery(event.currentTarget.value)}
-          role="combobox" aria-expanded={results.length > 0} aria-controls={listId} aria-autocomplete="list"
-          aria-activedescendant={results[selected] ? `${listId}-${selected}` : undefined}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length) {
-              event.preventDefault();
-              setSelected((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
-            } else if (event.key === "Enter" && results[selected] && !busy) {
-              event.preventDefault();
-              choose(results[selected]);
-            }
-          }} />
-        <Box mt="sm" role="status" aria-live="polite">
-          {trimmed.length < 2 ? <Text size="sm" c="dimmed">Pick an action, or type 2 characters to search records.</Text>
-            : busy && !actions.length ? <Text size="sm" c="dimmed">Searching…</Text>
-            : search.isError ? <Text size="sm" c="red">{search.error.message}</Text>
-            : !results.length && !busy ? <Text size="sm" c="dimmed">No results for “{trimmed}”</Text> : null}
-        </Box>
-        <Box id={listId} role="listbox" aria-label="Search results" aria-busy={busy} style={{ maxHeight: "55dvh", overflowY: "auto" }}>
-          {groups.map((group) => (
-            <Box key={group.key} role="group" aria-labelledby={`${listId}-${group.key}`} mt="sm">
-              <Text id={`${listId}-${group.key}`} size="xs" fw={700} c="dimmed" px="sm" mb={4}>{LABELS[group.key]}</Text>
-              <Stack gap={2}>
-                {group.results.map((result) => {
-                  const index = results.indexOf(result);
-                  return <UnstyledButton key={`${result.type}-${result.id}`} id={`${listId}-${index}`} role="option" aria-selected={selected === index}
-                    tabIndex={-1} onMouseEnter={() => setSelected(index)} onClick={() => choose(result)}
-                    style={{ width: "100%", padding: "10px 12px", borderRadius: 8, background: selected === index ? "var(--mantine-color-default-hover)" : undefined }}>
-                    <Text size="sm" fw={600} truncate>{result.title}</Text>
-                    <Text size="xs" c="dimmed" truncate>{result.subtitle}</Text>
-                  </UnstyledButton>;
-                })}
-              </Stack>
-            </Box>
-          ))}
-        </Box>
-        <Text size="xs" c="dimmed" mt="sm">↑ ↓ to select · Enter to open · Esc to close</Text>
-      </Modal>
+        <Modal.Overlay backgroundOpacity={0.35} blur={4} />
+        <Modal.Content className="gs-panel" aria-label="Search or go to">
+          <Modal.Body className="gs-body" p={0}>
+            <div className="gs-head">
+              <TextInput ref={input} data-autofocus variant="unstyled" className="gs-field" size="md"
+                placeholder="Search records or jump to an action…" aria-label="Search records"
+                leftSection={<IconSearch size={20} />} rightSection={busy ? <Loader size="xs" /> : undefined}
+                value={query} onChange={(event) => setQuery(event.currentTarget.value)}
+                role="combobox" aria-expanded={results.length > 0} aria-controls={listId} aria-autocomplete="list"
+                aria-activedescendant={results[selected] ? `${listId}-${selected}` : undefined}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length) {
+                    event.preventDefault();
+                    setSelected((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
+                  } else if (event.key === "Enter" && results[selected] && !busy) {
+                    event.preventDefault();
+                    choose(results[selected]);
+                  }
+                }} />
+              <UnstyledButton className="gs-close" onClick={() => setOpened(false)} aria-label="Close search">
+                {phone ? "Cancel" : <kbd>Esc</kbd>}
+              </UnstyledButton>
+            </div>
+            <div className="gs-scroll">
+              <Box role="status" aria-live="polite" className="gs-status">
+                {trimmed.length === 1 ? <Text size="sm" c="dimmed">Type one more letter to search records.</Text>
+                  : busy && !actions.length ? <Text size="sm" c="dimmed">Searching…</Text>
+                  : search.isError ? <Text size="sm" c="red">{search.error.message}</Text>
+                  : trimmed.length >= 2 && !results.length && !busy ? <Text size="sm" c="dimmed">No results for “{trimmed}”</Text> : null}
+              </Box>
+              <Box id={listId} role="listbox" aria-label="Search results" aria-busy={busy}>
+                {groups.map((group) => (
+                  <Box key={group.key} role="group" aria-labelledby={`${listId}-${group.key}`} className="gs-group">
+                    <Text id={`${listId}-${group.key}`} className="gs-group-label">{LABELS[group.key]}</Text>
+                    <Stack gap={2}>
+                      {group.results.map((result) => {
+                        const index = results.indexOf(result);
+                        return <UnstyledButton key={`${result.type}-${result.id}`} id={`${listId}-${index}`} role="option" aria-selected={selected === index}
+                          className="gs-option" data-selected={selected === index || undefined}
+                          tabIndex={-1} onMouseMove={() => setSelected(index)} onClick={() => choose(result)}>
+                          <span className="gs-option-text">
+                            <Text size="sm" fw={600} truncate>{result.title}</Text>
+                            <Text size="xs" c="dimmed" truncate>{result.subtitle}</Text>
+                          </span>
+                          <kbd className="gs-enter" aria-hidden="true">↵</kbd>
+                        </UnstyledButton>;
+                      })}
+                    </Stack>
+                  </Box>
+                ))}
+              </Box>
+            </div>
+            <div className="gs-foot" aria-hidden="true">
+              <span><kbd>↑</kbd><kbd>↓</kbd> to select</span>
+              <span><kbd>↵</kbd> to open</span>
+              <span><kbd>Esc</kbd> to close</span>
+              {trimmed.length < 2 && <span className="gs-foot-tip">Type 2 letters to search records</span>}
+            </div>
+          </Modal.Body>
+        </Modal.Content>
+      </Modal.Root>
     </>
   );
 }
